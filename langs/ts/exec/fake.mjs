@@ -775,10 +775,13 @@ export class Environment {
 // member's returns. LEAN_BREAK=hs-typed-world-sites: the member's returns on every call
 const LEAN_CODE = path.dirname(path.dirname(fileURLToPath(import.meta.url))); // langs/ts
 const OWN_CODE = ['exec', 'vendor', 'translate'].map((d) => path.join(LEAN_CODE, d) + path.sep); // lean's own code loaded by path (its modules load as file: URLs, never absolute paths); a pair's files under tests/ are a program's
-function callerFile() {
+// the injected stop of tests/guard-host-state.mjs (LEAN_LEDGER_TEST_FAULT=spin-in:caller-file): the window spins once open, so a
+// guard's timeout surely ends the call inside it, read once when the module loads
+const SPIN_IN_CALLER_FILE = process.env.LEAN_LEDGER_TEST_FAULT === 'spin-in:caller-file';
+export function callerFile() {
   const limit = Error.stackTraceLimit, prepare = Error.prepareStackTrace;
   let frames = [];
-  try { Error.stackTraceLimit = 40; Error.prepareStackTrace = (_, fs) => fs; frames = new Error().stack; } catch { frames = []; } finally { Error.stackTraceLimit = limit; Error.prepareStackTrace = prepare; }
+  try { Error.stackTraceLimit = 40; Error.prepareStackTrace = (_, fs) => fs; if (SPIN_IN_CALLER_FILE) for (;;) { /* the injected stop's target */ } frames = new Error().stack; } catch { frames = []; } finally { Error.stackTraceLimit = limit; Error.prepareStackTrace = prepare; }
   for (const f of Array.isArray(frames) ? frames : []) { let n = null; try { n = f.getFileName(); } catch { n = null; } if (!n || !path.isAbsolute(n) || OWN_CODE.some((d) => n.startsWith(d))) continue; return n; }
   return null;
 }

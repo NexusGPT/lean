@@ -33,7 +33,7 @@ import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lea
 import { writeNewTest, stubbedByName, stageClock, setUnitShare, OBSERVED_INPUTS } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
-import { broken, breakList } from '../break.mjs'; import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; import { runnerRow, linksByProperty, ASSERT_API } from './runner-table.mjs'; import { TEST_FILE_NAMES, EMIT_HELPERS } from './conventions.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
+import { broken, breakList } from '../break.mjs'; import { holdHostState, restoreHostState } from './host-state.mjs'; import { RUNTIME_MESSAGES } from './runtime-messages.mjs'; import { runnerRow, linksByProperty, ASSERT_API } from './runner-table.mjs'; import { TEST_FILE_NAMES, EMIT_HELPERS } from './conventions.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runtime-message table
 import { makeReach } from '../reach.mjs'; // the code a unit's run executes (unitWorld)
 import { beginRecord, addInput, inputEntry, addStop } from './behaviour.mjs'; // (lane w9ct) the behaviour record both paths write (design/w9ct-behaviour-records.md)
 import { projectConfigOf } from '../project-config.mjs'; // the tsconfig that covers a file (lane w9cr)
@@ -49,7 +49,13 @@ import { revive, reviveCall, fillReceiver, observeCalls } from './observed.mjs';
 // bound, the stop is the harness's ("harness: wall guard"), never a verdict on the code.
 // LEAN_BREAK=load-cpu-bound: vm's `timeout` of `ms` on the wall, as before
 export class HarnessWallGuard extends Error { constructor(msg) { super(msg); this.code = 'LEAN_HARNESS_WALL_GUARD'; } }
+// (lane m-hard-survivors-guard-restore, design/guard-host-state.md) the evaluation's stop by the timeout runs no `finally`
+// inside the module's code: the host state lean's windows set is put back after it
 function evaluateBounded(mod, ms) {
+  const held = holdHostState();
+  try { return evaluateBoundedOnce(mod, ms); } finally { restoreHostState(held); }
+}
+function evaluateBoundedOnce(mod, ms) {
   if (broken('load-cpu-bound')) return mod.evaluate({ timeout: ms });
   const u0 = cpuMs(); let p;
   try { p = mod.evaluate({ timeout: ms * FAR_GUARD }); }
