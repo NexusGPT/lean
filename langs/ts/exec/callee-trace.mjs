@@ -17,6 +17,7 @@
 // asks nothing of the unit or the world: the run is the same with or without it.
 import { selfPath } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { types } from 'node:util';
+import vm from 'node:vm';
 import { ts } from '../common.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 
@@ -97,7 +98,22 @@ export const factHook = (env) => (pos, receiver, fn, ...args) => factCall(env, p
 // (lane m-hard-survivors-read-parity, design/read-parity.md) a marked call whose callee is no function: the engine's
 // TypeError, its text the call's own callee as the program wrote it, raised after the arguments were evaluated (they are
 // this function's arguments), never a second read of the callee
-export const notCallable = (text) => { throw new TypeError(`${text} is not a function`); };
+// (lane m-hard-survivors-read-parity, the realm) the error is the one the engine throws where the PROGRAM runs: its
+// context's own intrinsic TypeError, never the host's (the realm of this module), so `e instanceof TypeError`, its
+// constructor and its prototype read in the program's code are those of an error the engine raised there. The intrinsic
+// is taken once per context from an error the engine raises in it (`null()`), read with the host's own functions, so no
+// binding the program rebinds can change it. LEAN_BREAK=not-callable-realm: the host's TypeError
+const intrinsicTypeErrors = new WeakMap();
+function typeErrorOf(ctx) {
+  if (!ctx || broken('not-callable-realm')) return TypeError;
+  if (intrinsicTypeErrors.has(ctx)) return intrinsicTypeErrors.get(ctx);
+  let C = TypeError;
+  try { vm.runInContext('null()', ctx); } catch (e) { const proto = Object.getPrototypeOf(e), d = proto ? Reflect.getOwnPropertyDescriptor(proto, 'constructor') : null; if (d && typeof d.value === 'function' && d.value.prototype === proto) C = d.value; }
+  intrinsicTypeErrors.set(ctx, C);
+  return C;
+}
+export const notCallableIn = (ctx) => (text) => { const C = typeErrorOf(ctx); throw new C(`${text} is not a function`); };
+export const notCallable = notCallableIn(null); // no context: the host's realm is the program's
 // the callee's text in the error: a chain of names and members is the program's text as the engine prints it (`a.b.c`);
 // a call inside the chain prints its arguments as `(...)`, as the engine does; any other callee (an element access, a
 // parenthesised expression, a literal) is the callee's own source text, the same rule on both sides of a compare

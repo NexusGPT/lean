@@ -12,14 +12,18 @@ the parent, 1 on the candidate; plain Node reads it once).
 engine's TypeError after the arguments were evaluated, its text the callee as the program wrote it (calleeText): a chain
 of names and members as the engine prints it (`o.a.m`, `o.get(...).m`); any other callee (an element access, a
 parenthesised expression) is its own source text, the same rule on both sides of a compare. The identifier form reads
-the name once into a temporary. The TypeError is the host's, which the unit's context hands the program as its own.
+the name once into a temporary. The TypeError is the one the engine throws where the program runs: the context's own
+intrinsic TypeError, taken once per context from an error the engine raises there (`null()`), read with the host's own
+functions (a first form threw the host's TypeError: the pair's catch read `instanceof TypeError` true and the prototype
+the host's in the marked file, false in a helper module, a new false WITNESS; LEAN_BREAK=not-callable-realm).
 
 **The test.** tests/read-parity.mjs: a table of syntax forms (a plain, chained and result call, an optional call, a nullish
 form, a member read twice by the program, logical and compound assignment, increment, destructuring with defaults,
 spread, `in`, `typeof`, `delete`, for-in, template, tagged call, computed-key call, a getter in a condition, an inline
 function argument, an identifier call, a catch reading the message), each compiled by lean's emit of a fact file
 (run.mjs compileUnitForTest) and by the plain emit, run on one counting stand-in per member value (a function, undefined,
-null, a number): reads, writes and the outcome compared. Today 6 of 22 forms differ; with the rule 22 of 22 are equal.
+null, a number), each form in a context of its own: reads, writes, their order, the outcome and four facts of a thrown
+error read in the program's realm compared. Today 6 of 22 forms differed; see the test's own count for the forms since.
 tests/read-parity-pair.mjs: the moved call is no WITNESS with the rule; a program that really reads twice stays one.
 
 **Not marked, so not changed.** An optional call, super, require, eval, import, an element access callee, a private name,
