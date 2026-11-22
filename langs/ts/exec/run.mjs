@@ -58,7 +58,8 @@ import { decoratorTable } from '../decorators.mjs';
 import { stylesLayer, projectConfig } from './styles.mjs';
 import { contextRow } from '../hooks.mjs';
 import { bridgeGlobal, bridgeCounts, isBridgeName, libGlobalNames, typeofGlobals } from './bridge.mjs';
-import { classShim, moduleClasses, standIns, instanceTestsOf, giveInstances, instanceInput, bothSidesTests, otherSideClasses } from './instances.mjs'; // the instance draws (design/w9bf-reach-limits.md)
+import { classShim, moduleClasses, standIns, instanceTestsOf, giveInstances, instanceInput, bothSidesTests, otherSideClasses } from './instances.mjs';
+import { measuring, sideRecipe, compareRecipes, witnessLine, takeRecipeLines } from './recipe-measure.mjs'; // (lane m-hard-survivors-one-argument) LEAN_MEASURE_RECIPES: a measure only // the instance draws (design/w9bf-reach-limits.md)
 import { recordedOf, recordedSource } from './recorded.mjs'; // (lane r3-replay, design/recorded-replay.md) the calls the repository's runner recorded, handed by the checker
 import { observeCalls, reviveCall, fillReceiver, admittedForm, revive } from './observed.mjs'; // (lane w9cz) observed calls: the repository's tests' calls of the unit as its first inputs (design/w9cz-inputs-from-observation.md)
 const OBSERVED_SHARE = 0.25; // the share of the unit's CPU bound the observation of its tests may take (observed.mjs)
@@ -2858,7 +2859,7 @@ export async function runPair(opts) {
     const child = fork(workerFile, [], { execArgv: [...workerFlagsFrom(box.flags), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore', 'inherit', broken('worker-last-words') ? 'inherit' : 'pipe', 'ipc'], serialization: 'json' });
     // (lane m-tail-proof, design/worker-last-words.md) the worker's stderr passes through to ours as before, and its last
     // 4,000 characters are kept: a worker that exits before a verdict leaves its own words in the row
-    let said = ''; child.stderr?.on('data', (d) => { process.stderr.write(d); said = (said + d).slice(-4000); }); // (lane w9cz) vm modules: the observation runs the repository's tests through the module loader (new-unit.mjs loadCandidate)
+    let said = ''; child.stderr?.on('data', (d) => { if (measuring()) { d = takeRecipeLines(String(d)); if (!d) return; } process.stderr.write(d); said = (said + d).slice(-4000); }); // (lane w9cz) vm modules: the observation runs the repository's tests through the module loader (new-unit.mjs loadCandidate)
     const end = (res) => { if (done) return; done = true; clearTimeout(timer); cpuWatch.stop(); if (process.env.LEAN_PHASE_CLOCK) console.error(`lean worker ${opts.unit} cpu ${Math.round(cpuSeen * 10) / 10} s reading ${Math.round(reading * 10) / 10} s programs ${last?.programs?.built ?? 0} parsed ${last?.programs?.parsed ?? 0} wall ${Math.round((Date.now() - started) / 100) / 10} s`); /* (lane hs-speed-units) a lane B worker's CPU and the part of it lean's reading of the types took */ if (last?.programs?.built > 0 || reading > 0) { const full = { programs: last?.programs?.built ?? null, files: last?.programs?.files ?? null, parsed: last?.programs?.parsed ?? null, cpuSeconds: Math.round(reading * 10) / 10, charged: broken('w9ee-reading-bound') ? 'the unit' : 'lean' }; const { cpuSeconds, ...fixed } = full; res.readings = broken('readings-seconds-record') ? full : fixed; if (timing) timing.readingsB = full; } if (!res.record) res.record = incompleteUnitRecord(opts, res.reason ?? 'worker returned no capture'); if (box.entry) res.sandboxList = box.entry(res.sandboxSpawned); delete res.sandboxSpawned; resolve(res); };
     const started = Date.now();
     let cpuSeen = 0, timedOut = 0, contention = 1, reading = 0;
@@ -3770,7 +3771,7 @@ async function runPairOnce(opts) {
   };
   const testsOfSide = {}; // (build B) each side's own instance tests, read at its load: the other side gives them too
   const mountSides = async (i, recipe = null, world = null, files = [['parent', parent], ['candidate', candidate]], aside = false) => { // files, aside (design/w9cw-hunk-witnesses.md): a side mounted aside (the candidate with one hunk reverted) records no fact // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
-    const sides = {};
+    const sides = {}, recipesOf = {};
     const j = drawnIndex(i); // (lane w9cz) the drawn index; an observed input (j < 0) is seeded past the drawn ones
     for (const [name, file] of files) {
       const env = new Environment(seed * 7919 + (j >= 0 ? j : n + seedOf(i)));
@@ -3819,7 +3820,7 @@ async function runPairOnce(opts) {
       } catch (e) { if (e instanceof BudgetError) { harnessAsk = `input ${i}: budget: ${e.message}`; break; } throw e; }
       const ownTests = instanceTestsOf(unitFunctionOf(exportsObj, spec)); if (!aside) testsOfSide[name] = ownTests;
       if (j >= 0 && instanceInput(j)) otherSideClasses(env, exportsObj, testsOfSide[name === 'parent' ? 'candidate' : 'parent']);
-      if (j >= 0 && instanceInput(j)) giveInstances(env, inputs, bothSidesTests(ownTests, testsOfSide[name === 'parent' ? 'candidate' : 'parent']), (t, f) => `instance#arg${t.param}.${[...t.path, f].join('.')}`); // a parameter the unit tests with instanceof: an instance of the class on every other input (instances.mjs)
+      if (j >= 0 && instanceInput(j)) giveInstances(env, inputs, (env.measureTests = bothSidesTests(ownTests, testsOfSide[name === 'parent' ? 'candidate' : 'parent'])), (t, f) => `instance#arg${t.param}.${[...t.path, f].join('.')}`); // a parameter the unit tests with instanceof: an instance of the class on every other input (instances.mjs)
       // `fits` is spec.mjs's: whether a value is one of its declared type. The share test of the searches past a witness is
       // `shareFits` (lane w9fd); while it was named `fits` too, it hid this one in runPair, and every search change ran
       // whatever type it left (type_tests hasKey: WITNESS on { kind: 'a', right: 100 }, a value of neither union member)
@@ -3830,6 +3831,7 @@ async function runPairOnce(opts) {
       if (name === 'parent' && plan.signature?.total) { const extra = parentDraws(plan.signature, seed, j >= 0 ? j : n + seedOf(i), env), call0 = u.call; u.call = (args) => call0(mappedArgs(plan.signature, args, extra)); if (!broken('drawn-apart') && plan.signature.map.some((m) => m.from === null)) parentDrawn = renderDrawn(mappedArgs(plan.signature, inputs, extra)); } // (lane hs-signature-pair) the parent's call takes its own arguments, derived by name from the input (gen.mjs signatureMap); the input both sides are observed on stays the candidate's
       env.factLog = aside ? {} : factSides[name]; // from here the side's call sites are recorded (callee-trace.mjs): the unit's run, never its load or its draw
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake); // handles the unit was handed: a generated key or member may be one of them
+      if (measuring() && !aside) recipesOf[name] = sideRecipe(env, inputs, { tests: j >= 0 && instanceInput(j) ? env.measureTests : [], kinds, parentDrawn });
       sides[name] = { ...(parentDrawn ? { parentDrawn } : {}), env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs), ...(j < 0 ? { observed: observedTag(i) } : { nextInputs: () => inputsFor(spec, seed, j + 1, env, 'next') }) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments); (lane w9cz) an observed input names its test; (lane w9du) nextInputs: the arguments of the draw after this one, a hook's next render (rerenderHook)
     }
     // (lane w9ep) a load that threw (loadInner keepThrow) is the load's outcome: the unit runs when every side's load ended
@@ -3841,11 +3843,12 @@ async function runPairOnce(opts) {
       // and only a difference of its own runs is a witness; with none, the load's failure is the verdict, as before.
       // LEAN_BREAK=hs-other-load-differs: the load fails at once
       if (!broken('hs-other-load-differs') && t.at !== null && threw.every(([, x]) => x && x.at === t.at)) loadDiffers ??= why; else harnessAsk = why; } }
+    if (measuring() && recipesOf.parent && recipesOf.candidate) compareRecipes({ parentFile: parent, unit, i, j, recipe: !!recipe, observed: j < 0 }, recipesOf.parent, recipesOf.candidate);
     return sides;
   };
   // a witness's args: the input as drawn, before either call; `parent` and `candidate` keep what each call left. The two
   // sides draw their own copies from one seed, so their drawn renderings are equal; one that differs is named beside it
-  const drawnOf = (sides) => ({ ...(sides.parent.parentDrawn ? { parentArgs: sides.parent.parentDrawn } : {}), record: witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: crumb.input, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } }), args: sides.parent.drawn, ...(JSON.stringify(sides.parent.drawn) !== JSON.stringify(sides.candidate.drawn) ? { drawnCandidate: sides.candidate.drawn } : {}), ...(sides.parent.observed ? { observed: sides.parent.observed } : {}) }); // (lane w9cz) a witness on an observed input names the test that made the call
+  const drawnOf = (sides) => (measuring() && witnessLine({ parentFile: parent, unit, input: crumb.input }), { ...(sides.parent.parentDrawn ? { parentArgs: sides.parent.parentDrawn } : {}), record: witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: crumb.input, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } }), args: sides.parent.drawn, ...(JSON.stringify(sides.parent.drawn) !== JSON.stringify(sides.candidate.drawn) ? { drawnCandidate: sides.candidate.drawn } : {}), ...(sides.parent.observed ? { observed: sides.parent.observed } : {}) }); // (lane w9cz) a witness on an observed input names the test that made the call
   const observeSide = async (sides, name) => { crumb.side = name; tellCrumb(); captureActive(sides[name].env, true); try { const inj = crumb.phase === 'lane B' ? injectedCut(name, crumb.input) : null; if (inj) return inj; return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); } }; // the side being observed joins the breadcrumb
   const observeBoth = (sides, record) => (record ? recording(records, async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')]) : (async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')])());
   // (design/witness-replay.md) one recorded drawn input on both versions, once: no draw, no search, no record
