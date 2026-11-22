@@ -123,12 +123,27 @@ test('pr.mjs writes <identity>.refusals.json for the pr-intake fixture, in --run
       assert.equal(third.status, 0, third.stderr);
       for (const f of ledgerOf(runs, report.identity, 2)) assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')).records, records);
     });
-    // a preview starts no lane and writes no refusals file
-    check('a preview writes no refusals file', () => {
+    // (the lead's word, 23 Nov) since 1241401158 a preview writes its ledger as every run does: ONE run folder whose rows
+    // are all made without running code (every attempt's lanes not-run, or none for an artifact; the walks folder empty;
+    // the worker report with 0 units in every group; no draws record), and its refusals file inside
+    check('a preview writes one run folder, its rows made without running code, its refusals file inside', () => {
       const previewRuns = path.join(tmp, 'preview-runs');
       const preview = spawnSync(process.execPath, [pr, ...args, '--preview', '--runs-dir', previewRuns, '--json', path.join(tmp, 'preview.json')], { encoding: 'utf8' });
       assert.equal(preview.status, 0, preview.stderr);
-      assert.ok(!fs.existsSync(previewRuns));
+      const folders = fs.readdirSync(previewRuns);
+      assert.equal(folders.length, 1, `run folders: ${folders.join(', ')}`);
+      const run = path.join(previewRuns, folders[0]), names = fs.readdirSync(run);
+      const attempts = fs.readdirSync(path.join(run, 'attempts'));
+      assert.ok(attempts.length > 0, 'no attempt');
+      for (const a of attempts) {
+        const lanes = JSON.parse(fs.readFileSync(path.join(run, 'attempts', a, 'terminal.json'), 'utf8')).lanes ?? {};
+        assert.ok(Object.values(lanes).every((l) => l === 'not-run'), `attempt ${a}: lanes ${JSON.stringify(lanes)}`);
+      }
+      assert.deepEqual(fs.existsSync(path.join(run, 'walks')) ? fs.readdirSync(path.join(run, 'walks')) : [], [], 'the walks folder holds a walk');
+      const order = JSON.parse(fs.readFileSync(path.join(run, 'worker-report.json'), 'utf8')).order ?? [];
+      assert.ok(order.length > 0 && order.every((g) => Array.isArray(g.units) && g.units.length === 0), `worker report order: ${JSON.stringify(order)}`);
+      assert.deepEqual(names.filter((n) => /draw/i.test(n)), [], 'a draws record');
+      assert.equal(names.filter((n) => n.endsWith('.refusals.json')).length, 1, `files: ${names.join(', ')}`);
     });
     if (fails.length) assert.fail(`${fails.length} check(s) failed:\n${fails.join('\n')}`);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
