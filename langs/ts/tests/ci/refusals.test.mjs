@@ -26,6 +26,24 @@ function shape(record) {
   for (const key of Object.keys(record)) assert.ok(['check', 'unit', 'file', 'location', 'kind', 'input', 'lines', 'advice', 'reason'].includes(key), key);
 }
 
+// (22 Nov, the lead's word; 1241401158 made a run's runs folder hold the supervisor's durable ledger) every run writes one
+// run folder (run-*) into the runs folder, and the refusals file is inside it; the ledger's own files are named: tasks.json,
+// and for each task its attempt folder with attempt.json, row.json and completion.json. Returns the refusals files.
+const ledgerOf = (dir, identity, n) => {
+  const entries = fs.readdirSync(dir).sort();
+  assert.equal(entries.length, n, `${dir}: ${n} run folder(s), got ${JSON.stringify(entries)}`);
+  return entries.map((e) => {
+    const run = path.join(dir, e);
+    assert.ok(e.startsWith('run-') && fs.statSync(run).isDirectory(), `${e} is a run folder`);
+    const refusals = path.join(run, `${identity}.refusals.json`);
+    assert.ok(fs.existsSync(refusals), `${e} holds ${identity}.refusals.json`);
+    const { tasks } = JSON.parse(fs.readFileSync(path.join(run, 'tasks.json'), 'utf8'));
+    assert.ok(Array.isArray(tasks) && tasks.length > 0, `${e}/tasks.json names its tasks`);
+    for (const t of tasks) for (const f of ['attempt.json', 'row.json', 'completion.json']) assert.ok(fs.existsSync(path.join(run, 'attempts', t.attemptId, f)), `${e}/attempts/${t.attemptId}/${f}`);
+    return refusals;
+  });
+};
+
 test('pr.mjs writes <identity>.refusals.json for the pr-intake fixture, in --runs-dir and by default in .lean/runs', { timeout: 300000 }, () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-refusals-'));
   try {
@@ -38,8 +56,7 @@ test('pr.mjs writes <identity>.refusals.json for the pr-intake fixture, in --run
     const report = JSON.parse(fs.readFileSync(json, 'utf8'));
     assert.equal(report.rows.length, 7);
     assert.equal(report.rows.find((r) => r.file === 'added.ts')?.verdict, 'NEW'); // no equality claim, so no refusal record
-    const file = path.join(runs, `${report.identity}.refusals.json`);
-    assert.deepEqual(fs.readdirSync(runs), [path.basename(file)]);
+    const [file] = ledgerOf(runs, report.identity, 1);
     const written = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(written.identity, report.identity);
     const { records } = written;
@@ -76,8 +93,12 @@ test('pr.mjs writes <identity>.refusals.json for the pr-intake fixture, in --run
     assert.equal(again.status, 0, again.stderr);
     const second = JSON.parse(fs.readFileSync(json, 'utf8'));
     assert.equal(second.identity, report.identity);
-    const defaultFile = path.join(refs.repo, '.lean', 'runs', `${report.identity}.refusals.json`);
+    const [defaultFile] = ledgerOf(path.join(refs.repo, '.lean', 'runs'), report.identity, 1);
     assert.deepEqual(JSON.parse(fs.readFileSync(defaultFile, 'utf8')).records, records);
+    // a second run into the same runs folder: two run folders, each with its own refusals file, the same records
+    const third = spawnSync(process.execPath, [pr, ...args, '--runs-dir', runs, '--json', json], { encoding: 'utf8' });
+    assert.equal(third.status, 0, third.stderr);
+    for (const f of ledgerOf(runs, report.identity, 2)) assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')).records, records);
     // a preview starts no lane and writes no refusals file
     const previewRuns = path.join(tmp, 'preview-runs');
     const preview = spawnSync(process.execPath, [pr, ...args, '--preview', '--runs-dir', previewRuns, '--json', path.join(tmp, 'preview.json')], { encoding: 'utf8' });
