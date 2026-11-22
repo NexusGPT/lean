@@ -29,8 +29,8 @@
  },
  "expected": {
   "tests/ci/refusals.test.mjs": {
-   "finding": "three fixture rows not dated (loader.ts loads and gives a WITNESS, plain.js refused untyped-js, refused.ts named dynamic-eval): open",
-   "since": "1241401158"
+   "finding": "a difference reported on a module that throws at load on both sides (loader.ts: lane B runs the unit, the records hold no load failure), since 6 Nov, between aa92aad2ad and 38483cda1b (out/sw/ref3/finding-loader.txt)",
+   "since": "38483cda1b"
   },
   "tests/observed-two-form.mjs": {
    "finding": "the no-real-act rule counts any builtin call lean answered with a stand-in at load as an act: a debug-log call takes the observed test away",
