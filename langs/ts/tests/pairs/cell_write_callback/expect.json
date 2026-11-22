@@ -1,0 +1,17 @@
+{
+ "why": "(m-hard-ask, design/cell-writes.md, red first) a condition on a module binding a callback sets, the callback handed to the world by another exported function (attach): cleanup's changed line runs only once the world has fired it. The value written there is computed (the callback's argument), so the move sets a handle of the world: WITNESS in one try (PASS-bounded, 30 returned before the line, on 592f2b34fa). LEAN_BREAK=cell-writes: PASS-bounded.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "cleanup": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "cell-writes",
+   "b": {
+    "cleanup": "PASS-bounded"
+   }
+  }
+ ]
+}

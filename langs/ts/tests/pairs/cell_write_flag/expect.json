@@ -1,0 +1,17 @@
+{
+ "why": "(m-hard-ask, design/cell-writes.md, red first) a condition on a module binding another exported function of the module sets: uninstall's changed line runs only after install() set `installed`. The cell is read at its load value false on every input, and `!installed` is a truthiness test: no meet, no move (PASS-bounded, the statements 0 of 2, on 592f2b34fa). Now the cell takes each value the module's own code writes to it (true): WITNESS in one try. LEAN_BREAK=cell-writes: PASS-bounded.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "uninstall": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "cell-writes",
+   "b": {
+    "uninstall": "PASS-bounded"
+   }
+  }
+ ]
+}

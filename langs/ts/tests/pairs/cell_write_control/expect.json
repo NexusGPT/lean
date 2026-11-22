@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/cell-writes.md) the control: a cell the module's own code writes only false to: the condition `if (enabled)` stays never true, since no value the code does not write is ever set; PASS-bounded with the line unreached, on 592f2b34fa and with the rule alike.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "report": "PASS-bounded"
+ }
+}
