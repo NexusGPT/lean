@@ -35,6 +35,10 @@ function searchWords(s) {
 function worldWords(w, bound, newUnit) {
   if (newUnit) return { ran: false, why: 'a new unit: the world search compares two sides' };
   if (!w || typeof w !== 'object') return { ran: false, why: cut(bound?.worldNot) ?? 'no world record' };
+  // (lane m-hard-survivors-read-parity, design/phase-keeps.md) a world phase the phase-keeps gate did not start examined no
+  // start: the words say it did not start, in the gate's own sentence, and count no infection (the record's notStarted,
+  // or its stop for a record written before the flag). LEAN_BREAK=reach-not-started: infected 0 and "no infected start"
+  if ((w.notStarted || /^not started: /.test(String(w.stop ?? ''))) && !broken('reach-not-started')) return { ran: false, why: cut(w.stop), starts: Number(w.starts) || 0 };
   const infected = (Number(w.infectedByDraws) || 0) + (Number(w.infectedByChange) || 0), past = w.pastExit ? Number(w.pastExit.climbs) || 0 : 0;
   return { stop: cut(w.stop), tried: Number(w.tried) || 0, starts: Number(w.starts) || 0, infected, climbed: Number(w.climbed) || 0, pastExit: past, ...(w.pastExit ? { reachedChange: Number(w.pastExit.reachedChange) || 0 } : {}), ...(!infected && !w.pastExit && Number(w.starts) > 0 ? { shut: 'no infected start, and a draw ran the change: no climb' } : {}) };
 }
