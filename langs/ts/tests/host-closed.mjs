@@ -38,7 +38,7 @@ check(p.verdict === 'PASS-bounded', `3. parity: the program's own code from text
 const t = run('exec/run.mjs', path.join(F, 'template'), 'hello');
 check(t.verdict === 'PASS-bounded', `4. template: lodash's template with the side's function maker: ${t.verdict}${t.verdict ? '' : ' ' + t.err}`);
 const own = path.join(tmp, 'pr'); fs.mkdirSync(own, { recursive: true });
-await prPair(path.join(F, 'pr'), { tmp: own, env: { LEAN_W1F_KEEP: '1', ...(env.LEAN_BREAK ? { LEAN_BREAK: env.LEAN_BREAK } : {}) } });
+await prPair(path.join(F, 'pr'), { tmp: own, secondStart: true, env: { LEAN_W1F_KEEP: '1', ...(env.LEAN_BREAK ? { LEAN_BREAK: env.LEAN_BREAK } : {}) } });
 const rep = fs.readdirSync(own).map((d) => path.join(own, d, 'report.json')).find((f) => fs.existsSync(f));
 const rows = rep ? JSON.parse(fs.readFileSync(rep, 'utf8')).rows ?? [] : [];
 const probe = rows.find((x) => x.file === 'a.ts' && x.unit === 'probe'), rate = rows.find((x) => x.file === 'b.ts' && x.unit === 'rate');

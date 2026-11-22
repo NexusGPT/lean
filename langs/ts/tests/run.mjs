@@ -58,14 +58,19 @@ if (!process.env.LEAN_WORKER_HEAP_MB && !PAIR_ONLY) process.env.LEAN_WORKER_HEAP
 process.env.LEAN_SEARCH ??= '1';
 const t0 = Date.now();
 
-const run = (cmd, args, env) => spawnSync(cmd, args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26, env: env ? { ...process.env, ...env } : process.env });
+// (m-hard-ask, design/host-closed.md) the suite starts lean's entries as a real run does: with the option, so it pays no second
+// start; not under LEAN_BREAK=host-code-open (the process's or the row's own), which keeps the host realm open on purpose.
+// tests/host-closed.mjs starts its entries itself, without the option, to test the second start.
+const ENTRY = /(?:^|[\\/])(?:check|pr|run|replay-witness)\.mjs$/;
+const closedArgs = (cmd, args, env) => (cmd === 'node' && args.length && ENTRY.test(String(args[0])) && ![process.env.LEAN_BREAK, env?.LEAN_BREAK].some((b) => String(b ?? '').split(/[,+]/).includes('host-code-open')) ? ['--disallow-code-generation-from-strings', ...args] : args);
+const run = (cmd, args, env) => spawnSync(cmd, closedArgs(cmd, args, env), { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26, env: env ? { ...process.env, ...env } : process.env });
 const NORMALISE = [[tmp, '<tmp>'], [path.join(here, 'pairs'), '<pairs>'], [root, '<root>']];
 // the same, through the step cache: `files` what the command reads, `outs` what it writes (restored on a hit)
 const crun = (cmd, args, { files = [], outs = [], env = null } = {}) => cachedRun(run, cmd, args, { root, files, outs, env, normalise: NORMALISE });
 // a `node check.mjs` child under its wall cap: three times the bounds its arguments state plus 60 s (check.mjs
 // checkWallCapMs); on the cap it is killed with every process under it (exec/capped.mjs) and the run log names it
 const checkMjs = path.join(here, '../check.mjs');
-const capRun = (args) => async (cmd, a, env) => { const r = await spawnCollect(cmd, a, { cwd: root, maxBuffer: 1 << 26, env: env ? { ...process.env, ...env } : process.env, dir: tmp, wallCapMs: checkWallCapMs(args) }); if (r.error?.code === 'ETIMEDOUT') console.error(`check.mjs ${args.join(' ')}: ${r.stderr.trim().split('\n').pop()}`); return r; };
+const capRun = (args) => async (cmd, a, env) => { const r = await spawnCollect(cmd, closedArgs(cmd, a, env), { cwd: root, maxBuffer: 1 << 26, env: env ? { ...process.env, ...env } : process.env, dir: tmp, wallCapMs: checkWallCapMs(args) }); if (r.error?.code === 'ETIMEDOUT') console.error(`check.mjs ${args.join(' ')}: ${r.stderr.trim().split('\n').pop()}`); return r; };
 const runCheck = (args, env) => capRun(args)('node', [checkMjs, ...args], env);
 const crunCheck = (args, { files = [], outs = [], env = null } = {}) => cachedRunAsync(capRun(args), 'node', [checkMjs, ...args], { root, files, outs, env, normalise: NORMALISE });
 // a Dafny run past its wall cap (pool.mjs spawnCollect) is not proved, its summary the cap's own line
@@ -529,7 +534,7 @@ const withEnv = (env) => (env ? { ...process.env, ...env } : process.env);
 // one job's runners: run, crun and dafny as above, each child on the pool; an item of a fan-out names its group
 const runner = (key, group = null) => {
   const job = pool.job(key, { group });
-  const prun = (cmd, args, env, { cwd = root, maxBuffer = 1 << 26, wallCapMs } = {}) => job.run(cmd, args, { cwd, env: withEnv(env), maxBuffer, ...(wallCapMs ? { wallCapMs } : {}) });
+  const prun = (cmd, args, env, { cwd = root, maxBuffer = 1 << 26, wallCapMs } = {}) => job.run(cmd, closedArgs(cmd, args, env), { cwd, env: withEnv(env), maxBuffer, ...(wallCapMs ? { wallCapMs } : {}) });
   return {
     job,
     run: prun,
