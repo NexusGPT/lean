@@ -437,7 +437,8 @@ export class Environment {
     // (m-hard-ask) a request that starts, signals or ends a process is never the linker's quiet read, even inside an
     // installed package's own load: the act rule (new-test.mjs PROCESS_ACT) reads it in the load record
     const act = typeof path === 'string' && ACT_PATH.test(path) && !broken('real-act-recorded');
-    const entry = withSite({ op, path, args: args ?? [], ...(this.linking && !act ? { link: true } : {}), ...(this.loadDrive ? { drive: true } : {}) }, this.siteState?.current?.site); this.trace.push(entry); // (lane p-load-world) `drive`: a request of a function lean's fake ran while the module loaded // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
+    const named = broken('own-names-trace') ? (args ?? []) : (leanNamesCalls.record++, leanNamesOut(args ?? [])); // (lane m-hard-ask-own-names) a fake may hand the trace a value it built without the render (the fetch fake's request shape): lean's own names in it made one, as in a rendered value
+    const entry = withSite({ op, path, args: named, ...(this.linking && !act ? { link: true } : {}), ...(this.loadDrive ? { drive: true } : {}) }, this.siteState?.current?.site); this.trace.push(entry); // (lane p-load-world) `drive`: a request of a function lean's fake ran while the module loaded // (lane w9dj) `link`: the linker's read (new-unit.mjs fake: a synthetic module's exports read at link), never the program's
     if (this.loading && this.wholeLoad) loadEntries.add(entry);
     if (this.trace.length > TRACE_GUARD) this.traceGuard();
   }
@@ -1052,6 +1053,27 @@ export function setRoots({ dirs = [], files = [] } = {}) {
   rootPatterns = [make(files, '<unit file>'), make(dirs, '<root>')].filter(Boolean);
 }
 export const withoutRoots = (s) => { for (const { re, token } of rootPatterns) s = s.replace(re, token); return s; };
+// (lane m-hard-ask-own-names, design/own-names.md) the ONE function that makes lean's own names one name in a value the two
+// sides are compared by: a string as the render shows it (withoutFrames, then withoutRoots: the exact directories and unit
+// files this pair was loaded from, setRoots), an array or a plain record by each element and own data property, anything
+// else as it is. Only plain data is walked (an own data property, never a getter, never a fake or a host object), and a
+// value with nothing to change is returned as the same object. Used by the render (every rendered string) and by
+// Env.record (every trace entry's arguments, which a fake may build without the render: the fetch fake's request shape).
+// LEAN_BREAK=own-names-trace: the trace's arguments as given, as before (the render keeps its own form).
+export function leanNamesOut(v, seen = new Set()) {
+  if (typeof v === 'string') return withoutRoots(withoutFrames(v));
+  if (!v || typeof v !== 'object' || v.__isFake || seen.has(v)) return v;
+  const proto = Object.getPrototypeOf(v);
+  if (!Array.isArray(v) && proto !== Object.prototype && proto !== null) return v;
+  seen.add(v);
+  try {
+    if (Array.isArray(v)) { let out = null; for (let i = 0; i < v.length; i++) { const d = Object.getOwnPropertyDescriptor(v, i); if (!d || !('value' in d)) continue; const x = leanNamesOut(d.value, seen); if (x !== d.value) { out ??= v.slice(); out[i] = x; } } return out ?? v; }
+    let out = null;
+    for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(v))) { if (!('value' in d) || !d.enumerable) continue; const x = leanNamesOut(d.value, seen); if (x !== d.value) { out ??= { ...v }; out[k] = x; } }
+    return out ?? v;
+  } finally { seen.delete(v); }
+}
+export const leanNamesCalls = { record: 0 }; // (own-names) the trace entries whose arguments went through leanNamesOut (tests/own-names.mjs)
 export function withoutFrames(s) {
   if (!s.includes('\n    at ')) return s;
   const lines = s.split('\n'), kept = lines.filter((l, i) => i === 0 || !FRAME.test(l));
@@ -1169,7 +1191,7 @@ function renderValue(v, depth, seen, share) {
   const t = typeof v;
   if (t === 'number') return Number.isNaN(v) ? { $nan: true } : v === Infinity ? { $infinity: 1 } : v === -Infinity ? { $infinity: -1 } : Object.is(v, -0) ? { $negativeZero: true } : v;
   if (t === 'boolean') return v;
-  if (t === 'string') return withoutRoots(withoutFrames(v));
+  if (t === 'string') return leanNamesOut(v); // (own-names) the one function, as the trace's arguments
   if (t === 'bigint') return { $bigint: v.toString() };
   if (t === 'symbol') { // a symbol by its description: its identity is no value the other side can hold (each side draws and makes its own)
     if (broken('w9em-drawn-symbols')) return { $symbol: v.description ?? null };
@@ -1208,8 +1230,8 @@ const pastDeadline = (env) => { if (!worldDeadline.at || env.loading || Date.now
 // an error's message, as its own getter answers it: a getter that throws (a ZodError whose issues hold what JSON cannot
 // print) names the throw instead of ending the run (lane hs-render-requests; the break: the read as before, uncaught)
 function messageOf(v) {
-  if (broken('hs-render-requests')) return typeof v.message === 'string' ? withoutRoots(v.message) : v.message;
-  try { const m = v.message; return typeof m === 'string' ? withoutRoots(m) : m; } catch (e) { return { $unreadable: String(e && e.message || e).slice(0, 120) }; }
+  if (broken('hs-render-requests')) return typeof v.message === 'string' ? leanNamesOut(v.message) : v.message; // (own-names) the one function
+  try { const m = v.message; return typeof m === 'string' ? leanNamesOut(m) : m; } catch (e) { return { $unreadable: String(e && e.message || e).slice(0, 120) }; }
 }
 // (lane m-hard-survivors, design/thrown-record.md) where an error was thrown, for the behaviour record's "first:" only:
 // its own message (an engine-made one too: the record is no outcome, so the implementation's words may stand there) and
