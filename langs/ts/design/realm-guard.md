@@ -1,0 +1,54 @@
+# realm-guard (lane m-hard-ask, 22 Nov)
+
+## What it fixes
+The unit's context is handed some of the host's own classes (exec/run.mjs sandbox: Object, Array, String, Promise, Error's
+proxies, Buffer, ...) and real builtins (exec/fakes/pure.mjs). A program that changes a member of one of them, or freezes
+one, changes it for lean's own code and for the other side in the same worker. The pairs of 22 Nov (out/cg/proto, out/cg/B):
+- a polyfill on one side hid a real difference, in both orders;
+- a freeze made a false WITNESS on two identical files;
+- one replaced array method turned every switch off;
+- a replaced map or split broke lane B, and a replaced then ended the run.
+No record said so. Until the program's names are the context's own classes (the larger route), this DETECTS the change.
+
+## The rule
+- exec/realm-guard.mjs fingerprints 141 host classes and objects: the global classes and namespaces the context can
+  reach (with their prototypes), the typed-array base, the iterator prototypes, and the pure builtin modules' objects
+  and classes. The fingerprint holds each own member's key, value identity and attributes, and whether the holder is
+  extensible, sealed or frozen.
+- The true state is taken when the module loads, in the worker, before any code under check runs. It is taken once more
+  right after lean's own allocation wrappers are installed at the process's first context (realmRebase), once.
+- The guards:
+  - after each side's load and after each side's input (exec/run.mjs mountSides, observeSide);
+  - after each side's module evaluation (module units);
+  - at the unit's end (runPairInProcess; the new-file child's units).
+  A change is attributed to the side and phase whose guard first sees it.
+- The verdict:
+  - a member replaced or removed, its attributes changed, or a holder frozen, sealed or made non-extensible, by either
+    side or an unattributed phase: ASK, kind host-realm-changed, its words naming the path;
+  - members added and the two sides' additions differ (a member on one side only, or another source text or value): ASK,
+    the same kind;
+  - members added alike by both sides: the verdict stands, with the key.
+  - a unit already ASK (another rule's words, such as the witness control's "differs from itself") keeps its words,
+    with the key.
+  A run that breaks lean's own code after such a change says so too (the ASK, with lean's failure).
+- A changed process runs no further unit:
+  - lane B's worker runs one unit and ends;
+  - the new-file child stops after the changed unit, and its parent resumes the rest in a fresh child;
+  - the list entry's child ends after the item;
+  - any other process that runs units in-process (pr.mjs's ledger worker for new units) answers each later unit ASK:
+    "host realm changed before this unit".
+- The record: lane B's bound.hostRealm and result.hostRealm; check.mjs output `hostRealm` (and `kind`); the pr.mjs row
+  key `hostRealm` = { changes: [{ path, kind: added | replaced | removed | attributes | frozen | sealed |
+  not extensible, side: parent | candidate | unknown, at }] (at most 12), total, verdict }.
+- The detector uses nothing the program can change: its reflection functions are taken at load. Below its marker it walks
+  with index loops and calls no method of any value; tests/realm-guard.mjs reads its source.
+- LEAN_BREAK=host-realm-guard: no fingerprint, no guard, no key.
+
+## Limits
+- Both sides adding the same polyfill CONDITIONALLY (`if (!X.prototype.m) ...`) reads ASK: in one realm the second side
+  finds the member and adds nothing, which the detector cannot tell from a side that never adds it.
+- A replaced Promise.prototype.then can end the worker before its end guard. The run then says it ended inside a unit
+  (check.mjs: "the run ended before a verdict").
+
+## Tests
+tests/realm-guard.mjs (rows realm-guard, realm-guard-break).
