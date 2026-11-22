@@ -94,6 +94,10 @@
    "class": "operator",
    "changesVerdict": true
   },
+  "LEAN_MEASURE_RECIPES": {
+   "class": "operator",
+   "changesVerdict": false
+  },
   "LEAN_MEM_PROBE": {
    "class": "testOnly",
    "changesVerdict": false
