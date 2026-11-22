@@ -1,0 +1,46 @@
+[
+ {
+  "cell": "own prototype of a record literal | an array literal",
+  "why": "made by the join: each joined chain runs the intrinsic prototype, the host prototype of its class, the host Object.prototype, and leaves the context Object.prototype out; a chain cannot hold both Object prototypes (each is immutable, its own prototype null), so a member put on a record literal own prototype is no longer found from it (the lead ruled the join kept: the form by the class name, 6 cells, is the common one)"
+ },
+ {
+  "cell": "own prototype of a record literal | an async promise",
+  "why": "made by the join: each joined chain runs the intrinsic prototype, the host prototype of its class, the host Object.prototype, and leaves the context Object.prototype out; a chain cannot hold both Object prototypes (each is immutable, its own prototype null), so a member put on a record literal own prototype is no longer found from it (the lead ruled the join kept: the form by the class name, 6 cells, is the common one)"
+ },
+ {
+  "cell": "own prototype of a record literal | an engine error",
+  "why": "made by the join: each joined chain runs the intrinsic prototype, the host prototype of its class, the host Object.prototype, and leaves the context Object.prototype out; a chain cannot hold both Object prototypes (each is immutable, its own prototype null), so a member put on a record literal own prototype is no longer found from it (the lead ruled the join kept: the form by the class name, 6 cells, is the common one)"
+ },
+ {
+  "cell": "Object.prototype | a record literal",
+  "why": "before the join and after it: the larger route (the program global names ARE the context own classes) removes it: the literal is the context realm, the name the host one"
+ },
+ {
+  "cell": "Object.prototype | a string",
+  "why": "before the join and after it: the larger route (the program global names ARE the context own classes) removes it: a primitive reads the context realm wrapper prototype"
+ },
+ {
+  "cell": "String.prototype | a string",
+  "why": "before the join and after it: the larger route (the program global names ARE the context own classes) removes it: the name is the host String, the primitive the context realm"
+ },
+ {
+  "cell": "own prototype of a string | a string",
+  "why": "before the join and after it: the larger route (the program global names ARE the context own classes) removes it: the string own prototype read through lean is the host one, the primitive reads the context one"
+ },
+ {
+  "cell": "Object.prototype | a number",
+  "why": "before the join and after it: the larger route (the program global names ARE the context own classes) removes it: a primitive reads the context realm wrapper prototype"
+ },
+ {
+  "cell": "own prototype of an array literal | a handed array",
+  "why": "before the join and after it: the larger route (the program global names ARE the context own classes) removes it: a handed array is made in the host realm"
+ },
+ {
+  "cell": "own prototype of a record literal | a handed array",
+  "why": "before the join and after it: the larger route (the program global names ARE the context own classes) removes it: a handed array is made in the host realm"
+ },
+ {
+  "cell": "own prototype of a record literal | a handed record",
+  "why": "before the join and after it: the larger route (the program global names ARE the context own classes) removes it: a handed record is made in the host realm"
+ }
+]

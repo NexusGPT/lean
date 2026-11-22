@@ -33,6 +33,7 @@ export const HOST_NOT_HELD = [
   { name: 'process.env.LEAN_FAKES', file: 'exec/fakes/protocol.mjs', why: 'set once when the module loads, under its break' },
   { name: 'process.env.LEAN_REACH', file: 'exec/repr.mjs', why: 'a measuring tool sets it around a whole runPair: no guarded call is on the stack' },
   { name: 'process.stdout.write', file: 'check.mjs', why: 'the translate server silences its own output around translateCommand: no guarded call is on the stack' },
+  { name: 'Object[Symbol.hasInstance]', file: 'exec/realm-join.mjs', why: 'set once for the process (the host Object answers instanceof for a value whose chain holds a context\'s Object.prototype), never put back' },
   { name: 'process.stderr.write', file: 'check.mjs', why: 'the translate server silences its own output around translateCommand: no guarded call is on the stack' },
 ];
 

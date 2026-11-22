@@ -1,5 +1,18 @@
 # The instance test of a class name answers for both realms (lane m-hard-survivors-class-identity)
 
+**What stays different from one engine realm after route 1.** (1) The constructor and prototype cells of
+tests/class-identity.known.json (33): `.constructor === <name>` for every class lean hands wrapped and for every value the
+context makes, `Object.getPrototypeOf(value) === <name>.prototype` for values the context makes, the Map and Set prototype
+read, a handed Uint8Array's shape. (2) The 11 prototype-extension cells of tests/class-identity.ext-known.json: a member put
+on Object.prototype or String.prototype by name read from a record literal, a string or a number; a member put on a
+literal's own prototype read from a handed array or record; and 3 cells the join itself makes (a member put on a record
+literal's own prototype, read from an array, a promise or an engine error: a joined chain leaves the context's
+Object.prototype out). Only the larger route removes them: while the program's global names are the host's classes, a
+value the context makes and a value the host makes have two prototypes for one class, and no chain holds both Object
+prototypes (each is immutable); when the names ARE the context's own classes (route 3), one realm holds every value.
+The prototype joins are writes on the CONTEXT's objects (its intrinsic prototypes), so they stand in no host-state table;
+the host Object's instance rule is host state, set once: exec/host-state.mjs HOST_NOT_HELD.
+
 **The fault.** The unit's context hands the program the HOST's classes by name (exec/run.mjs: Object, Array, String,
 Boolean, Map, Set, Symbol, Promise, URL, URLSearchParams, TextEncoder, TextDecoder, BigInt, Proxy; the parse proxies of
 RegExp and Number; WeakMap and WeakSet as subclasses; Date as lean's FakeDate; Buffer; the eight error classes through
