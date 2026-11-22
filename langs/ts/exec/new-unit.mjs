@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom, fileClassFieldsDefine } from '../common.mjs';
-import { realOfSide, sandbox, pickUnit, observe as observeRun, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf, askedAtLoad, runnerProfile } from './run.mjs';
+import { realOfSide, sandbox, pickUnit, observe as observeRun, injectedCut, clockCutsRecord, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf, askedAtLoad, runnerProfile } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, ownLook, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline, quietCoreReads, quietCoreKinds, resetQuietCoreReads, quietCoreUsed, provisionalReads } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
@@ -1627,6 +1627,7 @@ async function runNewInner(opts) {
   const cases = []; // every closed call, as a test restates it (new-test.mjs): its input, its outcome, the statements it completed
   const reach = { inputs: 0, admitted: 0, closed: 0, notAdmitted: 0, world: 0, worldOps: new Map(), graphWorld: null, standIn: { inputs: 0, closed: 0, world: 0 } }; // standIn (lane w9av): the inputs admitted only through lean's handle for a type it cannot read
   const refused = []; let refusedReason = null; // the inputs whose drawn world the module's evaluation refused
+  const newCuts = []; // (m-hard-ask, design/clock-cuts.md) the inputs a clock cut in the new unit's draws, each its bound (one side: the candidate)
   let harnessStops = 0, harnessFirst = null; // (lane m-speed, design/load-cpu-bound.md) the inputs the call's wall guard stopped under its CPU bound: the machine's, no observation
   // (lane w9ct) the unit's behaviour record: every drawn input, admitted or not, with what it completed; the writer
   // reads it beside the cases and names the statements no input completes (design/w9ct-behaviour-records.md)
@@ -1673,7 +1674,7 @@ async function runNewInner(opts) {
     // reach search starts from a draw whose run recorded one and lists them first. LEAN_BREAK=new-unit-meet-starts: none
     // only the unit's keyed reads and lookups (the key a drawn table holds): a compare's meet stays the search's own
     const ownMeets = broken('new-unit-meet-starts') ? null : drawMeets(); if (ownMeets) { ownMeets.arm(env); env.siteState.meetOnly = new Set(newProbes.entry.meets.filter((m) => m.kind === 'keyed' || m.kind === 'lookup').map((m) => `${newProbes.abs}:${m.k}`)); }
-    const observation = await observe({ env, unit: picked }, spec, inputs, ms);
+    const observation = injectedCut('candidate', i) ?? await observe({ env, unit: picked }, spec, inputs, ms); // (m-hard-ask) the tests' injected cut first
     const answers = env.answers ?? []; env.answers = null;
     if (ownMeets) { env.siteState.meetOnly = null; ownMeets.keep({ from: i, changes: [] }, env, Object.hasOwn(observation.outcome, 'threw'), answers); }
     const withMeets = (w) => { if (ownMeets) Object.defineProperty(w, 'meets', { value: ownMeets.of({ from: i, changes: [] }), enumerable: false }); return w; };
@@ -1681,6 +1682,7 @@ async function runNewInner(opts) {
     // observation of the code, the input skipped and counted (as an input the load refused), the draws go on; any other
     // timeout names the bound that stopped it (the call's CPU or the await's scaled wall). LEAN_BREAK=load-cpu-bound: as before
     const stopBy = !broken('load-cpu-bound') && observation.harness ? env.timeoutStop ?? worldDeadline.stop ?? null : null;
+    if (observation.harness === 'timeout' && !broken('clock-cuts')) { newCuts.push({ input: i, parent: null, candidate: stopBy?.guard ? 'call, starved' : stopBy?.bound ?? observation.cutBy ?? 'unknown' }); bound.clockCuts = clockCutsRecord(newCuts, i + 1, null); } // (m-hard-ask, design/clock-cuts.md)
     if (stopBy?.guard) { harnessStops++; harnessFirst ??= `input ${i}: the call used ${stopBy.cpuMs} ms of CPU in ${stopBy.wallMs} ms of wall, under its CPU bound of ${stopBy.ms} ms`; if (i < n - 1 || refused.length + harnessStops < n) continue; if (harnessStops === n) return stop({ inputs: i, reason: `harness: wall guard on every input (${harnessStops} of ${n}): the machine kept the unit's calls from a core, no observation of the code (first, ${harnessFirst})`, harnessStops: { inputs: harnessStops, first: harnessFirst } }); continue; }
     if (stopBy && observation.harness === 'timeout') observation.harness = stopBy.bound === 'call' ? `timeout (the call's CPU bound of ${stopBy.ms} ms: ${stopBy.cpuMs} ms of CPU)` : `timeout (the await's wall bound of ${stopBy.wallMs} ms${stopBy.unsettled ? ' with nothing armed to settle it' : ''}, the machine's load factor ${stopBy.loadFactor})`;
     if (observation.harness) { addInput(record, inputEntry(record, { i, family: step ? 'edge' : 'seeded', step, args: shown, admitted: 'unknown', observation, hits: env.siteState?.hits ?? null, asked: true })); return stop({ inputs: i, reason: `input ${i}: ${observation.harness}` }); }
