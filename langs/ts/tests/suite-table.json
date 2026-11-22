@@ -11,6 +11,7 @@
  "named": {
   "tests/calls-own-case.mjs": "real-runner",
   "tests/component-source.mjs": "repository-install",
+  "tests/declared-wait-order.mjs": "time-measure",
   "tests/fake-throws.mjs": "real-runner",
   "tests/hash-imports.mjs": "real-runner",
   "tests/hooks-in-render.mjs": "repository-install",

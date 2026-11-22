@@ -55,7 +55,6 @@ export const JOINED = [
   'tests/core-module-shape.mjs',
   'tests/core-quiet-members.mjs',
   'tests/deciding-values.mjs',
-  'tests/declared-wait-order.mjs',
   'tests/declared-wait-pr.mjs',
   'tests/declared-wait.mjs',
   'tests/decorated-field-init.mjs',
