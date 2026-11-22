@@ -7,7 +7,7 @@
 //               name asked) is the one input on which the two versions differ; the IN-SCOPE row carries that witness
 //   unreadable  a calls file that does not parse: the report's stop names it, and the summary's first line says so
 //   node langs/ts/tests/pr-recorded.mjs
-import fs from 'node:fs';
+import fs from 'node:fs'; import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const src = path.join(here, 'fixtures', 'recorded-replay', 'pair');
 let bad = 0;
 const say = (ok, what, got) => { if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${what}: ${got}`); };
-const dir = fs.mkdtempSync(path.join(here, '..', '.pr-recorded-'));
+// (lane m-merge-lean, 22 Nov) the folder is outside the tree and is taken away at the end, also when a check ends the process (process.exit) or a signal does
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-recorded-'));
+const takeAway = () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} };
+process.on('exit', takeAway); for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { takeAway(); process.exit(128 + (sig === 'SIGTERM' ? 15 : 2)); });
 try {
   const repo = path.join(dir, 'repo'); fs.mkdirSync(repo);
   const git = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' });

@@ -1,7 +1,7 @@
 // (lane m-tail-proof, design/branded-ctor-args.md) A method of a class holding a private name, whose constructor takes
 // arguments, runs on a receiver its constructor made from arguments the world answers: the pair is told apart.
 // --break: LEAN_BREAK=branded-ctor-args, lane B asks (private-brand) as before.
-import fs from 'node:fs';
+import fs from 'node:fs'; import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +19,10 @@ export class Tagger {
   }
 }
 `;
-const dir = fs.mkdtempSync(path.join(here, '..', '.branded-ctor-args-')); // beside the suite, as ci/worktree.test.mjs makes its repository
+// (lane m-merge-lean, 22 Nov) the folder is outside the tree and is taken away at the end, also when a check ends the process (process.exit) or a signal does
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'branded-ctor-args-'));
+const takeAway = () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} };
+process.on('exit', takeAway); for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { takeAway(); process.exit(128 + (sig === 'SIGTERM' ? 15 : 2)); });
 // the head reorders the sum: the same behaviour, which lane B's draws must read on a receiver to say
 fs.writeFileSync(path.join(dir, 'parent.ts'), unit('return this.#prefix.length + Math.min(n, this.#limit) * 2;'));
 fs.writeFileSync(path.join(dir, 'candidate.ts'), unit('return Math.min(n, this.#limit) * 2 + this.#prefix.length;'));

@@ -16,7 +16,10 @@ const unit = (k) => `export function spin(n: number): number {
   return n < 0 ? n * ${k} : n * 2;
 }
 `;
-const dir = fs.mkdtempSync(path.join(here, '..', '.budget-input-')); // beside the suite, as ci/worktree.test.mjs makes its repository
+// (lane m-merge-lean, 22 Nov) the folder is outside the tree and is taken away at the end, also when a check ends the process (process.exit) or a signal does
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'budget-input-'));
+const takeAway = () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} };
+process.on('exit', takeAway); for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { takeAway(); process.exit(128 + (sig === 'SIGTERM' ? 15 : 2)); });
 fs.writeFileSync(path.join(dir, 'parent.ts'), unit(2));
 fs.writeFileSync(path.join(dir, 'candidate.ts'), unit(3));
 const run = (extra) => {

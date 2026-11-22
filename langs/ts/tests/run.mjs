@@ -59,6 +59,9 @@ if (!process.env.LEAN_WORKER_HEAP_MB && !PAIR_ONLY) process.env.LEAN_WORKER_HEAP
 // typed input space after its draws agree; LEAN_SEARCH=0 runs the suite without it
 process.env.LEAN_SEARCH ??= '1';
 const t0 = Date.now();
+// (lane m-merge-lean, the lead's word of 22 Nov) the tree's status at the start: after the suite it must hold nothing more
+const treeStatus = () => { const g = spawnSync('git', ['-C', path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), 'status', '--porcelain', '--untracked-files=all', '--', '.'], { encoding: 'utf8' }); return g.status === 0 ? g.stdout.split('\n').filter(Boolean) : null; };
+const treeAtStart = treeStatus();
 
 // (m-hard-ask, design/host-closed.md) the suite starts lean's entries as a real run does: with the option, so it pays no second
 // start; not under LEAN_BREAK=host-code-open (the process's or the row's own), which keeps the host realm open on purpose.
@@ -1411,6 +1414,10 @@ const at = (label) => running[sections.findIndex(([l]) => l === label)];
 Promise.allSettled([at('proof hunt: lane A beside lane B on ever'), at('text-only witnesses: a WITNESS rests on ')]).then(() => countedDone.open());
 for (const s of await Promise.all(running)) { rows.push(...s.rows); rows.push(row('time', s.label, 'wall', true, `${s.seconds} s`)); }
 pool.save();
+{ // (lane m-merge-lean, 22 Nov) every path the tree's status lists after the suite and not at its start was written by a run
+  const after = treeStatus(), was = new Set(treeAtStart ?? []), left = after === null ? null : after.filter((l) => !was.has(l));
+  rows.push(row('tree', 'status after the suite', 'no run writes into the tree it runs in (git status of langs/ts, against its start)', treeAtStart !== null && left !== null && left.length === 0, left === null || treeAtStart === null ? 'git status failed' : left.length ? `${left.length} path(s) written: ${left.slice(0, 6).join(', ')}` : 'nothing written'));
+}
 
 // ----- table -----
 const tableStart = Date.now();

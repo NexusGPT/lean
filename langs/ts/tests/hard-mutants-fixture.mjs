@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), tsDir = path.join(here, '..');
 const bi = process.argv.indexOf('--break');
@@ -28,7 +28,10 @@ const REF = '92ac591777'; // lead-v4: mutate.mjs before the hard kinds (w8f's la
 const fixture = path.join(here, 'fixtures', 'hard_mutants', 'candidate.ts');
 const unitsOf = (file) => [...topLevelFunctions(loadProgram(file, { project: false }).sf).values()].filter((u) => !u.enclosingUnit).map((u) => u.name).sort();
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-hard-mutants-'));
-const ref = path.join(tsDir, 'exec', `.mutate-ref-${process.pid}.mjs`);
+// (lane m-merge-lean, 22 Nov) the folder is outside the tree and is taken away at the end, also when a check ends the process (process.exit) or a signal does
+const ref = path.join(work, 'mutate-ref.mjs'); // its import of ../common.mjs is made absolute when it is written (below)
+const takeAway = () => { try { fs.rmSync(work, { recursive: true, force: true }); } catch {} };
+process.on('exit', takeAway); for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { takeAway(); process.exit(128 + (sig === 'SIGTERM' ? 15 : 2)); });
 try {
   // 1. the sites
   const kinds = new Set(), planted = [];
@@ -50,7 +53,7 @@ try {
   // 3. the first kinds, byte for byte
   const r0 = spawnSync('git', ['-C', tsDir, 'show', `${REF}:langs/ts/exec/mutate.mjs`], { encoding: 'utf8' });
   assert.equal(r0.status, 0, r0.stderr);
-  fs.writeFileSync(ref, r0.stdout);
+  fs.writeFileSync(ref, r0.stdout.replace(/from '\.\.\/([\w./-]+\.mjs)'/g, (m, f) => `from ${JSON.stringify(pathToFileURL(path.join(tsDir, f)).href)}`));
   const pairFiles = [fixture, ...['fixtures/mutants', ...(process.argv.includes('--no-pairs') ? [] : ['pairs'])].flatMap((d) => fs.readdirSync(path.join(here, d)).sort().map((p) => path.join(here, d, p, 'candidate.ts')).filter((f) => fs.existsSync(f)))];
   const refMod = await import(ref);
   const listOf = (fn, file, unit, opts) => { try { return JSON.stringify(fn(file, unit, { project: false, ...opts }).sites); } catch (e) { return `error: ${e.message}`; } };
