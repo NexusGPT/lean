@@ -1,9 +1,9 @@
 # The instance test of a class name answers for both realms (lane m-hard-survivors-class-identity)
 
 **What stays different from one engine realm after route 1.** (1) The constructor and prototype cells of
-tests/class-identity.known.json (33): `.constructor === <name>` for every class lean hands wrapped and for every value the
-context makes, `Object.getPrototypeOf(value) === <name>.prototype` for values the context makes, the Map and Set prototype
-read, a handed Uint8Array's shape. (2) The 11 prototype-extension cells of tests/class-identity.ext-known.json: a member put
+tests/class-identity.known.json (29): `.constructor === <name>` for every class lean hands wrapped and for every value the
+context makes, `Object.getPrototypeOf(value) === <name>.prototype` for values the context makes, a handed Uint8Array's
+shape. (The Map and Set prototype read agrees since build A: lean's readers check the brand before they read.) (2) The 11 prototype-extension cells of tests/class-identity.ext-known.json: a member put
 on Object.prototype or String.prototype by name read from a record literal, a string or a number; a member put on a
 literal's own prototype read from a handed array or record; and 3 cells the join itself makes (a member put on a record
 literal's own prototype, read from an array, a promise or an engine error: a joined chain leaves the context's
@@ -32,11 +32,15 @@ context's Object.prototype cannot take a prototype: the host's Object answers `i
 context's Object.prototype (an own Symbol.hasInstance; a subclass keeps the ordinary test). Each typed-array constructor
 of the context answers for the host's instances too.
 
-**What it leaves (known, tests/class-identity.known.json, 33 cells).** `.constructor === <name>` for every class lean hands
+**What it leaves (known, tests/class-identity.known.json, 29 cells since build A).** `.constructor === <name>` for every class lean hands
 wrapped (the name is the proxy, never the constructor) and for every value the context makes (its constructor is the
-intrinsic); `Object.getPrototypeOf(value) === <name>.prototype` for values the context makes; a Map's and a Set's
-prototype read, which throws in the recording window's snapshot (exec/transitions.mjs: `Object.getPrototypeOf(x).entries`
-called on the Map prototype itself); a handed Uint8Array, which lean draws as a record stand-in (its instance test too,
+intrinsic); `Object.getPrototypeOf(value) === <name>.prototype` for values the context makes; a handed Uint8Array, which lean draws as a record stand-in (its instance test too,
 the one instance-test cell kept, by name). The larger route turns them green one by one; nothing else may differ.
+
+**Build A, the brand check.** lean's readers of a value with a Map's or a Set's tag (the meet probe, search.mjs meetHeld;
+the world walk, run.mjs; the recording window's snapshot, transitions.mjs) read it only when it is one (util.types, or the
+host's own has taken before any window): a Map's prototype holds the tag and no Map data, and the reader called on it
+threw "incompatible receiver" into the program's own comparison. The snapshot records a value it cannot read as
+unreadable, in its own words. `LEAN_BREAK=snapshot-brand`; test tests/snapshot-brand.mjs.
 
 **Switch.** `LEAN_BREAK=class-identity`: as before.

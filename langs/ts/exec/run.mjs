@@ -16,6 +16,7 @@
 //   REFUSE       a repository-owned local source link failed (kind: load)
 //   ASK          a side could not be loaded or run (the reason), or the unit is not found
 import { closedSpawn, ownRepoSpawn } from './closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
+import { types as utilTypes } from 'node:util'; // (lane m-hard-survivors-class-identity) the brand check of a Map
 import { selfPath, pathOfFrame, urlOfPath, pathOfUrl, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt
 import fs from 'node:fs';
@@ -312,7 +313,7 @@ export function holdsChanges(env, pairs, own = null) {
     if (!v || typeof v !== 'object' || v.__isFake || d > 3 || ++visited > HOLDS_WALK || out.length >= HOLDS_PER_RUN) return;
     const tag = Object.prototype.toString.call(v);
     if (tag === '[object Set]' || tag === '[object Map]' || tag === '[object WeakMap]' || tag === '[object WeakSet]' || Array.isArray(v)) found(p, keys, v);
-    if (tag === '[object Map]') { let n = 0; for (const [k, x] of Map.prototype.entries.call(v)) { if (n++ >= 8) break; if (k === null || ['string', 'number', 'boolean'].includes(typeof k)) walk(p, [...keys, { map: k }], x, d + 1); } return; }
+    if (tag === '[object Map]' && (broken('snapshot-brand') || utilTypes.isMap(v))) { let n = 0; for (const [k, x] of Map.prototype.entries.call(v)) { if (n++ >= 8) break; if (k === null || ['string', 'number', 'boolean'].includes(typeof k)) walk(p, [...keys, { map: k }], x, d + 1); } return; }
     if (Array.isArray(v)) { v.slice(0, 8).forEach((x, i) => walk(p, [...keys, i], x, d + 1)); return; }
     if (tag === '[object Set]' || !isPlainValue(v)) return;
     for (const k of Object.keys(v).slice(0, 24)) walk(p, [...keys, k], v[k], d + 1);

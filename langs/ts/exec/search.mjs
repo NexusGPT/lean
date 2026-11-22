@@ -10,6 +10,7 @@
 // left, or at its bounds (inputs tried, wall time). A divergence counts only after a second run on fresh environments
 // gives the same two observations.
 import path from 'node:path';
+import { types as utilTypes } from 'node:util'; // (lane m-hard-survivors-class-identity) the brand check of a Map or a Set
 import { ts, topLevelFunctions, sourceText, unitNamed } from '../common.mjs';
 import { makeRng, reading, objectMeetOf, OWN_INSTANCES } from './fake.mjs';
 import { elementDraw } from './gen.mjs';
@@ -1490,7 +1491,9 @@ export function flagPairsOf(l, r, result, all = null) {
 export function meetHeld(v) {
   if (v && typeof v === 'object' && !v.__isFake) {
     const tag = Object.prototype.toString.call(v);
-    if (tag === '[object Map]' || tag === '[object Set]') { // the built-in methods read the internal slots, whatever realm made the collection; no code of the program runs
+    // (lane m-hard-survivors-class-identity, build A) only a real Map or Set (a Map's prototype holds the tag and no data: its keys
+    // called on it threw into the program's comparison); LEAN_BREAK=snapshot-brand: by the tag alone, as before
+    if ((tag === '[object Map]' && (broken('snapshot-brand') || utilTypes.isMap(v))) || (tag === '[object Set]' && (broken('snapshot-brand') || utilTypes.isSet(v)))) { // the built-in methods read the internal slots, whatever realm made the collection; no code of the program runs
       const keys = []; for (const k of (tag === '[object Map]' ? Map.prototype.keys.call(v) : Set.prototype.values.call(v))) { keys.push(k); if (keys.length >= 16) break; }
       return { collection: true, keys, obj: v, has: (x) => (tag === '[object Map]' ? Map.prototype.has.call(v, x) : Set.prototype.has.call(v, x)) };
     }

@@ -14,7 +14,22 @@ const idOf = (x) => { if (x === null || (typeof x !== 'object' && typeof x !== '
 const seen = (x) => x !== null && (typeof x === 'object' || typeof x === 'function') && ids.has(x);
 const isObj = (x) => x !== null && (typeof x === 'object' || typeof x === 'function');
 const MAX_PER_OP = 256; // records kept per operation per run; the calls beyond it are counted (summary.calls), never snapshotted
-const snap = (x) => { // the contents of a receiver or argument: primitives by value, objects by id
+// (lane m-hard-survivors-class-identity, design/class-identity.md, build A) the snapshot never throws into the program: a
+// Map or a Set is read only when it is one (a brand check with the host's own has, taken here before any window patches it:
+// it reads a Map of either realm), by the host's own readers, never by a method the value's prototype holds (the
+// prototype object itself carries the Map tag and no Map data: its own entries called on it threw "incompatible receiver"
+// into the program's Object.getPrototypeOf). A value it cannot read is recorded as unreadable, in its own words.
+// LEAN_BREAK=snapshot-brand: as before
+const MAP_HAS = Map.prototype.has, MAP_ENTRIES = Map.prototype.entries, SET_HAS = Set.prototype.has, SET_VALUES = Set.prototype.values;
+const branded = (has, x) => { try { Reflect.apply(has, x, [undefined]); return true; } catch { return false; } };
+const snap = (x) => { if (broken('snapshot-brand')) return snapAsBefore(x); try { return snapBranded(x); } catch (e) { return { kind: 'unreadable', why: `the recorder could not read the value: ${String(e && e.message).slice(0, 120)}` }; } };
+const snapBranded = (x) => {
+  if (isObj(x) && x.__isFake) return { kind: 'fake', id: idOf(x) };
+  if (isMapLike(x) && !Array.isArray(x)) { if (!branded(MAP_HAS, x)) return { kind: 'unreadable', why: 'the tag of a Map without a Map\'s data (a Map prototype, or a stand-in)' }; const out = []; for (const [k, v] of Reflect.apply(MAP_ENTRIES, x, [])) out[out.length] = [isObj(k) ? { id: idOf(k) } : k, isObj(v) ? { id: idOf(v) } : v]; return { kind: 'map', entries: out }; }
+  if (isSetLike(x) && !Array.isArray(x)) { if (!branded(SET_HAS, x)) return { kind: 'unreadable', why: 'the tag of a Set without a Set\'s data (a Set prototype, or a stand-in)' }; const out = []; for (const v of Reflect.apply(SET_VALUES, x, [])) out[out.length] = isObj(v) ? { id: idOf(v) } : v; return { kind: 'set', items: out }; }
+  return snapAsBefore(x);
+};
+const snapAsBefore = (x) => { // the contents of a receiver or argument: primitives by value, objects by id
   if (isObj(x) && x.__isFake) return { kind: 'fake', id: idOf(x) }; // a fake is the outside: its keys are a request of the world, so the recorder never enumerates them (a read the harness makes is no request of the unit's)
   if (Array.isArray(x)) { const out = []; let accessor = false; for (let i = 0; i < x.length; i++) { const dsc = Object.getOwnPropertyDescriptor(x, i); if (dsc && (dsc.get || dsc.set)) accessor = true; out[i] = i in x ? (isObj(x[i]) ? { id: idOf(x[i]) } : x[i]) : { hole: true }; } return accessor ? { kind: 'array', items: out, accessor: true } : { kind: 'array', items: out }; }
   if (isMapLike(x)) { const out = []; for (const [k, v] of Object.getPrototypeOf(x).entries.call(x)) out[out.length] = [isObj(k) ? { id: idOf(k) } : k, isObj(v) ? { id: idOf(v) } : v]; return { kind: 'map', entries: out }; }
