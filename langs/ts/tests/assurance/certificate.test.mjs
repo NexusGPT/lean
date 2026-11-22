@@ -68,7 +68,19 @@ test('certificate: words given beside the files never reach the verdict or the c
   for (const k of Object.keys(res)) assert.ok(top.includes(k), `unexpected verdict field ${k}`);
   const fields = ['tool', 'tools', 'identity', 'unit', 'parent', 'candidate', 'lanes', 'unitTextEqual', 'observation', 'layers', 'library', 'adapter', 'timing'];
   for (const k of Object.keys(res.certificate)) assert.ok(fields.includes(k), `unexpected certificate field ${k}`);
-  for (const [k, v] of Object.entries(res.certificate.timing ?? {})) assert.equal(typeof v, 'number', `timing ${k} is not a number of seconds`); // seconds only: no text reaches the certificate through it
+  // (22 Nov) every timing value is a number of seconds, or a reading record (readingsB, readings: since b975efda85 the
+  // worker's reading of the types by its counts) whose own fields are checked by kind: no free text reaches the certificate
+  const COUNT = new Set(['programs', 'files', 'parsed', 'shared']), CHARGED = new Set(['lean', 'the unit']);
+  for (const [k, v] of Object.entries(res.certificate.timing ?? {})) {
+    if (typeof v === 'number') continue;
+    assert.ok(['readingsB', 'readings'].includes(k) && v && typeof v === 'object' && !Array.isArray(v), `timing ${k} is not a number of seconds nor a reading record`);
+    for (const [f, x] of Object.entries(v)) {
+      if (COUNT.has(f)) assert.ok(x === null || (Number.isInteger(x) && x >= 0), `timing ${k}.${f} is not a count`);
+      else if (f === 'cpuSeconds') assert.equal(typeof x, 'number', `timing ${k}.cpuSeconds is not a number of seconds`);
+      else if (f === 'charged') assert.ok(CHARGED.has(x), `timing ${k}.charged is not one of its words: ${JSON.stringify(x)}`);
+      else assert.fail(`timing ${k}.${f}: a field the reading record does not hold`);
+    }
+  }
 });
 
 test('run identity: lean\'s commit, its tables and the Dafny version each change the identity', async () => {
