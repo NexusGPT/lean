@@ -3319,8 +3319,8 @@ async function runModuleUnit(opts) {
   for (let i = 0; i < n; i++) {
     if (extra.over(diffs)) break;
     step('module', i);
-    const oP = injectedCut('parent', i) ?? await observeModule(sides.parent, i, seed, ms, roots.parent); realmGuard('parent', `module evaluation (input ${i})`); // (m-hard-ask, design/realm-guard.md)
-    const oC = injectedCut('candidate', i) ?? await observeModule(sides.candidate, i, seed, ms, roots.candidate); realmGuard('candidate', `module evaluation (input ${i})`); // (m-hard-ask, clock-cuts on module units) the tests' injected cut first
+    const oP = injectedCut('parent', i) ?? await observeModule(sides.parent, i, seed, ms, roots.parent); realmGuard('parent', `module evaluation (input ${i})`, i, true); // (m-hard-ask, design/realm-guard.md)
+    const oC = injectedCut('candidate', i) ?? await observeModule(sides.candidate, i, seed, ms, roots.candidate); realmGuard('candidate', `module evaluation (input ${i})`, i, true); // (m-hard-ask, clock-cuts on module units) the tests' injected cut first
     ranModule++;
     if (oP.harness === 'timeout' || oC.harness === 'timeout') moduleCuts.push({ input: i, parent: oP.harness === 'timeout' ? oP.cutBy ?? 'unknown' : null, candidate: oC.harness === 'timeout' ? oC.cutBy ?? 'unknown' : null });
     if (!oP.harness && !oC.harness) { completedModule++; for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x); }
@@ -3830,7 +3830,7 @@ async function runPairOnce(opts) {
       if (runFree.size) env.freeGlobals = new Set(runFree);
       let exportsObj;
       mountedEnvs[name] = env; // (lane w9cp) the bound names what each side's loader took from the repository
-      try { exportsObj = sandbox(env, roots[name]).load(file); realmGuard(name, `load (input ${i})`); } catch (e) { realmGuard(name, `load (input ${i})`); harnessAsk = `${name}: load failed: ${String(e && e.message).slice(0, 200)}`; if (!aside) console.error(`lean: ${name}: load failed (input ${i}): ${String(e && e.stack || e).split('\n').slice(0, 6).join(' | ').slice(0, 900)}`); break; } // (lane w9g34) the stack's head on stderr, where the record keeps its tail: a load that failed once in six runs of one tree (typescript-go#4030~h1, `Unexpected token '.'`) left only its message
+      try { exportsObj = sandbox(env, roots[name]).load(file); realmGuard(name, `load (input ${i})`, i); } catch (e) { realmGuard(name, `load (input ${i})`, i); harnessAsk = `${name}: load failed: ${String(e && e.message).slice(0, 200)}`; if (!aside) console.error(`lean: ${name}: load failed (input ${i}): ${String(e && e.stack || e).split('\n').slice(0, 6).join(' | ').slice(0, 900)}`); break; } // (lane w9g34) the stack's head on stderr, where the record keeps its tail: a load that failed once in six runs of one tree (typescript-go#4030~h1, `Unexpected token '.'`) left only its message
       env.receiverDraw = j; // (lane m-hard-ask-public-state) the draw a constructed receiver's open fields follow
       let u = pickUnit(exportsObj, spec, env);
       if (!u) { harnessAsk = env.callbackRefusal ?? `${name}: unit ${unit} not exported`; break; }
@@ -3900,7 +3900,7 @@ async function runPairOnce(opts) {
   // sides draw their own copies from one seed, so their drawn renderings are equal; one that differs is named beside it
   const drawnOf = (sides) => (measuring() && witnessLine({ parentFile: parent, unit, input: crumb.input }), { ...(sides.parent.parentDrawn ? { parentArgs: sides.parent.parentDrawn } : {}), record: witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: crumb.input, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } }), args: sides.parent.drawn, ...(JSON.stringify(sides.parent.drawn) !== JSON.stringify(sides.candidate.drawn) ? { drawnCandidate: sides.candidate.drawn } : {}), ...(sides.parent.observed ? { observed: sides.parent.observed } : {}) }); // (lane w9cz) a witness on an observed input names the test that made the call
   const observeSide = async (sides, name) => { crumb.side = name; tellCrumb(); captureActive(sides[name].env, true); try { // (m-hard-ask, design/realm-guard.md) the guard after each side's input: in the finally below
-    const inj = crumb.phase === 'lane B' ? injectedCut(name, crumb.input) : null; if (inj) return inj; return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); realmGuard(name, `input ${crumb.input}`); } }; // the side being observed joins the breadcrumb
+    const inj = crumb.phase === 'lane B' ? injectedCut(name, crumb.input) : null; if (inj) return inj; return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); realmGuard(name, `input ${crumb.input}`, crumb.input, true); } }; // the side being observed joins the breadcrumb
   const observeBoth = (sides, record) => (record ? recording(records, async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')]) : (async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')])());
   // (design/witness-replay.md) one recorded drawn input on both versions, once: no draw, no search, no record
   if (opts.replay && Array.isArray(opts.replay.program)) { // (design/witness-replay.md) one recorded program, both versions, once

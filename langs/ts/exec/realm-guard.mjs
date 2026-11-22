@@ -14,6 +14,7 @@
 // LEAN_BREAK=host-realm-guard (read once, here): no fingerprint, no guard, as before.
 import { broken } from '../break.mjs';
 const OFF = broken('host-realm-guard');
+const deleteProperty = Reflect.deleteProperty; // (the repair of 22 Nov) a member a side added is taken away at the end of its input
 const ownKeys = Reflect.ownKeys, gopd = Reflect.getOwnPropertyDescriptor, isExtensible = Reflect.isExtensible, getProto = Reflect.getPrototypeOf, apply = Reflect.apply;
 const isFrozen = Object.isFrozen, isSealed = Object.isSealed, same = Object.is, hasOwn = Object.hasOwn, objectCreate = Object.create, nullObject = () => objectCreate(null);
 const fnText = Function.prototype.toString, symbolDescription = Object.getOwnPropertyDescriptor(Symbol.prototype, 'description').get;
@@ -69,7 +70,7 @@ function changesNow() {
       if (!d) continue;
       const now = hasOwn(d, 'value') ? { kind: 'value', value: d.value, attrs: attrs(d) } : { kind: 'accessor', get: d.get, set: d.set, attrs: attrs(d) };
       const before = was.members[k];
-      if (!before) out[out.length] = { path: path + '.' + memberLabel(k), kind: 'added', token: now.kind === 'value' ? now.value : now.get, signature: signature(now.kind === 'value' ? now.value : now.get) };
+      if (!before) out[out.length] = { path: path + '.' + memberLabel(k), kind: 'added', token: now.kind === 'value' ? now.value : now.get, signature: signature(now.kind === 'value' ? now.value : now.get), holder: v, key: k };
       else if (memberDiffers(before, now)) out[out.length] = { path: path + '.' + memberLabel(k), kind: before.kind === now.kind && before.attrs !== now.attrs && (now.kind === 'value' ? same(before.value, now.value) : same(before.get, now.get) && same(before.set, now.set)) ? 'attributes' : 'replaced', token: now.kind === 'value' ? now.value : now.get };
     }
     for (let i = 0; i < was.keys.length; i++) if (!seen[was.keys[i]]) out[out.length] = { path: path + '.' + memberLabel(was.keys[i]), kind: 'removed', token: 'removed' };
@@ -81,11 +82,24 @@ let last = nullObject(), events = [], dirty = false;
 export const realmDirty = () => dirty;
 // at a unit's start: a realm changed before it (an earlier unit of this process) is its first fact
 export function realmStart() { events = []; last = nullObject(); const now = changesNow(); for (let i = 0; i < now.length; i++) last[now[i].path] = now[i].token; return now.length; }
-export function realmGuard(side, at) {
+// (the repair of 22 Nov, design/realm-guard.md "each side from the true state") `input` names the input the guard closes
+// or belongs to (its load, its run); `end` marks the guard at the end of a side's input. There, every member the side
+// ADDED to a host holder is taken away again (deleteProperty), so the other side and the next input start from the
+// true state, and a side's own additions are its own: two sides that add alike are seen to add alike, input by input.
+// A member that cannot be taken away (not configurable) stays, and is a change the run keeps (worst, below).
+export function realmGuard(side, at, input = null, end = false) {
   if (OFF) return;
   const now = changesNow();
-  for (let i = 0; i < now.length; i++) { const c = now[i]; if (!(c.path in last) || !same(last[c.path], c.token)) { events[events.length] = { path: c.path, kind: c.kind, side, at, ...(c.signature !== undefined ? { signature: c.signature } : {}) }; last[c.path] = c.token; } }
+  for (let i = 0; i < now.length; i++) {
+    const c = now[i];
+    if (!(c.path in last) || !same(last[c.path], c.token)) { events[events.length] = { path: c.path, kind: c.kind, side, at, input, ...(c.signature !== undefined ? { signature: c.signature } : {}) }; last[c.path] = c.token; }
+    if (end && c.kind === 'added') {
+      if (deleteProperty(c.holder, c.key)) { last[c.path] = undefined; deletePathMark(c.path); }
+      else events[events.length] = { path: c.path, kind: 'added, not removable', side, at, input };
+    }
+  }
 }
+function deletePathMark(p) { deleteProperty(last, p); }
 export const KEPT = 12;
 // at the unit's end: null when nothing changed; else { key, ask, words }
 export function realmEnd() {
@@ -93,21 +107,31 @@ export function realmEnd() {
   realmGuard(null, 'the unit\'s end');
   if (!events.length) return null;
   dirty = true;
-  let worst = null; const adds = { parent: nullObject(), candidate: nullObject() }, addKeys = { parent: [], candidate: [] };
+  // (the repair of 22 Nov) the additions are compared INPUT BY INPUT: each side ran that input from the true state (the
+  // guard at its input's end took the side's additions away), so a member the parent adds and the candidate adds alike
+  // on the same input is the same addition, whichever side's guard saw it first
+  let worst = null; const byInput = nullObject(), inputs = [];
   for (let i = 0; i < events.length; i++) {
     const e = events[i];
     if (e.kind !== 'added' || (e.side !== 'parent' && e.side !== 'candidate')) { if (!worst) worst = e; continue; }
-    if (!(e.path in adds[e.side])) addKeys[e.side][addKeys[e.side].length] = e.path;
-    adds[e.side][e.path] = e.signature;
+    const at = toStr(e.input);
+    if (!(at in byInput)) { byInput[at] = { parent: nullObject(), candidate: nullObject(), keys: { parent: [], candidate: [] } }; inputs[inputs.length] = at; }
+    const b = byInput[at];
+    if (!(e.path in b[e.side])) b.keys[e.side][b.keys[e.side].length] = e.path;
+    b[e.side][e.path] = e.signature;
   }
   let differs = null;
   if (!worst) {
     const order = ['parent', 'candidate'];
-    for (let s = 0; s < 2 && !differs; s++) { const a = order[s], b = order[1 - s]; for (let i = 0; i < addKeys[a].length && !differs; i++) { const p = addKeys[a][i]; if (!(p in adds[b])) differs = { path: p, why: `added by the ${a} only` }; else if (adds[a][p] !== adds[b][p]) differs = { path: p, why: 'added by both sides with another source or value' }; } }
+    for (let n = 0; n < inputs.length && !differs; n++) {
+      const b = byInput[inputs[n]];
+      for (let s = 0; s < 2 && !differs; s++) { const a = order[s], o = order[1 - s]; for (let i = 0; i < b.keys[a].length && !differs; i++) { const p = b.keys[a][i]; if (!(p in b[o])) differs = { path: p, why: `added by the ${a} only (input ${inputs[n]})` }; else if (b[a][p] !== b[o][p]) differs = { path: p, why: `added by both sides with another source or value (input ${inputs[n]})` }; } }
+    }
   }
   const shown = []; for (let i = 0; i < events.length && i < KEPT; i++) { const e = events[i]; shown[shown.length] = { path: e.path, kind: e.kind, side: e.side ?? 'unknown', at: e.at }; }
   const ask = !!(worst || differs);
   const words = worst ? `host realm changed: ${worst.kind} ${worst.path} (by ${worst.side ? 'the ' + worst.side : 'an unattributed phase'}, at ${worst.at}): a builtin of lean's own realm, handed to the program, was changed, and lean cannot compare the two versions in one process once a builtin of its own realm is changed`
     : differs ? `host realm changed: ${differs.path} ${differs.why}: the two versions add different members to a builtin of lean's own realm, and lean cannot compare them in one process once a builtin of its own realm is changed` : null;
-  return { key: { changes: shown, total: events.length, verdict: ask ? (worst ? 'ASK: a member replaced, removed or its holder frozen' : 'ASK: the two sides add differently') : 'kept: both sides add the same members' }, ask, words };
+  if (!worst) dirty = false; // (the repair) every addition was taken away: the realm is the true state again
+  return { key: { changes: shown, total: events.length, verdict: ask ? (worst ? 'ASK: a member replaced, removed or its holder frozen' : 'ASK: the two sides add differently') : 'kept: both sides add the same members' }, ask, worst: !!worst, words };
 }
