@@ -185,7 +185,10 @@ export function otherSideClasses(env, exportsObj, other) {
 export function bothSidesTests(own, other) {
   if (broken('builtin-draw') || !Array.isArray(other) || !other.length) return own;
   const key = (t) => `${t.param}|${t.path.join('.')}|${t.cls}`, seen = new Set(own.map(key));
-  return [...own, ...other.filter((t) => !seen.has(key(t)))];
+  // (lane m-hard-survivors-one-argument) a test both sides make fills the union of both sides' reads: a field is only
+  // called when every side that reads it only calls it. LEAN_BREAK=one-argument: each side's own reads
+  const merged = broken('one-argument') ? own : own.map((t) => { const o = other.find((x) => key(x) === key(t)); if (!o) return t; const reads = [...new Set([...t.reads, ...o.reads])].slice(0, 16); const onlyCalled = (s, f) => !s.reads.includes(f) || (s.calls ?? []).includes(f); return { ...t, reads, calls: reads.filter((f) => onlyCalled(t, f) && onlyCalled(o, f)) }; });
+  return [...merged, ...other.filter((t) => !seen.has(key(t)))];
 }
 export function giveInstances(env, args, tests, at) {
   if (broken(INSTANCE_BREAK) || !tests.length || !Array.isArray(args)) return false;

@@ -50,6 +50,19 @@ export function sideRecipe(env, inputs, { tests, kinds, parentDrawn }) {
   };
 }
 const kindName = (v) => String(v).replace(/^(proto|cls):/, '').split(':')[0];
+// (step 2, the rule) the two sides' recipes: null when one argument, { apart: true } when drawn apart (today's ASK), else
+// the first cause that explains the difference
+export function recipeCause(P, C) {
+  if (P.parentDrawn || C.parentDrawn) return { apart: true, cause: 'drawn apart (a parent parameter the change removed, or renamed and retyped)' };
+  const im = (r) => JSON.stringify(r.instance.map((x) => [x.key, x.made])), ir = (r) => JSON.stringify(r.instance.map((x) => [x.key, x.reads]));
+  const km = (r) => JSON.stringify(r.kinds.map((x) => [x.at, kindName(x.v), x.resolves]));
+  if (im(P) !== im(C)) return { cause: 'instance draw of a class one side cannot make', detail: P.instance.filter((x, k) => C.instance[k]?.made !== x.made).map((x) => x.key) };
+  if (ir(P) !== ir(C)) return { cause: 'fill made from one side\'s own reads', detail: P.instance.map((x) => x.key) };
+  if (km(P) !== km(C)) return { cause: 'draw shaped by comparisons (a meet class one side cannot resolve)', detail: P.kinds.filter((x, k) => C.kinds[k]?.resolves !== x.resolves).map((x) => x.v) };
+  if (P.world !== C.world) return { cause: 'world menu differs by side' };
+  if (digest(P.shape) === digest(C.shape)) return null;
+  return { cause: 'other: the handed values differ', detail: firstDiff(P.shape, C.shape, 'args') };
+}
 // the two sides compared: equal, or the first cause that explains the difference
 export function compareRecipes(meta, P, C) {
   const same = digest(P.shape) === digest(C.shape);
