@@ -407,7 +407,7 @@ async function checkUnit(opts, made) {
     // - (1) an input shape only ADDS members, (2) an input shape removes or changes one: ASK, as before (lean has no form on
     //   this path for a candidate that accepts more: the added members were never drawn).
     // LEAN_BREAK=vocab-bounded: ASK, as before
-    const sa = b.bound?.sameArgument, vocabOnly = /theorem: refused: (?:prelude block \S+ differs between parent and candidate|scope lists \S+, which the parent does not define|an opaque block calls \S+, which differs between parent and candidate)/.test(why);
+    const sa = b.bound?.sameArgument, vocabOnly = /theorem: refused: scope lists \S+, which the parent does not define/.test(why) && !/theorem: refused: (?:prelude block \S+ differs|an opaque block calls \S+, which differs)/.test(why); // a callee or a prelude block that DIFFERS is changed behaviour, never vocabulary (pair opaque_statement_callee)
     if (iface && vocabOnly && !adapter && sa && sa.compared > 0 && sa.drawnApart === 0 && rung() !== 'ASK' && !broken('vocab-bounded')) {
       const shapes = (file) => { try { return JSON.stringify(specOf(file, unit, { project }).params ?? null); } catch { return null; } };
       const pShapes = shapes(parent), cShapes = shapes(candidate), floor = comparedFloorOf(sa.drawn);
