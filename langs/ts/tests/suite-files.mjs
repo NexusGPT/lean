@@ -303,6 +303,7 @@ export const JOINED = [
   'tests/w9dk-hunk-proposals.mjs',
   'tests/w9dl-entry-guard.mjs',
   'tests/w9dm-walk-starved.mjs',
+  'tests/w9dt-stall-bound.mjs',
   'tests/w9ez-aligned-trace.mjs',
   'tests/w9j-parent-load.mjs',
   'tests/w9k-new-code.mjs',
@@ -334,6 +335,5 @@ export const EXPECTED_RED = [
   'tests/throw-shape-repair.mjs',
   'tests/w9ab-world-calls.mjs',
   'tests/w9cx-cpu-bounds.mjs',
-  'tests/w9dt-stall-bound.mjs',
   'tests/w9ey-hunk-sites.mjs',
 ];
