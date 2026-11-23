@@ -46,3 +46,11 @@ tests/vocab-bounded.mjs, five cases:
 3. a new callee, the same results: PASS-bounded with the words;
 4. a new callee whose results differ: WITNESS;
 5. a signature change: ASK.
+
+## The open half: case 1 (an input shape that only adds members)
+
+It stays ASK until the args lanes with the widened form are in a candidate. Building it needs:
+1. lane B draws inputs that HOLD the added members (the candidate's shape), not only inputs given alike to both sides;
+2. the count of agreeing inputs of the parent's shape, as the args lanes keep it (agreedArgs, then the row's
+   oldInputsDrawn), which the checker reads as same-on-old-inputs only when above 0;
+3. those lanes (7ca9a6dc36, 395753f5cf, cee8bab927) merged first.
