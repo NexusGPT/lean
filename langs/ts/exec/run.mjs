@@ -3324,7 +3324,7 @@ async function runModuleUnit(opts) {
   const reachRecord = () => { if (!changedOf) return; const all = [...changedOf.parent.map((x) => ['parent', x]), ...changedOf.candidate.map((x) => ['candidate', x])], hit = ([side, x]) => !x.nested && passed[side].has(x.index); bound.reach = { source: 'module marks', targets: all.length, reached: all.filter(hit).length, notReached: all.filter((t) => !hit(t)).map(([side, x]) => ({ side, line: x.line, ...(x.nested ? { nested: true } : {}) })), ...(broken('reach-completed') ? {} : { completed: all.filter(hit).map(([side, x]) => ({ side, line: x.line })) }) }; }; // (m-hard-ask) the completed ones named too
   for (let i = 0; i < n; i++) {
     if (extra.over(diffs)) break;
-    step('module', i);
+    step('module', i); const modMs0 = boundNow(); // (design/held-witness-first.md) this input's cost, for the control's gate
     const oP = injectedCut('parent', i) ?? await observeModule(sides.parent, i, seed, ms, roots.parent); realmGuard('parent', `module evaluation (input ${i})`); // (m-hard-ask, design/realm-guard.md)
     const oC = injectedCut('candidate', i) ?? await observeModule(sides.candidate, i, seed, ms, roots.candidate); realmGuard('candidate', `module evaluation (input ${i})`); // (m-hard-ask, clock-cuts on module units) the tests' injected cut first
     ranModule++;
@@ -3341,6 +3341,17 @@ async function runModuleUnit(opts) {
     if (JSON.stringify(cP) === JSON.stringify(cC)) continue;
     if (measuring()) witnessLine({ parentFile: parent, unit, input: i });
     if (keepDifference(diffs, { input: i, args: [], parent: cP, candidate: cC, where: moduleDifference(sides, oP, oC, cP, cC) })) { extra.full = true; break; }
+    if (diffs.length === 1 && !diffs[0].controlledFirst && !broken('held-witness-first') && !broken('witness-control') && !broken('held-witness')) { // (design/held-witness-first.md) the module's first witness: its control at once
+      const d = diffs[0], hw = { input: d.input, phase: 'the witness control', control: 'not run' };
+      { const cost = boundNow() - modMs0, left = unitSecondsValue(opts.unitSeconds) * 1000 - boundNow(); if (!broken('gate-costliest') && left < 2 * cost) { const why = `the unit's bound leaves ${Math.max(0, Math.round(left / 1000))} s of CPU, its control needs two more evaluations of each version (${Math.round(cost / 1000)} s each pair)`; return { verdict: 'ASK', kind: 'held-witness', unit, reason: `held witness: input ${d.input} differs; its control was not run: ${why}; a witness without its control is not yet a WITNESS`, witnesses: [d], heldWitness: hw, bound: { ...bound, heldWitness: hw, controlNotRun: why } }; } }
+      tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'ASK', kind: 'held-witness', unit, reason: `held witness: input ${d.input} differs; its control (two more evaluations of each version) did not finish: the run was ended during it; a witness without its control is not yet a WITNESS`, witnesses: [d], heldWitness: hw, bound: { ...bound, heldWitness: hw } })));
+      step('witness control', d.input); const differs = []; let inconclusive = null;
+      for (const nm of ['parent', 'candidate']) { const a = await observeModule(sides[nm], d.input, seed, ms, roots[nm]), b = await observeModule(sides[nm], d.input, seed, ms, roots[nm]); if (a.harness || b.harness) { inconclusive = String(a.harness ?? b.harness).slice(0, 200); break; } if (JSON.stringify(comparable(a, b)) !== JSON.stringify(comparable(b, a))) differs.push(nm); }
+      d.controlledFirst = true; step('module', i);
+      if (inconclusive) return { verdict: 'ASK', kind: 'held-witness', unit, reason: `held witness: input ${d.input} differs; its control did not finish: ${inconclusive}; a witness without its control is not yet a WITNESS`, witnesses: [d], heldWitness: { ...hw, why: inconclusive }, bound: { ...bound, heldWitness: hw } };
+      if (differs.length) { d.control = 'self-differs'; d.selfDiffers = differs; tellHeld(() => ({ withdrawn: 'the first witness differs from itself: not a witness' })); }
+      else { d.control = 'clean'; tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'WITNESS', unit, witnesses: [d], bound: { ...bound, held: { before: 'the evaluations past the first witness', controlled: true } } }))); }
+    }
   }
   reachRecord();
   if (!broken('clock-cuts')) bound.clockCuts = clockCutsRecord(moduleCuts, ranModule, completedModule); // (m-hard-ask) every return below keeps it on the bound
@@ -3351,6 +3362,7 @@ async function runModuleUnit(opts) {
   if (diffs.length && !broken('witness-control')) {
     const self = [], inconclusive = [];
     for (const d of diffs) {
+      if (d.controlledFirst && d.control) { if (d.control === 'self-differs') self.push(d); continue; } // (design/held-witness-first.md) controlled at once
       const differs = [];
       for (const nm of ['parent', 'candidate']) {
         const a = await observeModule(sides[nm], d.input, seed, ms, roots[nm]), b = await observeModule(sides[nm], d.input, seed, ms, roots[nm]);
@@ -4007,6 +4019,22 @@ async function runPairOnce(opts) {
     } else { const u = undrivenOf(oP) ?? undrivenOf(oC); if (u) (diffs.undriven ??= []).push({ input: i, reasons: [u] }); } // equal, with a callback lean could not drive: the gap is carried
     return null;
   };
+  // (lane m-hard-survivors-unit-bound, design/held-witness-first.md) the first witness held at once, its control before more
+  // draws. LEAN_BREAK=held-witness-first: as before
+  let firstHeld = false;
+  const heldWitnessOf = (d, phase) => ({ input: d.input, phase, control: 'not run' });
+  const heldAskOf = (d, phase, why) => ({ verdict: 'ASK', kind: 'held-witness', unit, reason: `held witness: input ${d.input} differs; its control (two more runs of each side on fresh environments) did not finish: ${why}; a witness without its control is not yet a WITNESS`, witnesses: [d], heldWitness: heldWitnessOf(d, phase), bound: { n, seed, ms, heldWitness: heldWitnessOf(d, phase) } });
+  const controlFirst = async (d) => {
+    const from = d.input;
+    if (!broken('gate-costliest') && unitMsAll - boundNow() < 2 * (drawCost.get(from) ?? drawMax)) { d.control = 'inconclusive'; d.controlWhy = `the unit's bound leaves no time for two replays of this input (${Math.round((drawCost.get(from) ?? drawMax) / 1000)} s of CPU each)`; return; }
+    const was = harnessAsk; harnessAsk = null; step('witness control', from); const runs = [];
+    for (let k = 0; k < 2; k++) { const s = await mountSides(from, null, null, undefined, true); if (harnessAsk) break; runs.push(await observeBoth(s, false)); }
+    if (harnessAsk || runs.length < 2) { d.control = 'inconclusive'; d.controlWhy = String(harnessAsk ?? 'fewer than two replays').slice(0, 300); harnessAsk = was; step('lane B', from); return; }
+    const differs = ['parent', 'candidate'].filter((nm, x) => JSON.stringify(runs[0][x]) !== JSON.stringify(runs[1][x]));
+    harnessAsk = was; step('lane B', from);
+    if (differs.length) { d.control = 'self-differs'; d.selfDiffers = differs; } else d.control = 'clean';
+    d.controlledFirst = true;
+  };
   let countHanded = false; // (design/draws-cut.md) a count of the completed inputs was handed to the parent
   try { for (let i = 0; i < n + k; i++) { // past the first witness, an error escaping an input ends the draws, never the WITNESS; the k calls before the draws come first
     if (!treeDone && extra.over(diffs)) { if (!sawJsx) break; treeDone = true; } // past the first witness the draws look for further sites, within their share of the unit's time
@@ -4021,7 +4049,15 @@ async function runPairOnce(opts) {
     // difference (the WITNESS hold of held-witness covers it), a stop, a load that differs, a rendered unit (as
     // phase-keeps). LEAN_BREAK=draws-cut: nothing handed, a kill during the draws reads as before
     if (!broken('draws-cut') && !diffs.length && !harnessAsk && !loadDiffers && !sawJsx && states.length > 0) { countHanded = true; tellHeld(() => ({ partial: true, unit, completed: states.length, drawn: n + k })); }
-    else if (countHanded && !broken('draws-cut')) { countHanded = false; tellHeld(() => ({ withdrawn: 'a draw differs, or a stop: the count of the inputs completed is withdrawn' })); } // never a count over a difference
+    else if (countHanded && !broken('draws-cut')) { countHanded = false; tellHeld(() => ({ withdrawn: 'a draw differs, or a stop: the count of the inputs completed is withdrawn' })); }
+    if (!firstHeld && diffs.length && !sawJsx && typeof diffs[0].input === 'number' && !broken('held-witness-first') && !broken('witness-control') && !broken('held-witness')) { // (design/held-witness-first.md)
+      firstHeld = true; const d = diffs[0];
+      tellHeld(() => JSON.parse(JSON.stringify(heldAskOf(d, 'the witness control', 'the run was ended during it'))));
+      await controlFirst(d);
+      if (d.control === 'clean') tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'WITNESS', unit, witnesses: [d], bound: { n, seed, ms, held: { before: 'the draws past the first witness', controlled: true } } })));
+      else if (d.control === 'self-differs') tellHeld(() => ({ withdrawn: 'the first witness differs from itself: not a witness' }));
+      else return heldAskOf(d, 'the witness control', d.controlWhy);
+    } // never a count over a difference
   } } catch (e) { if (!extra.past) throw e; extra.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; }
   // the branch-guided input search (search.mjs, design/w3c-search-inputs.md): the draws agreed and reached the body; a
   // changed input runs both sides as a draw does, and a difference is a WITNESS only when a second run on fresh
@@ -4437,6 +4473,8 @@ async function runPairOnce(opts) {
     const was = harnessAsk, noLine = (d) => Array.isArray(d.reached) && d.reached.length === 0, self = [];
     let clean = 0;
     for (const d of diffs) {
+      if (d.controlledFirst && d.control === 'clean') { if (!noLine(d)) clean++; continue; } // (design/held-witness-first.md) controlled at once
+      if (d.controlledFirst && d.control === 'self-differs') { self.push(d); continue; }
       // (lane m-speed) a search or world witness is replayed through what it was run with: the recipe from its draw and the
       // world's answers as they were given (replayOf); without them it stays not replayable. LEAN_BREAK=witness-replay-search: none is replayed, as before
       const rp = typeof d.input === 'number' ? null : !broken('witness-replay-search') && replayOf.get(JSON.stringify(d.input));
