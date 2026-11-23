@@ -639,6 +639,19 @@ const sourceAwaitsAtTop = (text) => {
 // before it (loadInner lateOwnThrow, read once the loads have settled), else null: the module never loads on any side. Every reader of a pair's
 // two loads (mountSides, the doubles replay in solve/fp.mjs) asks this one function. LEAN_BREAK=own-throw-load-await: always null
 export const lateOwnThrowOf = (envs) => { if (broken('own-throw-load-await') || envs.length < 2 || !envs.every((e) => e?.lateOwnThrow)) return null; const shown = new Set(envs.map((e) => e.lateOwnThrow.shown)); return shown.size === 1 ? envs[0].lateOwnThrow.message : null; }; // compared by what the rejection renders (a value that is no Error has no message: two different ones are two failures)
+// (lane m-loadfail, the lead's ruling of 23 Nov) ONE place where a load's own failure is settled: what the load of a module ended in, once its
+// continuations have run. loadFailureOf(env): the rejection of the unit's own module's top-level await (loadInner lateOwnThrow), or null;
+// loadSettled(env, root, file): the load, then its continuations, then the exports, or the failure as an ownThrow error (as a top-level throw
+// is raised by the load itself). Every reader of a pair's load asks one of the two where its load has settled: a reader that goes on with a
+// half-loaded module after a failed load is the defect. LEAN_BREAK=own-throw-load-await: never a failure
+export const loadFailureOf = (env) => (env?.lateOwnThrow && !broken('own-throw-load-await') ? env.lateOwnThrow : null);
+export async function loadSettled(env, root, file) {
+  const exportsObj = sandbox(env, root).load(file);
+  await new Promise((r) => setImmediate(r));
+  const failed = loadFailureOf(env);
+  if (failed) throw Object.assign(new Error(failed.message), { ownThrow: true });
+  return exportsObj;
+}
 export const loaderCounts = { texts: 0, early: 0, awaitParses: 0 }; // the loader texts computed (tests/hs-unit-load.mjs)
 function loaderText(compiled, declaredCode, replaced) {
   const memo = (compiled.loaderTexts ??= new Map());

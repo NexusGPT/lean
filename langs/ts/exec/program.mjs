@@ -58,7 +58,7 @@ export async function runEnvironmentPrograms({ files, roots, spec, seed, ms, rt,
     fc.constant(null).map(() => new Settle()),
     fc.tuple(fc.nat({ max: 7 }), fc.constantFrom('next', 'throw', 'return'), fc.nat({ max: 9 })).map(([i, k, v]) => new Next(i, k, v)),
   ];
-  const setup = async () => { const p = mount('parent'); p.realmHeld = realmTake(p); const c = mount('candidate'); c.realmHeld = realmTake(c); const real = { parent: p, candidate: c }; await startFrom([real.parent, real.candidate]); return { model: { retained: 0, callables: 0, timers: 0, generators: [], functions: [] }, real }; };
+  const setup = async () => { const p = mount('parent'); p.realmHeld = realmTake(p); const c = mount('candidate'); c.realmHeld = realmTake(c); const real = { parent: p, candidate: c }; await startFrom([real.parent, real.candidate]); for (const s of [p, c]) { const failed = (await import('./run.mjs')).loadFailureOf(s.env); if (failed) throw Object.assign(new Error(failed.message), { ownThrow: true }); } /* (lane m-loadfail) the loads settled: a rejected top-level await is a failed load, as a top-level throw is */ return { model: { retained: 0, callables: 0, timers: 0, generators: [], functions: [] }, real }; };
   // (lane m-merge-lean-render-whole) when a program ends, lean holds the iterators its commands retained and nothing else
   // does: each one no command ran to its end is stepped on, on both sides alike, up to DRAIN_STEPS; a step that differs
   // is a divergence (the program's witness), and one still not done keeps the mark: what it yields after is unread
@@ -238,7 +238,7 @@ export async function runFreeRaces({ files, roots, spec, seed, ms, rt, project }
   const mount = async (name, p) => {
     const env = new Environment(seed * 7919 + 9001 + p); env.shapes = spec;
     const u = rt.pickUnit(rt.sandbox(env, roots[name]).load(files[name]), spec, env); if (!u) throw new Error(`${name}: unit ${spec.unit} not exported`);
-    await drain(); env.trace.length = 0; env.pending.length = 0; env.calls.clear(); // what the module did while loading is the starting state
+    await drain(); { const failed = (await import('./run.mjs')).loadFailureOf(env); if (failed) throw Object.assign(new Error(failed.message), { ownThrow: true }); } /* (lane m-loadfail) the load settled */ env.trace.length = 0; env.pending.length = 0; env.calls.clear(); // what the module did while loading is the starting state
     const args = [inputsFor(spec, seed, p, env), inputsFor(spec, seed, p, env)];
     return { env, start: [() => u.call(args[0]), () => u.call(args[1])], own: null };
   };

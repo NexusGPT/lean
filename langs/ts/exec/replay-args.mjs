@@ -10,7 +10,7 @@
 // differs from the draw) shows, in the witness's args, its value before the write. With --kind writes at least one
 // witness must have a written position; with --kind pure none may. Prints one JSON line; exit 0 when every read holds.
 import fs from 'node:fs';
-import { inputPlan, sandbox, pickUnit, observe, findRoot } from './run.mjs';
+import { inputPlan, sandbox, pickUnit, observe, findRoot, loadFailureOf } from './run.mjs';
 import { Environment, renderDrawn } from './fake.mjs';
 
 const a = process.argv.slice(2);
@@ -45,6 +45,7 @@ for (const w of witnesses) {
   const u = pickUnit(sandbox(env, findRoot(parent)).load(parent), plan.spec, env);
   if (!u) { out.witnesses.push({ input: i, error: 'unit not found in the parent' }); ok = false; continue; }
   await new Promise((r) => setImmediate(r));
+  { const failed = loadFailureOf(env); if (failed) { out.witnesses.push({ input: i, error: `load failed: ${failed.message}` }); ok = false; continue; } } // (lane m-loadfail) the load settled: a rejected top-level await is a failed load, as a top-level throw is
   env.trace.length = 0; env.pending.length = 0; env.calls.clear(); // as run.mjs mountSides: what the module did while loading is not the unit's
   const inputs = plan.draw(i, env);
   env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
