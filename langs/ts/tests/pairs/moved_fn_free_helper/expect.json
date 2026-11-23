@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/import-bind.md, the lead's ruling (c) of 23 Nov) a function moved with the helper it reads, both with the same text: every free name binds the same, so the move binds the same thing. PASS-bounded before and after.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "(module)": "PASS-bounded"
+ }
+}

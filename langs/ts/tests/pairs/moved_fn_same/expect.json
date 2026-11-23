@@ -1,0 +1,17 @@
+{
+ "why": "(m-hard-ask, design/import-bind.md) a function moved to another file: the parent's local declaration and the candidate's import of a relative module resolve to the same function text (comments and layout aside, the printer's text). The import binds the same thing, so the module unit compares as before the move. On 3354546774: ASK (the import rebinds sanitize: not compared). After: PASS-bounded. Under LEAN_BREAK=import-bind-moved: ASK.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "(module)": "PASS-bounded"
+ },
+ "break": [
+  {
+   "mechanism": "import-bind-moved",
+   "b": {
+    "(module)": "ASK"
+   }
+  }
+ ]
+}

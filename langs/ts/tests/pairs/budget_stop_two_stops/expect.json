@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/budget-input.md, the lead's repair (a) of 23 Nov) the two sides stop at two different stops of the table on the inputs above 1000: those inputs are skipped (both sides hold a stop: they prove nothing), and the record names the pair of stops, 'timer instants while awaiting / environment operations'. At least two thirds of the 30 drawn are compared: PASS-bounded. tests/budget-stops.mjs check 5 reads byStop.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "g": "PASS-bounded"
+ }
+}

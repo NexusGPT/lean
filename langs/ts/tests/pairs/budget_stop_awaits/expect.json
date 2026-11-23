@@ -1,0 +1,17 @@
+{
+ "why": "(m-hard-ask, design/budget-input.md) both sides stop at lean's budget 'more than N timer instants passed while the unit awaited' on the inputs above 40: 11 of the 30 drawn are skipped, 19 compared, UNDER the floor of 20 (exec/run.mjs COMPARED_FLOOR, two thirds of the inputs drawn): ASK, naming 19 of 30 (the lead's word of 23 Nov moved this expectation from PASS-bounded). Under LEAN_BREAK=budget-skips-floor: PASS-bounded on 19, as before the floor. Under LEAN_BREAK=budget-stops it asks at the first stop, as it does with the switch off: no break row (no flip); tests/budget-stops.mjs --break holds that switch.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "g": "ASK"
+ },
+ "break": [
+  {
+   "mechanism": "budget-skips-floor",
+   "b": {
+    "g": "PASS-bounded"
+   }
+  }
+ ]
+}
