@@ -4,9 +4,13 @@
 
 When spec/theorem.py refuses because the two sides' vocabulary differs, check.mjs answered ASK whatever lane B found. The
 vocabulary differs when:
-- a prelude block differs ("prelude block X differs between parent and candidate");
-- the candidate's scope names a callee the parent lacks ("scope lists X, which the parent does not define");
-- an opaque block calls a function that differs.
+- the candidate's scope names a callee the parent lacks ("scope lists X, which the parent does not define").
+
+(Narrowed on 23 Nov.) A refusal that says a prelude block differs ("prelude block X differs between parent and candidate")
+or that an opaque block calls a function that differs is NOT vocabulary: the callee's behaviour changed, and lane B's
+draws may miss the inputs where it does (pair opaque_statement_callee: the callee differs on one input in 104,729; the
+wider first form of this rule read it PASS-bounded, where its expected verdict is ASK). Such a refusal keeps ASK, as
+before this rule, and so does a row whose refusals mix the new-callee words with a differing callee.
 
 The reader helper's count of 23 Nov: 15 such rows, 13 with lane B PASS-bounded.
 

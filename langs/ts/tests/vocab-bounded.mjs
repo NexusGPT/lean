@@ -7,6 +7,7 @@
 //   3. a new callee with the same results (case 3): PASS-bounded, the reason naming the inputs compared and the proof's refusal
 //   4. a new callee whose results differ: WITNESS, as ever
 //   5. a signature change: ASK
+//   6. a callee that differs where the draws do not reach (an opaque block calls a function that differs): ASK, as before
 // `node tests/vocab-bounded.mjs` passes; `--break` (LEAN_BREAK=vocab-bounded) must fail at 3.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url)), ts = path.resolve(here, '..');
@@ -34,6 +35,8 @@ const said = (x) => `${x.verdict} | lane A ${x.a}: ${x.detail.slice(0, 90)} | ${
   check(x.verdict === 'WITNESS', `4. a new callee whose results differ: ${said(x)}`); }
 { const x = run('signature', 'export function f(n: number): number { return n + 1; }\n', 'export function f(n: number, k?: number): number { return n + 1; }\n');
   check(x.verdict === 'ASK', `5. a signature change: ${said(x)}`); }
+{ const x = run('callee-differs-rare', 'function weight(x: number): number { return (x * 7919) % 104729 === 3 ? 2 : 1; }\nexport function f(x: number): number { const o2: Record<string, number> = { a: x, b: 1 }; let k = ""; let n = 0; for (k in o2) n += weight(x); return n + k.length; }\n', 'function weight(x: number): number { return (x * 7919) % 104729 === 3 ? 3 : 1; }\nexport function f(x: number): number { const o2: Record<string, number> = { a: x, b: 1 }; let k = ""; let n = 0; for (k in o2) n += weight(x); return n + k.length; }\n');
+  check(x.verdict === 'ASK', `6. a callee that differs on a rare input (not vocabulary): ASK, as before: ${said(x)}`); }
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(bad ? `vocab-bounded: ${bad} of ${n} check(s) failed` : `vocab-bounded: ${n} checks pass`);
 process.exit(bad ? 1 : 0);
