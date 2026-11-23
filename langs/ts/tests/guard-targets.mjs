@@ -24,10 +24,11 @@ for (const name of fs.readdirSync(root).sort()) {
   for (const want of exp.made ?? []) {
     const row = rows.find((x) => x.file === want.file && x.unit === want.unit), recs = row?.records ?? [];
     const d = recs.find((x) => x.kind === 'new:draws'), m = d?.madeFromGuard, w = d?.written;
-    const ok = !!m && m.made >= (want.made ?? 1) && m.returned >= (want.returned ?? 0) && (!want.lines || want.lines.every((l) => (m.lines ?? []).includes(l)))
+    const ok = !!m && m.made >= (want.made ?? 1) && m.returned >= (want.returned ?? 0) && (want.twins === undefined || (m.twins ?? 0) >= want.twins) && (!want.lines || want.lines.every((l) => (m.lines ?? []).includes(l)))
       && (!want.instances || JSON.stringify(m.instances ?? []) === JSON.stringify(want.instances)) && (want.writtenMade === undefined || (w?.reachedBy?.madeFromGuard ?? 0) >= want.writtenMade)
       && (!want.claim || String(d.claim).includes(want.claim));
     check(ok, `${name}: ${want.file} ${want.unit} madeFromGuard | ${d ? JSON.stringify({ madeFromGuard: m, written: w?.reachedBy }) : 'no new:draws'}`);
+    if (want.distinctCases) { const t = recs.find((x) => x.kind === 'new:proposed-test')?.text ?? ''; const titles = [...t.matchAll(/\bit\((".*?"), /g)].map((m) => m[1]); check(titles.length > 0 && new Set(titles).size === titles.length, `${name}: ${want.unit} the written test holds no case twice (${titles.length} case(s))`); }
     if (want.bothPaths) { const t = recs.find((x) => x.kind === 'new:proposed-test')?.text ?? ''; check(/toThrow\(/.test(t) && /\)\)\.toEqual\(|\.resolves\.toEqual\(/.test(t), `${name}: ${want.unit} the written test asserts a refused and an accepted case`); }
   }
 }

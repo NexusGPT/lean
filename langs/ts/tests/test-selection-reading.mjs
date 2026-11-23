@@ -62,7 +62,7 @@ const JEST_PKG = (test) => JSON.stringify({ name: 'wrapped', private: true, scri
   ok(!!t && /^src\/__tests__\/clamp\.clamp[^/]*-test\.js$/.test(String(t.file)) && !t.placement?.kept, `wrapper (one config): the test goes where the wrapper's config selects (${t?.file}, ${JSON.stringify(t?.placement ?? null)})`);
   ok((t?.check?.passed ?? 0) > 0 && (t?.check?.failed ?? 0) === 0, `wrapper (one config): lean's runner model passes it (${JSON.stringify(t?.check ?? null)})`);
   const nm = stored('jest/package.json');
-  if (!nm) console.log('jest: no install stored: the real run is skipped'); else real('wrapper (one config)', repo, t, nm, () => ['scripts/run-tests.js'], /Tests:\s+4 passed/);
+  if (!nm) console.log('jest: no install stored: the real run is skipped'); else real('wrapper (one config)', repo, t, nm, () => ['scripts/run-tests.js'], /Tests:\s+5 passed/);
 }
 // 1b. a wrapper that names two configs (picked at run time): no reading, the place kept, the record says why
 {
@@ -92,7 +92,7 @@ const JEST_PKG = (test) => JSON.stringify({ name: 'wrapped', private: true, scri
     'src/one.mjs': 'export const one = () => 1;\n',
   }, 'src/clamp.mjs', CLAMP_ESM);
   ok(!!t && t.dialect === 'node:test' && /^test\/clamp\.clamp[^/]*\.test\.mjs$/.test(String(t.file)), `borp: a node:test test where its pattern selects (${t?.dialect} ${t?.file})`);
-  real('borp (as node --test over its pattern)', repo, t, null, () => ['--test', 'test/*.test.mjs'], /(?:# |ℹ )pass 4\b/);
+  real('borp (as node --test over its pattern)', repo, t, null, () => ['--test', 'test/*.test.mjs'], /(?:# |ℹ )pass 5\b/);
 }
 // 3. vitest: a config in a sub-folder, run from the package folder: its include is rooted at the package folder
 {
@@ -104,7 +104,7 @@ const JEST_PKG = (test) => JSON.stringify({ name: 'wrapped', private: true, scri
   }, 'src/clamp.mjs', CLAMP_ESM);
   ok(!!t && /^src\/clamp\.clamp[^/]*\.spec\.mjs$/.test(String(t.file)) && !t.placement?.outside, `vitest root: the test is named so the include, rooted at the package folder, selects it (${t?.file}, ${JSON.stringify(t?.placement ?? null)})`);
   const nm = stored('vitest/vitest.mjs');
-  if (!nm) console.log('vitest: no install stored: the real run is skipped'); else real('vitest root', repo, t, nm, () => [path.join(nm, 'vitest', 'vitest.mjs'), 'run', '--config', 'test/vitest.config.mjs'], /Tests\s+4 passed/);
+  if (!nm) console.log('vitest: no install stored: the real run is skipped'); else real('vitest root', repo, t, nm, () => [path.join(nm, 'vitest', 'vitest.mjs'), 'run', '--config', 'test/vitest.config.mjs'], /Tests\s+5 passed/);
 }
 if (process.env.REAL_KEEP) console.log(`kept ${top}`); else fs.rmSync(top, { recursive: true, force: true });
 if (failed) { console.log(`test-selection-reading: ${failed} of ${all} check(s) failed`); process.exit(1); }

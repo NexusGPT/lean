@@ -1623,7 +1623,7 @@ async function runNewInner(opts) {
   const plan = declared ? edgePlan(declared) : [];
   const edges = Math.min(plan.length, Math.floor(n / 2)); // the edge inputs come first, at most half the inputs: the generator's draws keep the rest
   let faults = 0;
-  const madeInputs = new Set(), instancesSeen = new Map(); let madeReturned = 0; // (design/guard-targets.md) the inputs made from the unit's guards, and those that returned
+  const madeInputs = new Set(), instancesSeen = new Map(), drawnRendered = new Set(); let madeReturned = 0, twinInputs = 0; // (design/guard-targets.md) the inputs made from the unit's guards, and those that returned
   const shapes = new Map(), fakes = new Set(), faultExamples = [];
   const throwsSeen = []; // (lane m-hard-ask-first-throw) each draw's throw, read for new:draws firstThrow
   const book = recordBook();
@@ -1678,7 +1678,11 @@ async function runNewInner(opts) {
     if (!broken('guard-instances') && instanceInput(i)) { try { const fn = unitFunctionOf(loaded.exports, spec); const tests = fn ? instanceTestsOf(fn) : []; if (tests.length) { const slot = Object.keys(loaded.exports ?? {}).find((k) => k.endsWith('_classes') && typeof loaded.exports[k] === 'function'); env.instanceClasses = slot ? loaded.exports[slot]() : {}; env.ctxGlobal ??= env.ctx ? vm.runInContext('globalThis', env.ctx) : undefined; instanced = giveInstances(env, inputs, tests, (t, f) => `instance#arg${t.param}.${[...t.path, f].join('.')}`); } } catch { instanced = false; } }
     // (design/guard-targets.md) an input made from the unit's guards: a turn of the guard-target tier, or an instance given
     const madeTurn = !broken('guard-targets') && changedTurn(spec, i) !== null;
-    if (madeTurn || instanced) madeInputs.add(i);
+    // (the lead's condition 2) a made input whose rendered value equals an earlier draw's is a twin: counted apart, never as made
+    const renderedKey = (madeTurn || instanced) && !broken('guard-targets') ? JSON.stringify(inputs.map((x) => render(x))) : null;
+    if (renderedKey !== null && drawnRendered.has(renderedKey)) twinInputs++;
+    else if (madeTurn || instanced) madeInputs.add(i);
+    else drawnRendered.add(JSON.stringify(inputs.map((x) => render(x))));
     for (const m of env.instancesMade ?? []) instancesSeen.set(`${m.cls}|${m.how}`, m); env.instancesMade = [];
     env.argPool = inputs.filter(x => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
     const shown = inputs.map((x) => render(x)); // the input as the record names it, before the call may write into it
@@ -1890,7 +1894,7 @@ async function runNewInner(opts) {
   // (design/guard-targets.md) the inputs made from the unit's guards: how many, how many returned, the guards' lines, and
   // how each instance was built (the runtime table, its own constructor, a real builtin, an object of its prototype: a fake)
   const guardLines = [...new Set((spec?.changed ?? []).flatMap((t) => t.lines ?? []))].sort((a, b) => a - b);
-  const madeFromGuard = madeInputs.size && !broken('guard-targets') ? { made: madeInputs.size, returned: madeReturned, ...(guardLines.length ? { lines: guardLines } : {}), ...(instancesSeen.size ? { instances: [...instancesSeen.values()] } : {}) } : null;
+  const madeFromGuard = (madeInputs.size || twinInputs) && !broken('guard-targets') ? { made: madeInputs.size, returned: madeReturned, ...(twinInputs ? { twins: twinInputs } : {}), ...(guardLines.length ? { lines: guardLines } : {}), ...(instancesSeen.size ? { instances: [...instancesSeen.values()] } : {}) } : null;
   const madeSaid = madeFromGuard ? `; ${madeFromGuard.made} input(s) made from the guard${guardLines.length ? (guardLines.length > 1 ? 's at lines ' : ' at line ') + guardLines.join(', ') : 's'}, ${madeFromGuard.returned} returned` : '';
   if (!broken('hs-new-draws')) book.add({ kind: 'new:draws', drawn: n, refused: refused.length, faults, returned: returnedDraws, ...(firstThrow ? { firstThrow } : {}), ...(written ? { written } : {}), ...(madeFromGuard ? { madeFromGuard } : {}), claim: `of ${n} drawn inputs, ${refused.length} skipped (the module's evaluation refused their world), ${faults} threw, the rest returned${madeSaid}${writtenSaid}${spec?.patternsNotRead?.length ? `; not read: the guard's pattern ${spec.patternsNotRead.map((p) => `${p.pattern} (imported as ${p.name})`).join(', ')} holds a construct the pattern sampler does not read` : ''}` }, 'draws');
   if (harnessStops) { bound.harnessStops = { inputs: harnessStops, first: harnessFirst }; book.add(coverage('draw', `${harnessStops} of ${n} inputs stopped by the harness's wall guard (the machine kept the call from a core, under its CPU bound): no observation (first, ${harnessFirst})`)); }
