@@ -1,0 +1,15 @@
+# The row says what lean did for a hunk the draws left with no witness (lane m-hard-survivors-parity-cost, 23 Nov)
+
+A rendered unit's hunk sequences (design/hs-host2-hunk-sequences.md) run past the draws' witnesses while a hunk has none;
+their record was lane B's `bound.hunkSequences`, on no row the checker keeps. The row that pr.mjs prints now carries
+`hunkSearch` whenever the unit has a hunk plan (no verdict reads it; LEAN_BREAK=hunk-search-key: none):
+- `hunks`: the plan's count; `left`: the hunks with no witness at the end, `{ id, lines: { parent, candidate } }`, at
+  most 8 (`leftCut` says the rest);
+- `sequences`: bound.hunkSequences as it is (ran, goals, attributed, per input the paths walked, the hunks witnessed
+  and its stop; the stop; the error), its inputs at most 4 (`inputsCut`);
+- `gate`, when the sequences did not start and a hunk is left: the first condition of their gate that failed, in its
+  order: not rendered; no witness; no command depth; a harness stop (its words); no hunk left; the switch
+  hs-host2-hunk-sequences ("not reached" when none of these, the unit having ended before the gate);
+- `share`: the unit's seconds, the ceiling the sequences may reach (REACH_CEILING of them), the seconds used at the
+  row's end, the draws and their measured CPU and mean;
+- `room`: the fit's (fitsPath) room and need at its first and last decision, and whether it fit.

@@ -4487,10 +4487,15 @@ async function runPairOnce(opts) {
   // no sequence past a witness, as before; LEAN_BREAK=hs-host2-sequence-hunks: the sequences past a witness compare the
   // two sides alone, the first differing step their witness, attributed to no hunk
   const hunkSequences = { ran: false };
+  // (lane m-hard-survivors-parity-cost, design/hunk-search.md) what held the sequences when a hunk is left with no witness,
+  // read at the gate: the first condition that fails, in the gate's order; and the room the sequences' fit read at its
+  // first and last decision (the unit's share past its CPU so far, and what a path needs at the draws' mean cost)
+  const hunkGate = !hunkPlan ? null : !sawJsx ? 'not rendered' : !diffs.length ? 'no witness' : !(sequenceDepth > 0) ? 'no command depth' : harnessAsk ? `a harness stop: ${String(harnessAsk).slice(0, 120)}` : !hunksLeft() ? 'no hunk left' : broken('hs-host2-hunk-sequences') ? 'the switch hs-host2-hunk-sequences' : null;
+  const roomReads = [];
   if (sawJsx && diffs.length && sequenceDepth > 0 && !harnessAsk && hunksLeft() && !broken('hs-host2-hunk-sequences')) {
     const attributed = !broken('hs-host2-sequence-hunks'), goals = unwitnessedHunks().slice(0, REVERTED_HUNKS), dir = path.dirname(path.resolve(candidate)), base = path.basename(candidate);
     const variants = goals.map((id) => ({ id, name: `hunk ${id}`, file: path.join(dir, `.lean_hunk_${id}_${base}`) })); // virtual siblings, served from memory by the loader (virtualFiles)
-    const fitsPath = (runs) => unitMsAll * REACH_CEILING - boundNow() > runs * meanDraw;
+    const fitsPath = (runs) => { const room = unitMsAll * REACH_CEILING - boundNow(), need = runs * meanDraw, fits = room > need; if (roomReads.length < 2) roomReads.push({ roomSeconds: Math.round(room / 10) / 100, needSeconds: Math.round(need / 10) / 100, fits }); else roomReads[1] = { roomSeconds: Math.round(room / 10) / 100, needSeconds: Math.round(need / 10) / 100, fits }; return fits; };
     const texts = { parent: fs.readFileSync(parent, 'utf8').split('\n'), candidate: fs.readFileSync(candidate, 'utf8').split('\n') };
     const sideLines = (side, L) => (L ? { file: path.resolve(side === 'parent' ? parent : candidate), start: L[0], end: L[1], text: texts[side].slice(L[0] - 1, L[1]).join('\n').trim() } : null);
     const sequenceWitness = (x) => ({ input: x.input, sequence: x.sequence, step: x.step, parent: x.parent, candidate: x.candidate, patch: x.patch, patchSummary: x.patchSummary, source: 'sequence', where: { field: 'sequence', command: x.sequence[x.step] ?? 'unmount', ...(x.hunk !== undefined ? { lines: { kind: 'hunk', parent: sideLines('parent', allHunks[x.hunk].lines.parent), candidate: sideLines('candidate', allHunks[x.hunk].lines.candidate) }, hunk: hunkMark(x.hunk, 'reversion at the site') } : {}) } });
@@ -4529,6 +4534,20 @@ async function runPairOnce(opts) {
   if (faultEnds.draws || faultEnds.search) bound.faultEnded = { draws: faultEnds.draws, search: faultEnds.search, sites: [...faultEnds.sites].slice(0, 8) }; // (lane m-hard-survivors, design/fault-once.md) the runs of lane B's draws and search that ended on a seeded fault
   if (process.env.LEAN_RECORD_CPU === '1') bound.seconds = { unit: unitMsAll / 1000, ceiling: unitMsAll * REACH_CEILING / 1000, used: Math.round(boundNow() / 100) / 10, process: (() => { const u = process.cpuUsage(); return Math.round((u.user + u.system) / 1e5) / 10; })() }; // (lane hs-unreached-budget) a measuring aid: the worker's CPU at the records against the unit's seconds, the thread's (the ceiling's clock) and the process's (what the parent's bound counts); off by default, a record carries no CPU reading its time did not stop
   if (hunkSequences.ran) bound.hunkSequences = hunkSequences; // (lane hs-host2) the sequences past the draws' witnesses: per input the paths walked and the hunks witnessed
+  // (design/hunk-search.md) the row's own key: the hunks with no witness (id and each side's lines, at most 8, the cut
+  // said), what the sequences did (bound.hunkSequences, its inputs at most 4) or the gate that held them, and for the
+  // cost reading the unit's share, the draws' measured CPU and the fit's room at its first and last decision.
+  // LEAN_BREAK=hunk-search-key: no key
+  if (hunkPlan && !broken('hunk-search-key')) {
+    const left = unwitnessedHunks();
+    const seq = hunkSequences.ran ? { ...hunkSequences, inputs: (hunkSequences.inputs ?? []).slice(0, 4), ...((hunkSequences.inputs ?? []).length > 4 ? { inputsCut: `${hunkSequences.inputs.length - 4} more inputs not listed` } : {}) } : null;
+    bound.hunkSearch = {
+      hunks: hunks.length, left: left.slice(0, 8).map((id) => ({ id, lines: allHunks[id]?.lines ?? null })), ...(left.length > 8 ? { leftCut: `${left.length - 8} more hunks not listed` } : {}),
+      sequences: seq, ...(seq ? {} : left.length ? { gate: hunkGate ?? 'not reached' } : {}),
+      share: { unitSeconds: Math.round(unitMsAll / 10) / 100, ceilingSeconds: Math.round(unitMsAll * REACH_CEILING / 10) / 100, usedSeconds: Math.round(boundNow() / 10) / 100, draws: drawCount, drawCpuSeconds: Math.round(drawCpu / 10) / 100, meanDrawSeconds: drawCount ? Math.round(drawCpu / drawCount / 10) / 100 : 0 },
+      ...(roomReads.length ? { room: { first: roomReads[0], last: roomReads[roomReads.length - 1] } } : {}),
+    };
+  }
   if (behaviourRecords) bound.behaviour = compareRecords(behaviourRecords, { searched: !!searchSummary && searchSummary.tried > 0, unreached: searchSummary?.unreached ?? null, exit: bound.unreached?.exit ?? null }); // (lane w9ct) the changed statements' status (agree, witnessed, unreached) and the gaps named
   if (worldSummary) bound.world = worldSummary;
   else if (!broken('reach-words')) { const why = !wPlan ? 'off: no world plan' : harnessAsk ? 'a harness stop' : sawJsx ? 'a rendered unit' : !worldStarts.length ? 'no world start' : diffs.length ? 'a witness: past it, only for hunks with no witness and the time to share' : 'not run'; bound.worldNot = why; } // (m-merge-lean, design/reach-words.md) why the world search did not run, for the reach record's words

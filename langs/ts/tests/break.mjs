@@ -1155,6 +1155,7 @@ export const MECHANISMS = {
   'cell-writes': 'exec/cells.mjs cellWrites, exec/run.mjs inputSearch cellWriteChanges: a cell of the unit\'s own module takes no value its code writes, only a meet\'s, as before (m-hard-ask, design/cell-writes.md; pairs cell_write_flag, cell_write_callback)',
   'clock-cuts': 'exec/run.mjs and pr.mjs: no record of the inputs a clock cut (bound.clockCuts and the row key clockCuts), as at 97c1a9fb3e (design/clock-cuts.md)',
   'witness-recipe-data': 'exec/run.mjs: a search or world witness keeps no recipeData (its recipe as data), as at 43a6834feb (design/witness-replay.md)',
+  'hunk-search-key': 'exec/run.mjs, pr.mjs: no row.hunkSearch (the hunks with no witness, the sequences or their gate, the share and the fit\'s room), as before (lane m-hard-survivors-parity-cost; test hunk-search-key)',
   'drawn-apart': 'pr.mjs save: a WITNESS or PASS-bounded row whose parent ran on its own draw for a parameter (gen.mjs signatureMap drawn) stands as lane B gave it, and the witness keeps no parentArgs (run.mjs), as at b1a7dea8b7 (design/drawn-apart.md)',
 };
 // the switch itself is product code (../break.mjs), so the product never imports from tests/
