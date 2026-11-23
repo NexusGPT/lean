@@ -3076,6 +3076,11 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
   if (!alive.length || broken('hs-survivor-search')) return null;
   const clock = kills.clock, found = []; let tried = 0, refused = 0, unsettled = 0, stop = null;
   const bySource = { own: 0 }; // (m-hard-ask, design/survivor-moves.md) the runs each added kind of move made
+  // (m-hard-ask, design/member-survivor-search.md) a member's survivors are searched through the member search (searchOwn
+  // with `member`): its starts are the receiver cases, a run is memberSearch.run on the case's own draw (its kind and draw
+  // by `from`, the case's index), and a constructed receiver's moves are its method's arguments alone: the receiver is
+  // the constructor's own, never a field set after it. LEAN_BREAK=member-survivor-search: no member is searched, as before
+  const memberOk = !!searchOwn?.member && !broken('member-survivor-search');
   const told = [];
   for (const m of alive) {
     if (m.killer !== null) continue; // told apart by a case an earlier survivor's search kept
@@ -3084,13 +3089,14 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
     // (lane hs-hard-new-tests) the cases completing the survivor's statement that complete the most statements first: a
     // changed value shows where the unit goes on to use it. LEAN_BREAK=hs-hard-new-tests-starts: the usable cases' order
     const further = (c) => (broken('hs-hard-new-tests-starts') ? 0 : -(c.reached?.length ?? 0));
-    const starts = [...usable.filter((c) => t && c.reached?.includes(t)).map((c, k) => [c, k]).sort((x, y) => further(x[0]) - further(y[0]) || x[1] - y[1]).map(([c]) => c), ...usable.filter((c) => !(t && c.reached?.includes(t)))].filter((c) => !c.script && !c.replay && !c.receiver).slice(0, SURVIVOR_STARTS);
-    let literals = null; if (searchOwn && !searchOwn.member && t) { try { literals = searchOwn.plan([t]).literals; } catch { literals = null; } }
+    const starts = [...usable.filter((c) => t && c.reached?.includes(t)).map((c, k) => [c, k]).sort((x, y) => further(x[0]) - further(y[0]) || x[1] - y[1]).map(([c]) => c), ...usable.filter((c) => !(t && c.reached?.includes(t)))].filter((c) => !c.script && (memberOk && c.receiver ? true : !c.replay && !c.receiver)) /* a member's case holds its own replay (memberSearch): a start */.slice(0, SURVIVOR_STARTS);
+    let literals = null; if (searchOwn && (!searchOwn.member || memberOk) && t) { try { literals = searchOwn.plan([t]).literals; } catch { literals = null; } }
     let n = 0;
     search: for (const s of starts) {
-      const from = s.draw ?? s.i, base = s.recipe?.changes ?? [];
+      const from = memberOk && s.receiver ? s.i : s.draw ?? s.i, base = s.recipe?.changes ?? [];
       const moves = broken('hs-survivor-search-faults') ? [] : faultMoves(s);
-      if (literals && !s.via && !broken('hs-survivor-search-literals')) { try { const all = (await searchOwn.changes({ from, changes: base }, literals)) ?? []; const first = all.filter((c) => c.tier === 0 || (c.tier === MEET_TIER && (c.member || c.own || c.truth) && !broken('w9g31-survivor-meets'))); moves.push(...first); if (!broken('hs-hard-new-tests-tiers')) moves.push(...all.filter((c) => !first.includes(c) && c.tier !== MEET_TIER && c.op === 'set' && typeof c.value === 'number').sort((a, b) => a.tier - b.tier)); } catch { /* no input change */ } } // (lane w9g31) the meets-tier changes that decide a guard of the survivor's statement (a compared member, an owned key, a truth key: search.mjs changesOf) are moves too: before, only tier 0 was, so a member the condition compares never told a survivor apart. LEAN_BREAK=w9g31-survivor-meets: tier 0 alone
+      const fenced = (ms) => (memberOk && s.receiver?.kind === 'constructed' ? ms.filter((mv) => typeof mv.at?.[0] === 'number') : ms); // a constructed receiver: the method's arguments only
+      if (literals && !s.via && !broken('hs-survivor-search-literals')) { try { const all = (await searchOwn.changes({ from, changes: base }, literals)) ?? []; const first = all.filter((c) => c.tier === 0 || (c.tier === MEET_TIER && (c.member || c.own || c.truth) && !broken('w9g31-survivor-meets'))); moves.push(...fenced(first)); if (!broken('hs-hard-new-tests-tiers')) moves.push(...fenced(all).filter((c) => !first.includes(c) && c.tier !== MEET_TIER && c.op === 'set' && typeof c.value === 'number').sort((a, b) => a.tier - b.tier)); } catch { /* no input change */ } } // (lane w9g31) the meets-tier changes that decide a guard of the survivor's statement (a compared member, an owned key, a truth key: search.mjs changesOf) are moves too: before, only tier 0 was, so a member the condition compares never told a survivor apart. LEAN_BREAK=w9g31-survivor-meets: tier 0 alone
       // (m-hard-ask, design/survivor-moves.md) a start with no move at all (no world call to fail, no change the guards'
       // literals give): M2, each parameter set to each literal of the survivor's own statement and the conditions guarding
       // it (a switch's case labels, an equality's operand: the plan's strings and numbers). The writer's gates decide every
@@ -3098,7 +3104,7 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
       // again is never kept (replay null). LEAN_BREAK=survivor-own-moves: no literal move added
       if (!moves.length && !s.via) {
         const nArgs = Array.isArray(s.args) ? s.args.length : 0;
-        if (!broken('survivor-own-moves')) for (let i = 0; i < nArgs; i++) for (const v of [...(literals?.strings ?? []), ...(literals?.numbers ?? [])]) moves.push({ at: [i], op: 'set', value: v, tier: 0, source: 'own' });
+        if (!broken('survivor-own-moves')) for (let i = 0; i < nArgs; i++) for (const v of [...(literals?.strings ?? []), ...(literals?.numbers ?? [])]) moves.push(...fenced([{ at: [i], op: 'set', value: v, tier: 0, source: 'own' }]));
       }
       for (const mv of moves) {
         if (n >= SURVIVOR_TRIES) break search;
@@ -3913,9 +3919,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // (lane hs-survivor-search) each surviving mutant searched for a case that tells it apart (survivorSearch): the case
   // drawn again with a move, through the caller it came by or the unit's own run; joined to the usable cases
   const loadKey = (c) => (c.loads && c.load?.answers?.length && !broken('w9do-load-answers') ? JSON.stringify(c.load.answers) : '');
-  const rerun = async (c, recipe) => (c.via && !c.via.member ? (await drawCaller?.(c.via.name, recipe))?.cases?.[0] ?? null : !c.via && searchOwn && !searchOwn.member ? (await searchOwn.run(recipe))?.case ?? null : null);
+  const memberSearched = !!searchOwn?.member && !broken('member-survivor-search'); // (m-hard-ask, design/member-survivor-search.md)
+  const rerun = async (c, recipe) => (c.via && !c.via.member ? (await drawCaller?.(c.via.name, recipe))?.cases?.[0] ?? null : !c.via && searchOwn && !searchOwn.member ? (await searchOwn.run(recipe))?.case ?? null : !c.via && memberSearched && c.receiver ? (await searchOwn.run(recipe))?.case ?? null : null);
   const prepare = (c) => { c.runner = runnerSurface ?? (c.world ? runnerSurfaceOf(candidate) : null); c.drives = runnerDrives(c.drives, { trace: c.world?.trace, answers: c.world?.answers, outcome: c.outcome }, c.runner); };
-  const told = !scripted && !own ? await timedStage('survivor-search', () => survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad: (c) => loadKey(c) === loadKey(usable[0]), replay: replayOf, searchOwn, listed, at })) : null; // (lane hs-literal-redraw) a literal case by its test's run
+  const told = !scripted && (!own || memberSearched) ? await timedStage('survivor-search', () => survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad: (c) => loadKey(c) === loadKey(usable[0]), replay: replayOf, searchOwn, listed, at })) : null; // (lane hs-literal-redraw) a literal case by its test's run
   if (told) for (const c of told.cases) {
     usable.push(c);
     if (behaviourRecord) addInput(behaviourRecord, { i: c.i, family: 'search', step: c.step ?? null, args: c.args ?? null, receiver: null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: !!c.world, search: c.search });
