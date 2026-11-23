@@ -319,6 +319,10 @@ export async function replayInput({ parent, candidate, unit, project, value, see
     else { inputs = decodeValue(value); enterWorld(env, plan.spec, i, inputs); } // a fresh copy per side: a call that writes its arguments writes its own
     sides[name] = { env, unit: u, state: exportsObj.__lean_state, inputs, drawn: renderDrawn(inputs) };
   }
+  // (lane m-loadfail) a top-level await that rejected the same on both sides, no call into lean's world before it: the module never loads, the
+  // replay did not run (the same rule as mountSides and the doubles replay of fp.mjs: R.lateOwnThrowOf)
+  const loadFailed = R.lateOwnThrowOf([sides.parent.env, sides.candidate.env]);
+  if (loadFailed !== null) return { harness: `load failed on both sides: ${loadFailed}` };
   const oP = await R.observe(sides.parent, plan.spec, sides.parent.inputs, ms);
   const oC = await R.observe(sides.candidate, plan.spec, sides.candidate.inputs, ms);
   const base = { args: sides.parent.drawn, parent: oP, candidate: oC };

@@ -66,18 +66,26 @@ export function runSolver(bin, file, seconds, kind = bin) {
 
 // replay the decoded input on both sides with lane B's runner (exec/run.mjs: the sandbox, the unit, one observation each)
 export async function replay({ parent, candidate, unit, project, args }) {
-  const { inputPlan, sandbox, pickUnit, observe, findRoot } = await import('../exec/run.mjs');
+  const { inputPlan, sandbox, pickUnit, observe, findRoot, lateOwnThrowOf } = await import('../exec/run.mjs');
   const { Environment, renderDrawn } = await import('../exec/fake.mjs');
   const plan = inputPlan(parent, candidate, unit, { project, seed: 1, values: null });
-  const side = async (file) => {
+  // (lane m-loadfail) both loads first: a module whose top-level await rejects the same on both sides never loads (the same rule as a
+  // top-level throw, which the load itself raises), so the replay did not run and a difference of the unit is no witness
+  const load = async (file) => {
     const env = new Environment(7919); env.shapes = plan.spec;
     const u = pickUnit(sandbox(env, findRoot(file)).load(file), plan.spec, env);
     if (!u) throw new Error(`unit ${unit} not found in ${file}`);
     await new Promise((r) => setImmediate(r));
+    return { env, u };
+  };
+  const P = await load(parent), C = await load(candidate);
+  const failed = lateOwnThrowOf([P.env, C.env]);
+  if (failed !== null) throw new Error(`load failed on both sides: ${failed}`);
+  const side = ({ env, u }) => {
     env.trace.length = 0; env.pending.length = 0; env.calls.clear();
     return observe({ env, unit: u }, plan.spec, args.slice(), 2000);
   };
-  const p = await side(parent), c = await side(candidate);
+  const p = await side(P), c = await side(C);
   return { args: renderDrawn(args), parent: p, candidate: c, differs: JSON.stringify(p) !== JSON.stringify(c) };
 }
 

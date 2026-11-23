@@ -634,6 +634,10 @@ const sourceAwaitsAtTop = (text) => {
     return !!ts.forEachChild(sf, (c) => walk(c) || undefined);
   } catch { return false; }
 };
+// (lane m-loadfail) the error every side's top-level await rejected with, when each rejected with the same one and no call into lean's world came
+// before it (loadInner lateOwnThrow, read once the loads have settled), else null: the module never loads on any side. Every reader of a pair's
+// two loads (mountSides, the doubles replay in solve/fp.mjs) asks this one function. LEAN_BREAK=own-throw-load-await: always null
+export const lateOwnThrowOf = (envs) => { if (broken('own-throw-load-await') || envs.length < 2 || !envs.every((e) => e?.lateOwnThrow)) return null; const ms = new Set(envs.map((e) => e.lateOwnThrow.message)); return ms.size === 1 ? [...ms][0] : null; };
 export const loaderCounts = { texts: 0, early: 0 }; // the loader texts computed (tests/hs-unit-load.mjs)
 function loaderText(compiled, declaredCode, replaced) {
   const memo = (compiled.loaderTexts ??= new Map());
@@ -4075,7 +4079,7 @@ async function runPairOnce(opts) {
     // (lane m-merge-lean, the lead's ruling of 23 Nov) a side whose own module threw with no call into lean's world: the
     // load failed; on every side alike, named so: the module never loads on either side and its function is never called
     // (lane m-loadfail) a top-level await that rejected on every side alike, no call into lean's world before it (loadInner lateOwnThrow), is the same load failure: the module never loads on either side. One side alone, or another error on each, keeps the answer it had
-    if (!ownThrows && !harnessAsk && files.length > 1 && files.every(([nm]) => mountedEnvs[nm]?.lateOwnThrow) && new Set(files.map(([nm]) => mountedEnvs[nm].lateOwnThrow.message)).size === 1) harnessAsk = `load failed on both sides: ${mountedEnvs[files[0][0]].lateOwnThrow.message}`;
+    if (!ownThrows && !harnessAsk && files.length > 1) { const m = lateOwnThrowOf(files.map(([nm]) => mountedEnvs[nm])); if (m !== null) harnessAsk = `load failed on both sides: ${m}`; }
     if (ownThrows) { const m = ownThrows[0][1]; harnessAsk = ownThrows.length === files.length && ownThrows.every(([, x]) => x === m) ? `load failed on both sides: ${m}` : `${ownThrows[0][0]}: load failed: ${m}`; }
     // (lane w9ep) a load that threw (loadInner keepThrow) is the load's outcome: the unit runs when every side's load ended
     // the same (both threw the same rendered error); a side whose load threw alone, or threw otherwise, is the load's failure
