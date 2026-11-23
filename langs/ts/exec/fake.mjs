@@ -428,6 +428,7 @@ export class Environment {
   // the witness record's events (record.mjs sees every operation on a fake)
   compute(op, path, args) {
     if (isRendering()) return; // (lane hs-render-requests)
+    this.worldOpCount = (this.worldOpCount ?? 0) + 1; // (lane m-merge-lean) every call into lean's world counts: a load's own throw is told from one that met the world (exec/run.mjs loadInner)
     (this.computed ??= []).push(withSite({ op, path, args: args ?? [] }, this.siteState?.current?.site));
     if (this.computed.length > 20000) throw new BudgetError('more than 20000 computed operations');
   }
@@ -435,6 +436,7 @@ export class Environment {
     pastDeadline(this);
     if (QUIET_PATHS.size && typeof path === 'string') for (const q of QUIET_PATHS) if (path === q || path.startsWith(`${q}.`) || path.startsWith(`${q}(`) || path.startsWith(`${q}[`) || path.startsWith(`${q}#`)) { QUIET_USED.add(q.replace(/^module:(?:node:)?/, '')); break; } // (m-hard-ask, the lead's (iii)) a use of a member read quietly
     if (isRendering()) return; // (lane hs-render-requests) a render's own reach into a fake is no request
+    this.worldOpCount = (this.worldOpCount ?? 0) + 1; // (lane m-merge-lean) every call into lean's world counts: a load's own throw is told from one that met the world (exec/run.mjs loadInner)
     // (m-hard-ask) a request that starts, signals or ends a process is never the linker's quiet read, even inside an
     // installed package's own load: the act rule (new-test.mjs PROCESS_ACT) reads it in the load record
     const act = typeof path === 'string' && ACT_PATH.test(path) && !broken('real-act-recorded');

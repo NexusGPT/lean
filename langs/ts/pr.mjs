@@ -1105,7 +1105,7 @@ export function coverageOf(result) {
   if (['WITNESS', 'PASS-proved', 'PASS-typed', 'PASS-decided', 'PASS-bounded', 'NEW', 'IN-SCOPE'].includes(result.verdict)) return 'checked';
   const reason = lanes.B?.reason ?? result.reason ?? '';
   if (/^stopped on memory:/.test(result.reason ?? reason) && !broken('memory-stop')) return 'failed:memory'; // (lane m-speed, design/memory-stop.md) the child passed its heap limit: its own class
-  if (lanes.B?.kind === 'load' || /load failed:/.test(reason)) return 'failed:loader';
+  if (lanes.B?.kind === 'load' || /load failed(?: on both sides)?:/.test(reason)) return 'failed:loader'; // (lane m-merge-lean) both sides' own throw at load (exec/run.mjs mountSides)
   if (lanes.B?.kind === 'spin-bound' || /^spin-bound:/.test(reason)) return 'failed:spin-bound'; // lane B killed at its per-unit wall-clock bound (exec/run.mjs runPair): never cached, a larger bound may finish
   if (/\btimeout\b|__timeout__/.test(reason)) return 'failed:timeout';
   if (lanes.B?.verdict === 'ASK:harness' || /^harness:/.test(reason)) return 'failed:harness';

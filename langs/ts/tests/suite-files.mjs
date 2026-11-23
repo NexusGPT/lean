@@ -43,6 +43,7 @@ export const JOINED = [
   'tests/call-answers-first.mjs',
   'tests/callback-capture.mjs',
   'tests/ci/inline.test.mjs',
+  'tests/ci/refusals.test.mjs',
   'tests/class-commonjs-export.mjs',
   'tests/clock-cuts.mjs',
   'tests/collection-holds.mjs',
@@ -192,6 +193,7 @@ export const JOINED = [
   'tests/outside-at-load-parents.mjs',
   'tests/own-deref-unblock.mjs',
   'tests/own-text-head.mjs',
+  'tests/own-throw-load.mjs',
   'tests/package-rows.test.mjs',
   'tests/pr-quiet-faults.mjs',
   'tests/pr-recorded.mjs',
@@ -318,7 +320,6 @@ export const JOINED = [
   'tests/zero-fill-memory.mjs',
 ];
 export const EXPECTED_RED = [
-  'tests/ci/refusals.test.mjs',
   'tests/observed-two-form.mjs',
   'tests/throw-shape-repair.mjs',
   'tests/verdict-first.mjs',

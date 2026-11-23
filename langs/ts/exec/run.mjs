@@ -1448,7 +1448,7 @@ export function sandbox(env, root) {
     setTimeout: (fn, ms, ...a) => nodeTimer(env, env.arm('timeout', fn, ms, a), 'clearTimeout'), setInterval: (fn, ms, ...a) => nodeTimer(env, env.arm('interval', fn, ms, a), 'clearInterval'), setImmediate: (fn, ...a) => nodeTimer(env, env.arm('immediate', fn, 0, a), 'clearImmediate'),
     requestAnimationFrame: (fn) => env.arm('frame', fn, 16), requestIdleCallback: (fn) => env.arm('idle', fn, 1),
     clearTimeout: (id) => env.clearTimer(timerId(id), 'clearTimeout'), clearInterval: (id) => env.clearTimer(timerId(id), 'clearInterval'), clearImmediate: (id) => env.clearTimer(timerId(id), 'clearImmediate'), cancelAnimationFrame: (id) => env.clearTimer(id, 'cancelAnimationFrame'), cancelIdleCallback: (id) => env.clearTimer(id, 'cancelIdleCallback'), queueMicrotask: (fn) => Promise.resolve().then(fn),
-    Math: Object.assign(Object.create(Math), { random: () => { const v = (env.replayRng ?? env.rng)(); if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'call', path: 'Math.random', args: [], shown: { returns: v } }); return v; } }), // (lane w9al) the draw is entered among the world's answers (fake.mjs answerOf), never on the trace
+    Math: Object.assign(Object.create(Math), { random: () => { env.worldOpCount = (env.worldOpCount ?? 0) + 1; const v = (env.replayRng ?? env.rng)(); if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'call', path: 'Math.random', args: [], shown: { returns: v } }); return v; } }), // (lane w9al) the draw is entered among the world's answers (fake.mjs answerOf), never on the trace
     Buffer: bufferDoors(env), JSON: P.JSON, Object, Array, String, Number: P.Number, Boolean, Map, Set, WeakMap: weakKinds.WeakMap, WeakSet: weakKinds.WeakSet, Symbol, Promise, RegExp: P.RegExp,
     Error: programConstructor(Error), TypeError: programConstructor(TypeError), RangeError: programConstructor(RangeError), SyntaxError: programConstructor(SyntaxError), ReferenceError: programConstructor(ReferenceError), EvalError: programConstructor(EvalError), URIError: programConstructor(URIError), AggregateError: programConstructor(AggregateError), // an error the unit makes is program-built (fake.mjs programConstructor); one the engine raises is observed by its class alone
     parseInt: P.parseInt, parseFloat: P.parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, encodeURI, decodeURI, URL, URLSearchParams, TextEncoder, TextDecoder, BigInt, Reflect: metadataReflect(env), Proxy, structuredClone,
@@ -1586,15 +1586,15 @@ export function sandbox(env, root) {
         return false;
       }
     };
-    const req = (spec) => {
+    const reqOf = (spec, o) => {
       const out = {};
       if (spec.startsWith('.') ) {
         if (assetModule(spec)) return env.module(spec); // an asset, not code (or a component: lane hs-components): a fake module
         const r = aliased(resolveRelative(abs, spec)); // (lane w9g11) a cycle back to the side's module reads the side's copy // (lane w9g11) a cycle back to the side's module reads the side's copy
-        if (r && /\.json$/i.test(r) && insideRoot(r)) { try { return JSON.parse(fs.readFileSync(r, 'utf8')); } catch { return env.module(spec); } } // a .json outside the root falls through to the fake below
+        if (r && /\.json$/i.test(r) && insideRoot(r)) { try { const j = JSON.parse(fs.readFileSync(r, 'utf8')); o.own = true; return j; } catch { return env.module(spec); } } // a .json outside the root falls through to the fake below
         if (r && !/\.json$/i.test(r) && insideRoot(r)) {
-          if (broken('relative-unloadable')) return load(r);
-          if (loadOrEnvironment(spec, r, out)) return loadedEdge(env, abs, r, out.exports);
+          if (broken('relative-unloadable')) { o.own = true; return load(r); }
+          if (loadOrEnvironment(spec, r, out)) { o.own = true; return loadedEdge(env, abs, r, out.exports); }
         }
         return env.module(spec);
       }
@@ -1603,10 +1603,13 @@ export function sandbox(env, root) {
       const mapped = repositoryModule(abs, spec, insideRoot, env.environment); // the repository's own map (a `paths` alias, a package.json `imports` entry, the test configuration's alias) to a file of the repository is code, loaded like a relative import (exec/repo-map.mjs; lanes w9cp, w9cy)
       if (mapped?.reason) (env.repositoryRows ??= new Map()).set(`module:${spec}`, { module: spec, faked: mapped.reason });
       if (mapped?.file && mapped.via !== 'paths' && mapped.via !== 'imports') { env.environmentDid?.aliased.add(spec); testStandIns.set(spec, path.relative(root || path.dirname(mapped.file), mapped.file)); } // (lane m-hard-survivors) the stand-in's file, for the record // (lane w9cy) an alias the test configuration declares
-      if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) return loadedEdge(env, abs, aliased(mapped.file), out.exports); // (lane w9g11) an alias to the side's module reads the side's copy
+      if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) { o.own = true; return loadedEdge(env, abs, aliased(mapped.file), out.exports); } // (lane w9g11) an alias to the side's module reads the side's copy
       heldEdge(env, abs, spec); // (lane m-tail-proof, design/run-held-standins.md) a bare specifier the environment answers: held
       return decoratedModule(env, spec) ?? env.module(spec); // packages, builtins, aliases that leave the package or resolve to nothing the tree holds: the environment (a package of the decorator table answers its listed exports by their rows)
     };
+    // (lane m-merge-lean, the lead's ruling of 23 Nov) a module the world answers (a stand-in, a builtin's model, lean's
+    // react) is a call into lean's world; a file of the tree loaded as code, or its JSON, is not (its own requests count)
+    const req = (spec) => { const o = { own: false }; const v = reqOf(spec, o); if (!o.own) env.worldOpCount = (env.worldOpCount ?? 0) + 1; return v; };
     // CommonJS gives __filename and __dirname; a script that declares its own gets them under other names
     const declares = loaderOut.declares;
     let wrapper, awaits = false;
@@ -1640,11 +1643,18 @@ export function sandbox(env, root) {
       units: new Map(compiled.callbacks.map(u => [u.name, { inBody: u.inBody, instances: [] }])),
       capture(name, fn) { callbacks.units.get(name).instances.push(fn); return fn; },
     };
-    let evaluated;
+    let evaluated; const opsFrom = env.worldOpCount ?? 0; // (lane m-merge-lean) the calls into lean's world the evaluation makes before a throw
     try { evaluated = wrapper.call(mod.exports, mod.exports, req, mod, nameOf(abs), path.dirname(nameOf(abs)), env.siteState, callbacks, g); } // g: the global object, which the emit's prologue reads an intrinsic the file shadows from (intrinsicPrologue)
     catch (e) {
       if (!keepThrow || harnessStop(e) || e instanceof BudgetError || (e && e.name === 'ReferenceError' && /^[A-Za-z_$][\w$]* is not defined$/.test(String(e.message)))) throw e;
-      env.loadThrew = { error: e, shown: JSON.stringify(render(e)), at: env.loadAt ?? null }; // at: the top-level statement it threw in (hs-other)
+      // (lane m-merge-lean, the lead's ruling of 23 Nov) a throw with no call into lean's world before it (no stand-in
+      // module, fake, process-model operation, environment read, clock or random draw: env.worldOpCount did not move) is
+      // the program's own and would be the same in reality: the module does not load, as before w9ep (rethrown, marked
+      // `ownThrow`; mountSides names it on both sides). After at least one such call, w9ep rule 6 holds the throw.
+      // LEAN_BREAK=own-throw-load: rule 6 for both, as before (tests/own-throw-load.mjs, pair world_load_throw_own)
+      const worldOps = (env.worldOpCount ?? 0) - opsFrom;
+      if (worldOps === 0 && !broken('own-throw-load')) { if (e && typeof e === 'object') { try { e.ownThrow = true; } catch { /* a frozen value: a plain load failure */ } } throw e; }
+      env.loadThrew = { error: e, shown: JSON.stringify(render(e)), at: env.loadAt ?? null, worldOps }; // at: the top-level statement it threw in (hs-other); worldOps: the calls into lean's world before the throw
     }
     // (lane w9bm, design/w9bm-world-decided.md) an imported module's state cells (stateCellsOf; never the pair's own two
     // files, whose state lane B reads after the call): read at run time while the program has set none, a cell still
@@ -2955,6 +2965,9 @@ async function runPairInFlight(opts) {
   let res;
   try { res = annotateWitness(await withPairNames(opts.parent, opts.candidate, opts.candidateAs, () => runPairOnce({ ...opts, unitRecord })), opts.parent, opts.candidate, opts.unit); }
   finally { finishUnitRecord(unitRecord); }
+  // (lane m-merge-lean, the lead's ruling of 23 Nov) a unit run on what a load that ended under lean's world defined: its
+  // row says so (runPairOnce mountSides: unitRecord.loadEnded), so every such row can be counted
+  if (unitRecord.loadEnded) { const e = Object.values(unitRecord.loadEnded)[0]; res.loadEnded = unitRecord.loadEnded; res.reason = [res.reason, `the module's load ended under lean's world on both sides (${e.error}); the unit ran on what the load defined before it`].filter(Boolean).join('; '); }
   if (networkDenied()) unitRecord.sandbox = res.sandbox ?? sandboxEntry(deniedFrom); // the mode, what holds it, and every connection or lookup it refused, with the side that made it; a unit run in another process (new-unit.mjs) brings that process's entry
   if (opts.sandboxSpawn) res.sandboxSpawned = spawnRefusals().slice(spawnFrom); // the programs this unit's code tried and the list refused; the parent adds them to the list's rows
   res.record = unitRecord; // one home: lane B's result; check.mjs and pr.mjs pass it to the certificate
@@ -3816,6 +3829,7 @@ async function runPairOnce(opts) {
   const mountSides = async (i, recipe = null, world = null, files = [['parent', parent], ['candidate', candidate]], aside = false) => { // files, aside (design/w9cw-hunk-witnesses.md): a side mounted aside (the candidate with one hunk reverted) records no fact // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
     const sides = {}, recipesOf = {};
     const j = drawnIndex(i); // (lane w9cz) the drawn index; an observed input (j < 0) is seeded past the drawn ones
+    let ownThrows = null; // (lane m-merge-lean) the sides whose own module threw at load with no call into lean's world (loadInner)
     for (const [name, file] of files) {
       const env = new Environment(seed * 7919 + (j >= 0 ? j : n + seedOf(i)));
       env.shapes = spec;
@@ -3830,7 +3844,7 @@ async function runPairOnce(opts) {
       if (runFree.size) env.freeGlobals = new Set(runFree);
       let exportsObj;
       mountedEnvs[name] = env; // (lane w9cp) the bound names what each side's loader took from the repository
-      try { exportsObj = sandbox(env, roots[name]).load(file); realmGuard(name, `load (input ${i})`); } catch (e) { realmGuard(name, `load (input ${i})`); harnessAsk = `${name}: load failed: ${String(e && e.message).slice(0, 200)}`; if (!aside) console.error(`lean: ${name}: load failed (input ${i}): ${String(e && e.stack || e).split('\n').slice(0, 6).join(' | ').slice(0, 900)}`); break; } // (lane w9g34) the stack's head on stderr, where the record keeps its tail: a load that failed once in six runs of one tree (typescript-go#4030~h1, `Unexpected token '.'`) left only its message
+      try { exportsObj = sandbox(env, roots[name]).load(file); realmGuard(name, `load (input ${i})`); } catch (e) { realmGuard(name, `load (input ${i})`); if (e && e.ownThrow && files.length > 1) { (ownThrows ??= []).push([name, String(e.message).slice(0, 200)]); continue; } harnessAsk = `${name}: load failed: ${String(e && e.message).slice(0, 200)}`; if (!aside) console.error(`lean: ${name}: load failed (input ${i}): ${String(e && e.stack || e).split('\n').slice(0, 6).join(' | ').slice(0, 900)}`); break; } // (lane w9g34) the stack's head on stderr, where the record keeps its tail: a load that failed once in six runs of one tree (typescript-go#4030~h1, `Unexpected token '.'`) left only its message
       env.receiverDraw = j; // (lane m-hard-ask-public-state) the draw a constructed receiver's open fields follow
       let u = pickUnit(exportsObj, spec, env);
       if (!u) { harnessAsk = env.callbackRefusal ?? `${name}: unit ${unit} not exported`; break; }
@@ -3877,6 +3891,9 @@ async function runPairOnce(opts) {
       if ((measuring() || !broken('one-argument')) && !aside) recipesOf[name] = sideRecipe(env, inputs, { tests: j >= 0 && instanceInput(j) ? env.measureTests : [], kinds, parentDrawn });
       sides[name] = { ...(parentDrawn ? { parentDrawn } : {}), env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs), ...(j < 0 ? { observed: observedTag(i) } : { nextInputs: () => inputsFor(spec, seed, j + 1, env, 'next') }) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments); (lane w9cz) an observed input names its test; (lane w9du) nextInputs: the arguments of the draw after this one, a hook's next render (rerenderHook)
     }
+    // (lane m-merge-lean, the lead's ruling of 23 Nov) a side whose own module threw with no call into lean's world: the
+    // load failed; on every side alike, named so: the module never loads on either side and its function is never called
+    if (ownThrows) { const m = ownThrows[0][1]; harnessAsk = ownThrows.length === files.length && ownThrows.every(([, x]) => x === m) ? `load failed on both sides: ${m}` : `${ownThrows[0][0]}: load failed: ${m}`; }
     // (lane w9ep) a load that threw (loadInner keepThrow) is the load's outcome: the unit runs when every side's load ended
     // the same (both threw the same rendered error); a side whose load threw alone, or threw otherwise, is the load's failure
     if (!harnessAsk && !broken('hs-other-load-init')) { const inits = files.map(([nm]) => [nm, JSON.stringify(mountedEnvs[nm]?.loadInits ?? [])]); const odd = inits.find(([, x]) => x !== inits[0][1]); if (odd) { const [nm] = (mountedEnvs[odd[0]]?.loadInits ?? []).length ? odd : inits[0]; const t = mountedEnvs[nm].loadInits[0]; harnessAsk = `${nm}: load failed: the initialiser of ${t.name} threw ${t.shown.slice(0, 160)}`; } } // (lane hs-other) the sides' initialisers threw otherwise: the load failed, as a throw that ended it would
@@ -3886,6 +3903,10 @@ async function runPairOnce(opts) {
       // and only a difference of its own runs is a witness; with none, the load's failure is the verdict, as before.
       // LEAN_BREAK=hs-other-load-differs: the load fails at once
       if (!broken('hs-other-load-differs') && t.at !== null && threw.every(([, x]) => x && x.at === t.at)) loadDiffers ??= why; else harnessAsk = why; } }
+    // (lane m-merge-lean, the lead's ruling of 23 Nov) every side's load threw the same after at least one call into lean's
+    // world: w9ep rule 6 runs the unit on what the load defined, and the unit's record names each side's load end
+    // (record.loadEnded: the error, the count of world operations before it); runPair's reason says so
+    if (!harnessAsk && !loadDiffers && files.length > 1 && unitRecord) { const threw = files.map(([nm]) => [nm, mountedEnvs[nm]?.loadThrew ?? null]); if (threw.every(([, t]) => t)) unitRecord.loadEnded ??= Object.fromEntries(threw.map(([nm, t]) => [nm, { error: String(t.error && t.error.message).slice(0, 200), worldOps: t.worldOps ?? null }])); }
     if (measuring() && recipesOf.parent && recipesOf.candidate) compareRecipes({ parentFile: parent, unit, i, j, recipe: !!recipe, observed: j < 0 }, recipesOf.parent, recipesOf.candidate);
     // (design/one-argument.md) an input whose two recipes differ is dropped on both sides: never run as two arguments
     if (!broken('one-argument') && !harnessAsk && recipesOf.parent && recipesOf.candidate) {
