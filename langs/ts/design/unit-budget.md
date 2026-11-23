@@ -77,3 +77,46 @@ Pair unit_budget_callers (tests/unit-budget.mjs): two changed units and forty un
 15, --time-budget-max 400. On 759b52d67c the run ends "worker-timeout" with no reached or total; with the rule it ends by
 its own budget (set from the 2 deciding units), its stop counting all 42. The injected hang (LEAN_LEDGER_TEST_FAULT
 hang-at) shows a stopped worker's stop keeping reached 1, total 4 and the budget.
+
+## The unit count: the need counts every unit the run begins (m-hard-ask, 23 Nov)
+
+THE PROBE FIRST. A stand-in pull request of many unit kinds was run through pr.mjs on the counted clock, with a turn of 20,
+which is the floor. Its files:
+- calc.ts: three changed functions; a changed function nested in one of them; a changed module statement; a changed
+  class method; a changed type; nine unchanged callers.
+- extra.ts: an added file with two new functions.
+- use.ts: an unchanged caller in another file.
+The arguments were --time-budget 15 --time-budget-max 400.
+
+| kind of unit | in the budget's count (01c6ff80a4) | begun by the run |
+| changed function, class member (and the constructor the class's change routes to), module unit, types unit | yes | yes, first (the changed group) |
+| function of an added file (new code) | yes (a changed unit of the intake) | yes, in the changed group |
+| function nested in a changed one | no | no row of its own (it is read through its enclosing unit) |
+| unchanged caller in the same file | NO | YES, after the changed group (the callers group) |
+| unchanged caller in another file | no | no row |
+| heap units | no | none listed (the group is empty) |
+
+On 01c6ff80a4 the budget counted 9 units, 180 s. The run listed 18 and stopped by its own budget at 9 of 18. The stop
+said "fits": true, while all 9 callers were never begun. A real run of 23 Nov shows the same shape: a need of 382 x 60 =
+22,920 s, under a ceiling of 24,000, and 509 of 808 units begun.
+
+THE RULE: once the callers are listed (after the typed reading), the budget is raised to min(ceiling, max(base,
+(deciding units + callers) x floor)). The stop record's budget names:
+- units: the deciding units, as before;
+- callers;
+- need, ran, holds and fits, all over both counts.
+
+The typed reading's share stays that of the first budget, because it runs before the callers are listed. With
+LEAN_BREAK=unit-budget-callers, the deciding units alone count, as before (LEAN_BREAK=unit-budget turns this off as well).
+
+Tests: tests/unit-budget.mjs, with the pair unit_budget_callers_fit (2 changed units and 6 callers, ceiling 400):
+- the need counts 8 and all 8 are begun;
+- on 01c6ff80a4 the run stopped at 4 of 8 (two checks red);
+- under the switch it is red again.
+The pair unit_budget_callers (2 units and 40 callers) now runs to its ceiling: need 840, ran 400, fits false, 40 of 42
+begun. Its check that names the deciding units (units === 2) holds. Its words "set once" are no longer true when callers
+are listed: the budget is set a second time.
+
+What the ceiling still leaves: when (units + callers) x floor passes the ceiling, the run begins what the ceiling holds.
+The stop record says so (fits false). How the time is shared across units under the ceiling is a note of its own (not
+built).
