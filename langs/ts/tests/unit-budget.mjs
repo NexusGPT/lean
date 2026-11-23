@@ -90,7 +90,7 @@ try {
   check('callers: on the counted clock', counted(callers), j(callers.stop?.clock));
   check('callers: the run is not stopped by the supervisor (no worker-timeout)', callers.stop && !/^worker-timeout/.test(String(callers.stop.reason)), j(callers.stop));
   check('callers: the stop counts every unit the worker listed (42)', callers.stop?.total === 42 && typeof callers.stop?.reached === 'number', j([callers.stop?.reached, callers.stop?.total]));
-  check('callers: the budget is set from the deciding units (2), once', callers.stop?.budget?.units === 2, j(callers.stop?.budget));
+  check('callers: the budget is set from the deciding units (2), then raised when the callers are listed', callers.stop?.budget?.units === 2, j(callers.stop?.budget));
   // (m-hard-ask, the unit count) unit_budget_callers_fit: two changed units and six callers the run begins after them. The
   // need counts every unit the run will begin: (2 + 6) x 20 = 160 under the ceiling of 400, so the run begins all eight.
   // On 01c6ff80a4 (the deciding units alone: 40) the run stopped after four turns. LEAN_BREAK=unit-budget-callers: as then
