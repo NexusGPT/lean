@@ -55,6 +55,37 @@ export const LAUNCHERS = [
   { word: 'borp', sub: null, runner: 'node:test', patterns: ['-p', '--pattern'], valueFlags: ['--timeout', '-t', '--concurrency', '-c', '--reporter', '-r', '--ignore', '-i', '--coverage-exclude', '-X'], positional: false },
   { word: 'ts-mocha', sub: null, runner: 'mocha', valueFlags: ['-p', '--project', '--paths'], positional: true },
 ];
+// (m-hard-ask, design/command-wrappers.md) a wrapper: a program a test script puts before the runner's command word that
+// starts that command under itself (a coverage wrapper, an environment setter), so what the script sets before the wrapper
+// is the runner's own setting. `valueFlags`: its options that take a value (their value is no command word). The rows are
+// the wrappers the stored records' failing scripts name and their kin; a word in no row is not read through.
+// LEAN_BREAK=command-wrappers: no word is read through, as before
+export const COMMAND_WRAPPERS = [
+  { word: 'c8', valueFlags: ['-r', '--reporter', '-o', '--reports-dir', '--report-dir', '--temp-directory', '-n', '--include', '-x', '--exclude', '-e', '--extension', '--src', '--lines', '--functions', '--branches', '--statements'] },
+  { word: 'nyc', valueFlags: ['-r', '--reporter', '--report-dir', '--temp-dir', '-n', '--include', '-x', '--exclude', '-e', '--extension', '-i', '--require', '--cwd'] },
+  { word: 'cross-env', valueFlags: [] },
+];
+// the environment a runner's command takes from the words before it (ws[0..at)): its own assignments, and the assignments
+// before each wrapper read through (the nearest wins). `unread`: a word that stands between an assignment and the runner
+// and is neither an assignment, a wrapper nor a wrapper's option: what was set before it is not read as the runner's
+function commandEnv(ws, at) {
+  const env = {}; let k = at - 1;
+  for (; k >= 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[k]); k--) { const [n, ...v] = ws[k].split('='); env[n] ??= v.join('='); }
+  if (broken('command-wrappers') || k < 0 || !ws.slice(0, k + 1).some((w) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w))) return { env };
+  // read forward from the start: assignments, a wrapper and its options, up to the words already read
+  const before = {}; let i = 0, unread = null;
+  while (i <= k) {
+    const w = ws[i];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { const [n, ...v] = w.split('='); before[n] = v.join('='); i++; continue; }
+    const row = COMMAND_WRAPPERS.find((x) => x.word === String(w).split('/').pop());
+    if (!row) { unread = w; break; }
+    i++;
+    while (i <= k && String(ws[i]).startsWith('-')) { const f = ws[i++]; if (row.valueFlags.includes(f) && !f.includes('=') && i <= k) i++; }
+  }
+  if (unread !== null) return { env, unread: { word: unread, names: Object.keys(before) } };
+  for (const [n, v] of Object.entries(before)) env[n] ??= v;
+  return { env, through: ws.slice(0, k + 1).filter((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) && !String(w).startsWith('-')).filter((w) => COMMAND_WRAPPERS.some((x) => x.word === String(w).split('/').pop())) };
+}
 const launcherIn = (ws) => { if (broken('runner-launchers')) return null; for (let i = 0; i < ws.length; i++) { const w = String(ws[i]).split('/').pop(); const l = LAUNCHERS.find((x) => x.word === w && (!x.sub || ws[i + 1] === x.sub)); if (l) return { ...l, at: l.sub ? i + 1 : i }; } return null; };
 export const launcherOf = (script) => { for (const part of String(script ?? '').split(/&&|\|\||;/)) { const l = launcherIn(words(part)); if (l) return l; } return null; };
 const RUNNER_CONFIG = { vitest: ['vitest.config.', 'vitest.workspace.', 'vite.config.'], jest: ['jest.config.'], mocha: ['.mocharc'], 'node:test': [] };
@@ -193,7 +224,7 @@ export function commandOf(part) {
     if (!RUNNER_SCRIPT[r].test(part)) continue;
     const at = ws.findIndex((w, i) => RUNNER_WORD[r](w) && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) && (r !== 'node:test' || ws.slice(i + 1).includes('--test')));
     if (at < 0) continue;
-    const env = {}; for (let k = at - 1; k >= 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[k]); k--) { const [n, ...v] = ws[k].split('='); env[n] ??= v.join('='); }
+    const { env, unread, through } = commandEnv(ws, at); // (m-hard-ask, design/command-wrappers.md) through a wrapper
     const flags = [...words(env.NODE_OPTIONS ?? '')], operands = [];
     for (let i = at + 1; i < ws.length; i++) {
       const w = ws[i];
@@ -201,7 +232,7 @@ export function commandOf(part) {
       if (i === at + 1 && r === 'vitest' && SUBCOMMAND.has(w)) continue;
       operands.push(w);
     }
-    return { runner: r, words: ws, at, env, flags, operands };
+    return { runner: r, words: ws, at, env, flags, operands, ...(unread ? { unread } : {}), ...(through?.length ? { through } : {}) };
   }
   // (runner-launchers) a launcher starts the runner: its pattern flags' values are the operands
   const l = launcherIn(ws);
@@ -1143,7 +1174,7 @@ export function environmentRows(envs) {
 export function jestModuleKind(file) {
   if (broken('jest-module-kind')) return { kind: 'commonjs', why: 'not read (jest-module-kind off)' };
   let vm = null;
-  for (const d of ancestors(file)) { const m = path.join(d, 'package.json'); if (!isFile(m)) continue; const [er, erow] = runnersWith('esmFlag')[0]; const cs = commandsAt(m).filter((c) => c.runner === er); if (cs.length) { vm = cs[0].flags.includes(erow.esmFlag) ? m : false; break; } if (WORKSPACE_ROOT(d)) break; }
+  for (const d of ancestors(file)) { const m = path.join(d, 'package.json'); if (!isFile(m)) continue; const [er, erow] = runnersWith('esmFlag')[0]; const cs = commandsAt(m).filter((c) => c.runner === er); if (cs.length) { if (cs[0].unread && !cs[0].flags.includes(erow.esmFlag)) return { kind: 'unread', why: `the script ${cs[0].script} sets ${cs[0].unread.names.join(', ')} before '${cs[0].unread.word}', a command lean does not read through, so whether ${er} runs with ${erow.esmFlag} is not read (${m})` }; vm = cs[0].flags.includes(erow.esmFlag) ? m : false; break; } if (WORKSPACE_ROOT(d)) break; }
   if (!vm) return { kind: 'commonjs', why: vm === false ? 'the jest command runs no --experimental-vm-modules' : 'no jest command found' };
   const ext = path.extname(file);
   if (ext === '.cjs') return { kind: 'commonjs', why: '.cjs' };
@@ -1172,6 +1203,7 @@ const REQUIRE_CALL = /(?<![\w$.])require[ \t]*\([ \t]*['"]/;
 export function jestTestForm(testFile) {
   const k = jestModuleKind(testFile);
   if (k.kind === 'esm') return { form: 'esm', why: k.why };
+  if (k.kind === 'unread') return { form: null, unread: true, why: k.why }; // (m-hard-ask, design/command-wrappers.md) no guessed form
   if (broken('jest-test-form')) return { form: 'import', why: 'not read (jest-test-form off)' };
   const ext = path.extname(String(testFile));
   if (ext !== '.js' && ext !== '.cjs') return { form: 'import', why: `${ext || 'no extension'}: the runner runs such a file only through a transform` };
