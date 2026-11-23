@@ -2647,6 +2647,9 @@ export function stderrCause(stderr, lines = 3) {
 let loadFactor = 1;
 export function readLoadFactor() { const cores = os.cpus().length || 1; const load = os.loadavg()[0] || 0; loadFactor = Math.min(FAR_GUARD, Math.max(1, load / cores)); return loadFactor; }
 const wallAllowance = (ms) => Math.round(ms * loadFactor);
+// (tests/held-witness.mjs) LEAN_HELD_TEST=cost:<ms>: the cost the witness control's gate reads for an input in place of
+// the measured one, so a test's answer holds by construction, never by the machine's load
+const heldTestCost = () => { const m = /^cost:(\d+)$/.exec(process.env.LEAN_HELD_TEST ?? ''); return m ? Number(m[1]) : null; };
 const cpuNow = () => (typeof process.threadCpuUsage === 'function' ? process.threadCpuUsage() : process.cpuUsage()); // the main thread's own time when Node exposes it, else the process's
 const cpuSpentMs = (u0) => { const u = cpuNow(); return (u.user - u0.user + u.system - u0.system) / 1000; };
 let unitSecondsDefault = UNIT_SECONDS;
@@ -4026,7 +4029,7 @@ async function runPairOnce(opts) {
   const heldAskOf = (d, phase, why) => ({ verdict: 'ASK', kind: 'held-witness', unit, reason: `held witness: input ${d.input} differs; its control (two more runs of each side on fresh environments) did not finish: ${why}; a witness without its control is not yet a WITNESS`, witnesses: [d], heldWitness: heldWitnessOf(d, phase), bound: { n, seed, ms, heldWitness: heldWitnessOf(d, phase) } });
   const controlFirst = async (d) => {
     const from = d.input;
-    if (!broken('gate-costliest') && unitMsAll - boundNow() < 2 * (drawCost.get(from) ?? drawMax)) { d.control = 'inconclusive'; d.controlWhy = `the unit's bound leaves no time for two replays of this input (${Math.round((drawCost.get(from) ?? drawMax) / 1000)} s of CPU each)`; return; }
+    if (!broken('gate-costliest') && unitMsAll - boundNow() < 2 * (heldTestCost() ?? drawCost.get(from) ?? drawMax)) { d.control = 'inconclusive'; d.controlWhy = `the unit's bound leaves no time for two replays of this input (${Math.round((heldTestCost() ?? drawCost.get(from) ?? drawMax) / 1000)} s of CPU each)`; return; }
     const was = harnessAsk; harnessAsk = null; step('witness control', from); const runs = [];
     for (let k = 0; k < 2; k++) { const s = await mountSides(from, null, null, undefined, true); if (harnessAsk) break; runs.push(await observeBoth(s, false)); }
     if (harnessAsk || runs.length < 2) { d.control = 'inconclusive'; d.controlWhy = String(harnessAsk ?? 'fewer than two replays').slice(0, 300); harnessAsk = was; step('lane B', from); return; }
@@ -4484,7 +4487,7 @@ async function runPairOnce(opts) {
       const runs = [];
       // the replays run only when the unit's bound leaves two runs of this input (its draw's CPU): a control the bound would
       // cut is named, not run (n8n#42349~h2: input 5 costs 56 s of a 120 s unit). LEAN_BREAK=gate-costliest: always run
-      if (!broken('gate-costliest') && unitMsAll - boundNow() < 2 * (drawCost.get(from) ?? drawMax)) { d.control = 'inconclusive'; d.controlWhy = `the unit's bound leaves no time for two replays of this input (${Math.round((drawCost.get(from) ?? drawMax) / 1000)} s of CPU each)`; continue; }
+      if (!broken('gate-costliest') && unitMsAll - boundNow() < 2 * (heldTestCost() ?? drawCost.get(from) ?? drawMax)) { d.control = 'inconclusive'; d.controlWhy = `the unit's bound leaves no time for two replays of this input (${Math.round((heldTestCost() ?? drawCost.get(from) ?? drawMax) / 1000)} s of CPU each)`; continue; }
       harnessAsk = null; // a stop an earlier input left (the run's harnessAsk) is not this replay's: each replay reads its own
       for (let k = 0; k < 2; k++) { const s = await mountSides(from, rp ? rp.recipe : null, rp ? rp.world : null, undefined, true); if (harnessAsk) break; runs.push(await observeBoth(s, false)); }
       if (harnessAsk || runs.length < 2) { d.controlWhy = String(harnessAsk ?? 'fewer than two replays').slice(0, 300); harnessAsk = was; d.control = 'inconclusive'; continue; }
