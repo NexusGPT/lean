@@ -1374,32 +1374,41 @@ export function sandbox(env, root) {
     }
     S.meetHolds = (S.meetHolds ?? 0) + 1; return true;
   };
-  env.siteState.ml = (file, k, v) => { const S = env.siteState; if (S.meets) { const r = siteOf(file, k); if (!holdOn(S, r)) return v; const st = (S.meetHeld ??= new Map()); if (!st.has(r.key)) st.set(r.key, []); st.get(r.key).push(meetHeld(v)); } return v; };
+  // (the repair of 23 Nov) while meetOnly is set (a new unit's draw: its keyed reads and lookups only, the sites mx and mt
+  // hold), a compare's site (ml) and a switch's (ms) are never recorded: they return at once, no lookup at all, and the
+  // compare's second probe (m) finds nothing held unless a keyed read or a lookup held one in this call
+  env.siteState.ml = (file, k, v) => { const S = env.siteState; if (S.meets) { if (S.meetOnly && siteBound) return v; const r = siteOf(file, k); if (!holdOn(S, r)) return v; const st = (S.meetHeld ??= new Map()); if (!st.has(r.key)) st.set(r.key, []); st.get(r.key).push(meetHeld(v)); } return v; };
   // (lane hs-planted-reach, design/hs-planted-reach.md) a switch (search.mjs meetTable 'switch'): the discriminant held
   // (`ms`), each case's value it is compared with recorded against it (`mc`) as an equality's right side is; both back unchanged
-  env.siteState.ms = (file, k, v) => { const S = env.siteState; if (S.meets) { const r = siteOf(file, k); if (holdOn(S, r)) (S.switchHeld ??= new Map()).set(r.key, meetHeld(v)); } return v; };
+  env.siteState.ms = (file, k, v) => { const S = env.siteState; if (S.meets) { if (S.meetOnly && siteBound) return v; const r = siteOf(file, k); if (holdOn(S, r)) (S.switchHeld ??= new Map()).set(r.key, meetHeld(v)); } return v; };
   env.siteState.mc = (file, k, v) => { const held = env.siteState.switchHeld?.get(siteOf(file, k).key), ms = env.siteState.meets; if (held && ms && ms.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) ms.push(pair); } return v; };
   env.siteState.mx = (file, k, v) => { const S = env.siteState; if (S.meets) { const r = siteOf(file, k); if (!holdOn(S, r)) return v; const st = (S.meetHeld ??= new Map()); if (!st.has(r.key)) st.set(r.key, []); st.get(r.key).push(keyedHeld(v)); } return v; }; // (q-unreached, design/keyed-reads.md) a keyed read's table (search.mjs meetTable 'keyed')
   env.siteState.mt = (file, k, v) => { const S = env.siteState; if (S.meets) { const r = siteOf(file, k); if (!holdOn(S, r)) return v; const st = (S.meetHeld ??= new Map()); if (!st.has(r.key)) st.set(r.key, []); st.get(r.key).push(meetReceiver(v)); } return v; }; // a lookup's receiver (search.mjs meetReceiver, lane w9di): a string is held as text
-  env.siteState.mi = (file, k, v, C) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = ctorPairOf(v, C); if (pair && !ms.some((x) => x.cls === pair.cls && x.at === pair.at)) ms.push(pair); } return v; }; // (lane m-hard-ask-shape-gaps) a constructor identity's receiver, back unchanged
-  env.siteState.mr = (file, k, v, C) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = classPairOf(v, C); if (pair && !ms.some((x) => x.cls === pair.cls && x.at === pair.at)) ms.push(pair); } }; // (lane m-reach, design/m-reach-class-meets.md) a class test's two sides
-  env.siteState.mz = (file, k, v) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = absorbPairOf(v); if (pair && !ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === 1 && x.bs[0] === 0)) ms.push(pair); } return v; }; // an operand of a flag or product compared with 0 (search.mjs meetTable 'absorb')
+  // (the repair of 23 Nov, design/new-unit-starts.md) while meetOnly is set, the recorders below (a constructor's or a
+  // class test's receiver, an absorbed value, a flag test, an emptiness test, a held object, an order compare) record
+  // nothing and return at once, as the design states: only the draw's keyed reads and lookups record. Before, an order
+  // compare in a loop's own condition held a value and built two keys on every pass
+  const quietMeets = () => !!env.siteState.meetOnly && siteBound;
+  env.siteState.mi = (file, k, v, C) => { const ms = env.siteState.meets; if (ms && ms.length < 64 && !quietMeets()) { const pair = ctorPairOf(v, C); if (pair && !ms.some((x) => x.cls === pair.cls && x.at === pair.at)) ms.push(pair); } return v; }; // (lane m-hard-ask-shape-gaps) a constructor identity's receiver, back unchanged
+  env.siteState.mr = (file, k, v, C) => { const ms = env.siteState.meets; if (ms && ms.length < 64 && !quietMeets()) { const pair = classPairOf(v, C); if (pair && !ms.some((x) => x.cls === pair.cls && x.at === pair.at)) ms.push(pair); } }; // (lane m-reach, design/m-reach-class-meets.md) a class test's two sides
+  env.siteState.mz = (file, k, v) => { const ms = env.siteState.meets; if (ms && ms.length < 64 && !quietMeets()) { const pair = absorbPairOf(v); if (pair && !ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === 1 && x.bs[0] === 0)) ms.push(pair); } return v; }; // an operand of a flag or product compared with 0 (search.mjs meetTable 'absorb')
   // (p-reach-guards, design/flag-meets.md) a flag test (search.mjs meetTable 'flag'): its left held (`fl`), its right
   // with it (`fr`), its result recorded against both (`fe`, flagPairsOf); every value back unchanged, nothing coerced here
-  env.siteState.fl = (file, k, v) => { if (env.siteState.meets) (env.siteState.flagHeld ??= []).push({ key: `${file}:${k}`, l: v }); return v; };
+  const held1 = () => { env.siteState.meetHolds = (env.siteState.meetHolds ?? 0) + 1; }; // a value one of these recorders held (the record's bound.meetHolds counts it with the meet probes')
+  env.siteState.fl = (file, k, v) => { if (env.siteState.meets && !quietMeets()) held1(), (env.siteState.flagHeld ??= []).push({ key: `${file}:${k}`, l: v }); return v; };
   env.siteState.fr = (file, k, v) => { const st = env.siteState.flagHeld, top = st?.[st.length - 1]; if (top && top.key === `${file}:${k}` && !('r' in top)) top.r = v; return v; };
   env.siteState.fe = (file, k, v) => { const S = env.siteState, st = S.flagHeld, key = `${file}:${k}`; if (!st?.length) return v; let i = st.length - 1; while (i >= 0 && st[i].key !== key) i--; if (i < 0) return v; const h = st[i]; st.length = i; if ('r' in h && S.meets && !S.meetOnly && S.meets.length < 64) for (const pair of flagPairsOf(h.l, h.r, v, (S.flagAll ??= new Map()))) if (!S.meets.some((x) => x.flag && Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, j) => Object.is(b, pair.bs[j])))) S.meets.push(pair); return v; };
-  env.siteState.mo = (file, k, v) => { const es = env.siteState.meets && (env.siteState.empties ??= []); if (es) { if (v === null || v === undefined) env.siteState.absentLoops = (env.siteState.absentLoops ?? 0) + 1; else if (es.length < 8 && Array.isArray(v) && v.length === 0 && !es.includes(v)) es.push(v); } return v; }; // (lane hs-meet-callees) a for-of's collection (search.mjs meetTable 'loop'): an empty list kept by identity (inputPathsOf), an absent one counted
-  env.siteState.mk = (file, k, v, key) => { const hs = env.siteState.meets && (env.siteState.held ??= []); if (hs && hs.length < 16 && v && typeof v === 'object' && !v.__isFake && !hs.some((h) => h.o === v && h.k === key)) hs.push({ o: v, k: key }); return v; }; // (lane hs-meet-callees) the receiver of an argument `o.k` (search.mjs meetTable 'held')
+  env.siteState.mo = (file, k, v) => { const es = env.siteState.meets && !quietMeets() && (env.siteState.empties ??= []); if (es) { if (v === null || v === undefined) env.siteState.absentLoops = (env.siteState.absentLoops ?? 0) + 1; else if (es.length < 8 && Array.isArray(v) && v.length === 0 && !es.includes(v)) es.push(v); } return v; }; // (lane hs-meet-callees) a for-of's collection (search.mjs meetTable 'loop'): an empty list kept by identity (inputPathsOf), an absent one counted
+  env.siteState.mk = (file, k, v, key) => { const hs = env.siteState.meets && !quietMeets() && (env.siteState.held ??= []); if (hs && hs.length < 16 && v && typeof v === 'object' && !v.__isFake && !hs.some((h) => h.o === v && h.k === key)) hs.push({ o: v, k: key }); return v; }; // (lane hs-meet-callees) the receiver of an argument `o.k` (search.mjs meetTable 'held')
   // (lane hs-meet-kinds, design/hs-meet-kinds.md) an order compare (search.mjs meetTable 'bound'): its operands with their
   // signs in L - R (`ro`), then its left (`rl`) and its right (`rr`), each value back unchanged; the boundary's pairs
   // (search.mjs boundaryPairsOf) join the run's meets
-  env.siteState.ro = (file, k, sign, v) => { if (env.siteState.meets) { const b = (env.siteState.boundOps ??= new Map()), key = `${file}:${k}`; if (!b.has(key)) b.set(key, []); const xs = b.get(key); if (xs.length < 8) xs.push({ v, sign }); } return v; };
-  env.siteState.rl = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`, st = (env.siteState.boundHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(v); } return v; };
-  env.siteState.rr = (file, k, v) => { const S = env.siteState, key = `${file}:${k}`, held = S.boundHeld?.get(key), ops = S.boundOps?.get(key) ?? []; if (S.boundOps) S.boundOps.delete(key); if (held?.length && S.meets && !S.meetOnly && S.meets.length < 64) { const l = held.pop(); for (const pair of boundaryPairsOf(l, v, ops)) if (!S.meets.some((x) => Object.is(x.a, pair.a) && x.bound && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) S.meets.push(pair); } return v; };
+  env.siteState.ro = (file, k, sign, v) => { if (env.siteState.meets && !quietMeets()) { held1(); const b = (env.siteState.boundOps ??= new Map()), key = `${file}:${k}`; if (!b.has(key)) b.set(key, []); const xs = b.get(key); if (xs.length < 8) xs.push({ v, sign }); } return v; };
+  env.siteState.rl = (file, k, v) => { if (env.siteState.meets && !quietMeets()) { held1(); const key = `${file}:${k}`, st = (env.siteState.boundHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(v); } return v; };
+  env.siteState.rr = (file, k, v) => { if (quietMeets() && !env.siteState.boundHeld) return v; const S = env.siteState, key = `${file}:${k}`, held = S.boundHeld?.get(key), ops = S.boundOps?.get(key) ?? []; if (S.boundOps) S.boundOps.delete(key); if (held?.length && S.meets && !S.meetOnly && S.meets.length < 64) { const l = held.pop(); for (const pair of boundaryPairsOf(l, v, ops)) if (!S.meets.some((x) => Object.is(x.a, pair.a) && x.bound && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) S.meets.push(pair); } return v; };
   // (lane m-hard-ask-typeof-kind) a kind test's read (search.mjs meetMarks `kind`): a handle of another kind is met at its path (kindMeetOf); the value back unchanged
   env.siteState.mq = (file, k, v, tag) => { const S = env.siteState; if (S.meets && !S.meetOnly && S.meets.length < 64) { const p = kindMeetOf(v, tag); if (p && !S.meets.some((x) => x.kind === p.kind && x.at === p.at)) S.meets.push(p); } return v; };
-  env.siteState.m = (file, k, v) => { const S0 = env.siteState; if (!S0.meets) return v; const r = siteOf(file, k);
+  env.siteState.m = (file, k, v) => { const S0 = env.siteState; if (!S0.meets || (S0.meetOnly && siteBound && !S0.meetHeld)) return v; const r = siteOf(file, k);
     if (S0.meetOnly && siteBound && r.onlyOf === S0.meetOnly && !r.only) { if (r.metCall !== S0.meetCall) { r.metCall = S0.meetCall; if (!broken('new-read-keep')) (S0.metSites ??= new Set()).add(r.key); } return v; } // a site the draw does not record: read once per call, nothing held to pop
     if (!broken('new-read-keep')) (env.siteState.metSites ??= new Set()).add(r.key); // (lane m-hard-ask-next-gates) the compare sites this run read
     const st = env.siteState.meetHeld?.get(r.key); const held = st?.pop(); if (held && env.siteState.meets && (!env.siteState.meetOnly || env.siteState.meetOnly.has(`${file}:${k}`)) && env.siteState.meets.length < 64) { // (m-hard-ask, design/new-unit-starts.md) a new unit's draw records only its keyed reads' and lookups' meets (meetOnly)
@@ -1852,7 +1861,16 @@ export function pickUnit(exportsObj, spec, env) {
 // string of a site made once (a loop's passes reuse it, no string built per pass)
 export const SITE_MEET_HOLDS = 16;
 const siteRecords = new Map();
-function siteOf(file, k) { let at = siteRecords.get(file); if (!at) siteRecords.set(file, at = new Map()); let r = at.get(k); if (r === undefined) at.set(k, r = { key: `${file}:${k}`, onlyOf: null, only: false, call: null, tries: 0, metCall: null }); return r; }
+// (the repair of 23 Nov) the lookup a loop's pass makes: the last file's table kept (a pass reads the same file again),
+// its records in an array by the site's number (a Map for any other key)
+let siteFile = null, siteAt = null;
+function siteOf(file, k) {
+  let at;
+  if (file === siteFile) at = siteAt; else { at = siteRecords.get(file); if (!at) siteRecords.set(file, at = { list: [], other: new Map() }); siteFile = file; siteAt = at; }
+  let r = typeof k === 'number' && k >= 0 && (k | 0) === k ? at.list[k] : at.other.get(k);
+  if (r === undefined) { r = { key: `${file}:${k}`, onlyOf: null, only: false, call: null, tries: 0, metCall: null }; if (typeof k === 'number' && k >= 0 && (k | 0) === k) at.list[k] = r; else at.other.set(k, r); }
+  return r;
+}
 // a synchronous call under the vm's watchdog: JavaScript cannot be preempted, so an unbounded loop (an input aliased
 // into the array it grows, a mutant that breaks a bound) is interrupted by the isolate and reported as a timeout
 class CallTimeout extends Error { constructor(ms) { super(`__timeout__`); this.ms = ms; } }
