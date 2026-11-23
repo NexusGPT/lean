@@ -28,6 +28,8 @@
 //   globalObjectNames  `window` and `self` read at load are the global object (a node environment of the runner)
 //   linksByProperty  a named import is read as a property of the module at use (vitest; jest unless the ES flag runs)
 //   metaEnv      the runner's own `import.meta.env` keys (vite's: MODE, DEV, PROD, SSR, BASE_URL)
+//   moduleReset  the mock API's call that empties the module registry, after which `await import(spec)` in an ES test file
+//                loads the module afresh (new-test.mjs, the module-reader case: m-hard-ask, design/module-reader.md)
 //   plainRunner  no mock API: no fake clock, no preamble a written test could restate at load (new-test.mjs)
 //   loader       how the runner's loader finds a relative source a test names (m-reach, node-import-form): `bare`, whether
 //                it finds one named without its extension; `ts`, the name it wants for a TypeScript source (`own`: its own
@@ -46,7 +48,7 @@
 export const RUNNER_TABLE = {
   vitest: {
     recordPlan: true, skipFn: 'async (ctx) => {', skip: (note) => `ctx.skip(${note})`, throwMessage: 'chai',
-    mockObject: 'vi', mockApi: true, globalsModule: 'vitest', mockFn: 'vi.fn()', hoistedCall: 'hoisted', globalObjectNames: true, linksByProperty: true,
+    mockObject: 'vi', mockApi: true, globalsModule: 'vitest', mockFn: 'vi.fn()', hoistedCall: 'hoisted', globalObjectNames: true, linksByProperty: true, moduleReset: 'resetModules',
     metaEnv: (reading) => ({ MODE: 'test', DEV: true, PROD: false, SSR: reading.kind !== 'browser', BASE_URL: '/' }),
   },
   jest: {

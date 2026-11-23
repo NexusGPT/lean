@@ -4142,7 +4142,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // are tried through the same two calls, and one the reader cannot see stays a survivor. The whole text is checked again
     // under lean's runner model; a check that does not pass every case leaves the record as it was.
     // LEAN_BREAK=module-reader: no reader is sought, as before
-    if (!broken('module-reader') && checking && dialect === 'vitest' && !own && !scripted && !through && !built.callers && record.check?.passed === record.check?.selected && kept.length && kept.every((c) => !c.via && !c.receiver && !c.script && Object.hasOwn(c.outcome ?? {}, 'returned') && (c.outcome.returned === undefined || JSON.stringify(c.outcome.returned) === '{"$undefined":true}')) && (kills?.planted ?? []).some((m) => m.killer === null && m.virtual)) {
+    const resetRow = runnerRow(dialect); // (m-hard-ask) the runner's row says whether a test file resets the module registry for an ES import
+    if (!broken('module-reader') && checking && !!resetRow?.moduleReset && !own && !scripted && !through && !built.callers && record.check?.passed === record.check?.selected && kept.length && kept.every((c) => !c.via && !c.receiver && !c.script && Object.hasOwn(c.outcome ?? {}, 'returned') && (c.outcome.returned === undefined || JSON.stringify(c.outcome.returned) === '{"$undefined":true}')) && (kills?.planted ?? []).some((m) => m.killer === null && m.virtual)) {
       const opts = { spec, seed, ms, load, handedParams };
       let names = []; try { const env0 = Environment.writer(seed, 0); const l0 = await load(candidate, env0, {}); names = Object.keys(l0.exports ?? {}).filter((k) => k !== binding && k !== unit && typeof l0.exports[k] === 'function' && l0.exports[k].length === 0).sort(); } catch { names = []; }
       const tries = [];
@@ -4161,9 +4162,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
           if (m.killer !== null || !m.virtual) continue;
           for (const r of rows) { const x = await readerRun(m.virtual, r.c, reader, opts); if (x.load || JSON.stringify(x.out) !== JSON.stringify({ returned: r.after })) { told.push(m); break; } }
         }
-        const head = /import \{([^}]*)\} from ['"]vitest['"];/.exec(record.text);
-        let text = head && !/\bvi\b/.test(head[1]) ? record.text.replace(head[0], head[0].replace('{', '{ vi,')) : record.text;
-        text += ['', `describe(${JSON.stringify(`${unit} through ${reader}`)}, () => {`, ...rows.map((r, k) => [`  it(${JSON.stringify(`${unit}(${r.args.map((x) => JSON.stringify(x)).join(', ')}) then ${reader}() #${k + 1}`)}, async () => {`, '    vi.resetModules();', `    const m = await import('${place.importFrom}');`, `    await m.${binding}(${r.args.map((x) => JSON.stringify(x)).join(', ')});`, `    expect(await m.${reader}()).toEqual(${JSON.stringify(r.after)});`, '  });'].join('\n')), '});', ''].join('\n');
+        const api = resetRow.mockObject, apiModule = resetRow.globalsModule.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const head = new RegExp(`import \\{([^}]*)\\} from ['"]${apiModule}['"];`).exec(record.text);
+        let text = head && !new RegExp(`\\b${api}\\b`).test(head[1]) ? record.text.replace(head[0], head[0].replace('{', `{ ${api},`)) : record.text;
+        text += ['', `describe(${JSON.stringify(`${unit} through ${reader}`)}, () => {`, ...rows.map((r, k) => [`  it(${JSON.stringify(`${unit}(${r.args.map((x) => JSON.stringify(x)).join(', ')}) then ${reader}() #${k + 1}`)}, async () => {`, `    ${api}.${resetRow.moduleReset}();`, `    const m = await import('${place.importFrom}');`, `    await m.${binding}(${r.args.map((x) => JSON.stringify(x)).join(', ')});`, `    expect(await m.${reader}()).toEqual(${JSON.stringify(r.after)});`, '  });'].join('\n')), '});', ''].join('\n');
         const r2 = await checkOf({ ...built, text });
         if (r2.s.selected !== kept.length + rows.length || r2.s.passed !== r2.s.selected || r2.s.world) { tries.push({ reader, not: `the text through it does not pass lean's runner model (selected ${r2.s.selected}, passed ${r2.s.passed})` }); continue; }
         record.text = text; record.check = r2.s; record.cases = (record.cases ?? kept.length) + rows.length;
