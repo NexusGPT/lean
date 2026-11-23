@@ -1,6 +1,6 @@
 {
  "version": 1,
- "what": "lean's test files the suite does not start as plain rows (tests/suite-whole.mjs keeps this table whole): `named`, each with a reason of the closed list `reasons`; and `expected`, files the suite starts and expects red, each with its finding and the commit since which it is red (the lead's rulings of 22 Nov). A test file in neither is started by tests/suite-files.mjs.",
+ "what": "lean's test files the suite does not start as plain rows (tests/suite-whole.mjs keeps this table whole): `named`, each with a reason of the closed list `reasons`; and `expected`, files the suite starts and expects red, each with its finding and the commit since which it is red (the lead's rulings of 22 Nov). A test file in neither is started by tests/suite-files.mjs. open: a named file's finding still open, with its owner (the lead's word of 23 Nov: a rename never buries a finding).",
  "reasons": {
   "real-runner": "starts a real test runner (vitest, jest) from an install outside the sandbox",
   "repository-install": "loads a repository install's packages (an oracle tree) outside the sandbox",
@@ -30,6 +30,7 @@
   "tests/test-selection-reading.mjs": "real-runner",
   "tests/time-measures.mjs": "tool",
   "tests/untyped-text.mjs": "real-runner",
+  "tests/verdict-first.mjs": "time-measure",
   "tests/w1d-opaque-fraction.mjs": "tool",
   "tests/w9ee-installed-spin.mjs": "time-measure"
  },
@@ -62,5 +63,8 @@
    "finding": "past the cap a hunk holds a second witness (by reversion beside by site) while the rule keeps a hunk's first only",
    "since": "e38e763879"
   }
+ },
+ "open": {
+  "tests/verdict-first.mjs": "the first call of a unit with a long loop ends at its time bound in 2 of 6 runs alone on the candidate; open with the meet-bound author (out/c41b2/verdict-first-finding.txt)"
  }
 }

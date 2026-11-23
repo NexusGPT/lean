@@ -265,7 +265,6 @@ export const JOINED = [
   'tests/unloaded-owners.mjs',
   'tests/value-kind-form.mjs',
   'tests/value-round-trip.mjs',
-  'tests/verdict-first.mjs',
   'tests/vitest-throw-message.mjs',
   'tests/w1d-opaque-async.mjs',
   'tests/w1g-opaque-handed.mjs',
