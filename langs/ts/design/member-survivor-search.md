@@ -21,4 +21,8 @@ search's run for a member:
 - every kept case passes the writer's gates as every case does (admit, the same load, the replay on the unit null, the
   self-check); the runs count against SURVIVOR_TRIES and the mutant loop's clock.
 
+The record's `searched` gains `memberMoves` (a member's runs by the place each move changes: `args`, an argument;
+`fields`, a receiver field the recipe draws as a world answer, as an object receiver's are; `other`) only where a member
+start made a run: a constructed receiver's are `args` alone.
+
 Switch: LEAN_BREAK=member-survivor-search. Test: tests/member-survivor-search.mjs.

@@ -3081,6 +3081,7 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
   // by `from`, the case's index), and a constructed receiver's moves are its method's arguments alone: the receiver is
   // the constructor's own, never a field set after it. LEAN_BREAK=member-survivor-search: no member is searched, as before
   const memberOk = !!searchOwn?.member && !broken('member-survivor-search');
+  const memberMoves = { args: 0, fields: 0, other: 0 }; // (design/member-survivor-search.md) a member's runs by the place each move changes
   const told = [];
   for (const m of alive) {
     if (m.killer !== null) continue; // told apart by a case an earlier survivor's search kept
@@ -3110,6 +3111,7 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
         if (n >= SURVIVOR_TRIES) break search;
         if (clock?.over()) { stop = 'the mutant loop\'s bound'; break search; }
         n++; tried++; if (mv.source) bySource[mv.source]++;
+        if (memberOk && s.receiver) memberMoves[typeof mv.at?.[0] === 'number' ? 'args' : mv.at?.[0] === 'world' ? 'fields' : 'other']++;
         const recipe = { from, changes: [...base.filter((c) => JSON.stringify(c.at) !== JSON.stringify(mv.at)), mv], ...(Number.isInteger(s.recipe?.world) ? { world: s.recipe.world } : {}) }; // (design/writer-full-world.md) a start's full-world tier kept
         let a; try { a = await rerun(s, recipe); } catch { a = null; }
         if (!a || a.world?.pending?.length) continue;
@@ -3125,7 +3127,7 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
     }
   }
   if (stop && kills.shareMs) stop = `the unit's share of ${Math.round(kills.shareMs / 1000)} s CPU: mutants not scored: budget`; // (lane m-speed, design/verdict-first.md)
-  return { cases: found, summary: { survivors: alive.length, told: told.length, tried, kept: found.length, refused, unsettled, ...(stop ? { stop } : {}), ...(bySource.own ? { bySource } : {}), sites: told } };
+  return { cases: found, summary: { survivors: alive.length, told: told.length, tried, kept: found.length, refused, unsettled, ...(stop ? { stop } : {}), ...(bySource.own ? { bySource } : {}), ...(memberMoves.args || memberMoves.fields || memberMoves.other ? { memberMoves } : {}), sites: told } };
 }
 
 // (lane w9bj) what each receiver kind of a member drew, as a reason reads it: a kind refused names why, a drawn one its
