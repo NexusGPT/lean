@@ -38,3 +38,10 @@ alone made a listen and its unsubscribe writers of `listeners`. With the fallbac
 was found and tests/pairs/hs_state_redrive lost its WITNESS (candidate 40). Now the read of a writing member the mark holds
 for its call (`(_b = _a.push)`) counts as that call's write; the emit is unchanged, so every read-parity form keeps its
 result. LEAN_BREAK=redrive-marked-writes: as before.
+
+**The words of a stand-in's stop (lane m-hard-survivors-one-argument-fix).** The thrown record names a test configuration's
+stand-in that lacks an import's export (exec/fake.mjs standInOf, design/thrown-record.md) by reading the error's message.
+It read only the emitted member form (`core_1.setLogger is not a function`); since this lane the message is the program's
+own callee text (`setLogger is not a function`), and tests/thrown-record-stand-in.mjs lost its words on candidate 40 (the
+verdict unchanged). The binding before the name is now optional: a named import is found by the name, a namespace import
+still by its binding. LEAN_BREAK=thrown-record-callee-text: the member form only, as before.
