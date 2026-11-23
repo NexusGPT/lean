@@ -173,6 +173,7 @@ export const JOINED = [
   'tests/model-callable-member.mjs',
   'tests/model-lacking-member.mjs',
   'tests/module-fresh-process.mjs',
+  'tests/module-reader.mjs',
   'tests/module-state-answers.mjs',
   'tests/mutant-loop-clock.mjs',
   'tests/mutants-fixture.mjs',
