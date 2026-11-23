@@ -1,0 +1,17 @@
+{
+ "why": "(m-hard-ask, design/import-bind.md, the lead's ruling of 23 Nov) scale moved with the same text; it declares a RATE inside one branch and reads the module's RATE in the other, which is 2 where it was and 3 where it moved. Names are read by name, not by scope, so the inner RATE hid the module's: on 1d43d790da PASS-bounded, the difference hidden. With the ruling: ASK, the why naming RATE as shadowed. Under LEAN_BREAK=import-bind-shadow: PASS-bounded, as before.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "(module)": "ASK"
+ },
+ "break": [
+  {
+   "mechanism": "import-bind-shadow",
+   "b": {
+    "(module)": "PASS-bounded"
+   }
+  }
+ ]
+}

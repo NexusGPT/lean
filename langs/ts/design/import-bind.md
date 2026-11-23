@@ -18,8 +18,10 @@ position (its own name, its parameters and the names it declares inside left out
 - an import of a package with the same specifier and name.
 The comparison goes at most FREE_DEPTH (3) levels deep; past that, not the same. Otherwise not the same, and the why
 names the first name that binds elsewhere ("moved: it reads RATE, which binds another declaration where it moved").
-Limit: names are read by name, not by scope. An inner name that shadows a module name hides that module name in the whole
-statement.
+Names are read by name, not by scope. By the lead's ruling of 23 Nov, a name declared inside the moved declaration (or
+inside a declaration its free names reach) that its module also binds makes the move NOT the same. The why names it:
+"moved: it declares RATE inside, a name its module also binds ...". This is pair moved_fn_free_shadow: PASS-bounded on
+1d43d790da, ASK now, PASS-bounded under LEAN_BREAK=import-bind-shadow.
 Pairs:
 - moved_fn_free_const: RATE is 2 where scale was and 3 where it moved. On a3a58ad2a7 it was PASS-bounded; now it is ASK.
   Under LEAN_BREAK=import-bind-free it is PASS-bounded.
