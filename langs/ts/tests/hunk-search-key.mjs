@@ -2,7 +2,8 @@
 // the draws left with no witness: row.hunkSearch. A rendered unit of two hunks (a line of a memo the first render shows;
 // a boundary in a click handler only two commands after the mount reach), through pr.mjs:
 //   walked:   the hunk sequences ran: hunkSearch.sequences {ran, goals 1, attributed, inputs [{input, paths, witnessed}]},
-//             no hunk left after them, the share (unit, ceiling, used seconds; the draws and their CPU) and the fit's room
+//             no hunk left after them; on the row only, the cost: the share (unit, ceiling, used seconds), the draws'
+//             CPU and the fit's room (the certificate keeps no seconds)
 //   held:     LEAN_BREAK=hs-host2-hunk-sequences: the sequences do not start; hunkSearch names the gate (the switch) and
 //             the hunk left with no witness, with its lines on each side
 //   verdict:  the row's verdict is WITNESS in both (the key changes none)
@@ -55,7 +56,7 @@ const checks = [];
 const ok = (name, c, d) => { checks.push(!!c); console.log(`${c ? 'ok  ' : 'FAIL'} ${name}${d ? `: ${d}` : ''}`); };
 const w = walked?.hunkSearch, h = held?.hunkSearch;
 ok('walked: the row carries hunkSearch with the sequences as they ran (goals, per input the paths and the hunks witnessed)', w?.sequences?.ran === true && w.sequences.goals >= 1 && Array.isArray(w.sequences.inputs) && w.sequences.inputs.some((x) => typeof x.paths === 'number' && x.witnessed.length > 0), j(w?.sequences));
-ok('walked: no hunk left after the sequences; the share and the fit\'s room are numbers', Array.isArray(w?.left) && w.left.length === 0 && typeof w.share?.ceilingSeconds === 'number' && typeof w.share?.drawCpuSeconds === 'number' && typeof w.room?.first?.roomSeconds === 'number', j({ left: w?.left, share: w?.share, room: w?.room }));
+ok('walked: no hunk left after the sequences; the cost (the share, the draws\' CPU, the fit\'s room) on the row, no seconds on the certificate', Array.isArray(w?.left) && w.left.length === 0 && typeof w.cost?.ceilingSeconds === 'number' && typeof w.cost?.drawCpuSeconds === 'number' && typeof w.cost?.room?.first?.roomSeconds === 'number' && !JSON.stringify(walked?.certificate?.lanes?.B?.bound?.hunkSearch ?? {}).includes('Seconds'), j({ left: w?.left, cost: w?.cost }));
 ok('held: the switch holds the sequences: the gate named, the hunk left with its lines', h?.sequences === null && /hs-host2-hunk-sequences/.test(h?.gate ?? '') && h.left?.length === 1 && h.left[0].lines, j(h));
 ok('verdict: WITNESS on both rows', walked?.verdict === 'WITNESS' && held?.verdict === 'WITNESS', j([walked?.verdict, held?.verdict]));
 console.log(`hunk-search-key: ${checks.filter(Boolean).length} of ${checks.length} checks hold${checks.every(Boolean) ? '' : ' — FAILED'}`);

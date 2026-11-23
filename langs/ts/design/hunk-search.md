@@ -10,6 +10,9 @@ their record was lane B's `bound.hunkSequences`, on no row the checker keeps. Th
 - `gate`, when the sequences did not start and a hunk is left: the first condition of their gate that failed, in its
   order: not rendered; no witness; no command depth; a harness stop (its words); no hunk left; the switch
   hs-host2-hunk-sequences ("not reached" when none of these, the unit having ended before the gate);
-- `share`: the unit's seconds, the ceiling the sequences may reach (REACH_CEILING of them), the seconds used at the
-  row's end, the draws and their measured CPU and mean;
-- `room`: the fit's (fitsPath) room and need at its first and last decision, and whether it fit.
+- `draws`: the draws counted;
+- `cost`, on the row only (the seconds stay off the certificate: two runs of one input differ on them): the unit's
+  seconds, the ceiling the sequences may reach (REACH_CEILING of them), the seconds used when the record was made, the
+  draws' measured CPU and mean, and `room`: the fit's (fitsPath) room and need at its first and last decision, and
+  whether it fit. They travel as the phase seconds do (the worker's crumb, runPair's timing sink laneBHunkCost, the
+  check's own key); off with LEAN_BREAK=phase-seconds as those are.
