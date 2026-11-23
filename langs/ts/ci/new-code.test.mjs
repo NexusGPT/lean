@@ -32,7 +32,10 @@ function runRule(file, options) {
 }
 
 try {
-  const BAD = 'export function f(x: number): number {\n  var y = x + 1;\n  return y;\n}\n';
+  // (22 Nov) lean reads `var` since a4d1b17e24 (an advice, not a refusal): the unprovable example is the `arguments`
+  // object (lint.mjs rule `arguments`, no advice and no grade); the var case is an advice case of its own (VAR)
+  const BAD = 'export function f(x: number): number {\n  return x + (arguments as any).length;\n}\n';
+  const VAR = 'export function v(x: number): number {\n  var y = x + 1;\n  return y;\n}\n';
   const GOOD = 'export function g(x: number): number {\n  return x + 1;\n}\n';
   git(['init', '-q', '-b', 'main']);
   write('src/old.ts', BAD); write('src/kept.ts', BAD); write('README.md', 'x\n');
@@ -57,8 +60,11 @@ try {
 
   // the rule itself on the new file and on a clean one
   const bad = runRule(path.join(tmp, 'src/new.ts'), [{ project: false }]);
-  ok(bad.length === 1 && /lean cannot prove this \(var\)/.test(bad[0].message) && bad[0].loc.start.line === 2, `the rule reports var at line 2: ${JSON.stringify(bad.map((r) => r.message))}`);
-  ok(bad[0].suggest?.length === 1 && bad[0].suggest[0].desc === 'let instead of var', 'a suggestion is offered');
+  ok(bad.length === 1 && /lean cannot prove this \(arguments\)/.test(bad[0].message) && bad[0].loc.start.line === 2, `the rule reports arguments at line 2: ${JSON.stringify(bad.map((r) => r.message))}`);
+  write('src/var.ts', VAR);
+  const adv = runRule(path.join(tmp, 'src/var.ts'), [{ project: false }]);
+  ok(adv.length === 1 && /^lean advice \(var\)/.test(adv[0].message) && adv[0].loc.start.line === 2, `the rule gives var an advice at line 2: ${JSON.stringify(adv.map((r) => r.message))}`);
+  ok(adv[0]?.suggest?.length === 1 && adv[0].suggest[0].desc === 'let instead of var', 'a suggestion is offered for var');
   ok(runRule(path.join(tmp, 'src/draft.tsx'), [{ project: false }]).length === 0, 'a clean file has no report');
 } catch (e) {
   failed.push(`threw: ${e.message}`);

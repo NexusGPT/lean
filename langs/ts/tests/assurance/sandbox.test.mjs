@@ -29,10 +29,13 @@ const isFake = (v) => (typeof v === 'object' || typeof v === 'function') && v !=
 test('sandbox: fetch is a recording fake and sends nothing', async () => {
   let hits = 0;
   const server = http.createServer((req, res) => { hits++; res.end('real'); });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  // (22 Nov) LEAN_SANDBOX_TEST_PORT: the port to listen on (else any free one); the fake's seeded fault is drawn from
+  // the call's path, which holds the URL and so the port
+  await new Promise((r) => server.listen(Number(process.env.LEAN_SANDBOX_TEST_PORT ?? 0), '127.0.0.1', r));
   const url = `http://127.0.0.1:${server.address().port}/probe`;
   try {
     const env = new Environment(3);
+    env.quietFaults = true; // (22 Nov) no seeded fault for this call: the draw held fixed, whatever port the server got
     const { ctx } = sandbox(env);
     let answer = vm.runInContext(`fetch(${JSON.stringify(url)})`, ctx);
     if (answer && typeof answer.then === 'function') answer = await answer;

@@ -1,0 +1,22 @@
+{
+ "why": "lane hs-newunit-world3 (design/hs-newunit-world3.md rule 7), its own case (22 Nov, the lead's word): an entry of the reach inside a function no run of the case entered names nothing the case met. src/filters.ts passFilter holds `allows` and `warm: () => (lookup ? 1 : 0)` (node:dns's function binding read as a value, no run enters it); src/guard.ts reads it beside a decorator of a package the checkout lacks. Two mechanisms each keep the read from closing Guard.allowed: hs-newunit-world3-ran-functions (no run entered warm) and handed-function-binding (72f510bdb2: a builtin's function read as a value is no read without a trap). Each alone off: allowed still gets a test; both off: refused.",
+ "candidateOnly": [
+  {
+   "file": "src/guard.ts",
+   "unit": "Guard.allowed",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "dialect": "vitest",
+     "text": "expect(self.allowed(",
+     "check": {
+      "failed": 0,
+      "world": 0
+     }
+    }
+   ]
+  }
+ ]
+}
