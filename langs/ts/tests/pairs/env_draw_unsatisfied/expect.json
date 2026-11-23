@@ -1,0 +1,9 @@
+{
+ "why": "lane m-envload (design/env-draw.md). The guard asks for a form (three digits, a dash, three digits) that none of lean's candidates satisfies: nothing is drawn, the row is as before (the load ended under lean's world on both sides, w9ep rule 6), and the record holds no envDrawn.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "scaled": "WITNESS"
+ }
+}

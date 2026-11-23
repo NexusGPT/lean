@@ -1,0 +1,17 @@
+{
+ "why": "lane m-envload (design/env-draw.md). The top level stops when PORT is not a number (Number(), Number.isFinite): the form the code asks for is a number, lean draws \"1\", both sides load again and the change is a WITNESS. Before, the unit ran on a PORT that never loaded and the change read PASS-bounded (a missed difference). LEAN_BREAK=env-draw: PASS-bounded.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "scaled": "WITNESS"
+ },
+ "break": [
+  {
+   "mechanism": "env-draw",
+   "b": {
+    "scaled": "PASS-bounded"
+   }
+  }
+ ]
+}

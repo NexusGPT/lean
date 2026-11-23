@@ -942,6 +942,7 @@ let fileGlobals = null; // (lane r3-entry) { file, globals }: the runner globals
 // (lane r3-round-trip) `extra.plain`: the files this load compiles are emitted as written, with none of lean's marks,
 // probes or captures, so a written case can be run on the program alone (the writer's round trip)
 let plainEmit = false;
+import { drawSearch, drawnWords, moduleTexts } from './env-draw.mjs'; // (lane m-envload, design/env-draw.md)
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
   if (!extra?.plain) return loadCandidateMarked(file, env, options, ms, sources, extra);
   const was = plainEmit; plainEmit = true;
@@ -951,6 +952,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
   if (fileGlobals && !extra.globals && path.resolve(file) === fileGlobals.file) extra = { ...extra, globals: fileGlobals.globals };
   const host = sandbox(env, path.dirname(file));
   if (realGraph()) computingGlobals(host.ctx); // (m-hard-ask) the runtime's own computing globals
+  if (options?.envDraws && !extra?.noDraw && !env.envDraws) env.envDraws = options.envDraws; // (lane m-envload) the values lean drew for a module whose load stopped without them; a test's own load (noDraw) sets its own
   if (!broken('env-unset-at-load')) env.envUnsetAbsent = true; // (m-hard-ask) a variable no test configuration defines is unset (fakes/process.mjs)
   activeSide = sideOf(path.resolve(file)); // (lane w9g11) the entry's side, for every link of this load
   env.projectRoot ??= projectRootOf(file); // (lane hs-load-files, design/hs-load-files.md) the repository whose files a load reads as they are (fakes/fs.mjs)
@@ -1530,7 +1532,7 @@ function testBlock(file, unit) {
 // fact only when the run asked nothing of the world), the block's tests read. The verdict is NEW: the unit has no parent,
 // and its record is the block's tests with their outcomes (new:test-block) and every failure as new:test
 async function blockRun({ base, abs, unit, block, options, ms, seed, sources }) {
-  const tests = await runTests({ candidate: abs, unit, testFiles: [abs], ms, seed, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), graphWorld: (loaded) => graphWorld(loaded, sources, TEST_MODULES), options, block, named: block.config, runnerKind: lastEnvironment?.reading?.runner === 'vitest' ? 'vitest' : null });
+  const tests = await runTests({ candidate: abs, unit, testFiles: [abs], ms, seed, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, { ...extra, noDraw: true }), graphWorld: (loaded) => graphWorld(loaded, sources, TEST_MODULES), options, block, named: block.config, runnerKind: lastEnvironment?.reading?.runner === 'vitest' ? 'vitest' : null });
   const records = [...tests.records];
   const ran = tests.block ?? [];
   records.push({ kind: 'new:test-block', block: block.steps.map((s) => `${s.kind} ${JSON.stringify(s.name)}${s.k > 1 ? ` (#${s.k})` : ''}`).join(' > '), line: block.line, ...(block.config ? { config: path.relative(path.dirname(abs), block.config), via: block.via } : {}), tests: ran, claim: 'the tests the unit registers, run under lean\'s runner model with the file\'s other tests in their order: each test\'s outcome; a failure is a fact (new:test) only when the run asked nothing of the world' });
@@ -1590,7 +1592,7 @@ async function runNewInner(opts) {
   if (netMode() === 'deny') denyNetwork(); // the network-denied mode (net-deny.mjs), under the permission model of this child; the result's sandbox entry says what holds it
   if (opts.sandboxSpawn) guardSpawn(opts.sandboxSpawn); // the programs the project's list allows, named when refused
   const abs = path.resolve(candidate);
-  let options;
+  let options, envDrawn = null; // (lane m-envload) envDrawn: the values lean drew for the unit's module, else null
   const sources = new Map();
   if (opts.compiledGraph && !broken('compiled-graph')) { try { graphStore = new Map(JSON.parse(fs.readFileSync(opts.compiledGraph, 'utf8'))); } catch { graphStore = null; } } // (lane m-speed) the parent's compile of the graph
   try {
@@ -1598,7 +1600,16 @@ async function runNewInner(opts) {
     if (block) return await blockRun({ base, abs, unit, block, options, ms, seed, sources });
     newProbes = newUnitProbes(abs, unit); setProbes(newProbes ? new Map([[abs, newProbes.entry]]) : null);
     stageClock.leave(); stageClock.enter('load');
-    await loadCandidate(abs, new Environment(seed * 7919), options, ms, sources);
+    const env0 = new Environment(seed * 7919);
+    try { await loadCandidate(abs, env0, options, ms, sources); }
+    catch (e0) {
+      // (lane m-envload, design/env-draw.md) the load stopped after it read an environment value: lean draws a value of the form the code asks for, loads the module again with it, and every later load of the unit's module takes the same (options.envDraws); the written test sets it before it loads the module (the load's answers, new-test.mjs). LEAN_BREAK=env-draw: the load's failure is the row, as before
+      if (broken('env-draw') || !env0.envReads?.size) throw e0;
+      const found = await drawSearch({ names: [...env0.envReads.keys()], texts: moduleTexts(abs), tryLoad: async (draws) => { const t = new Environment(seed * 7919); t.envDraws = draws; let ok = true; try { await loadCandidate(abs, t, options, ms, sources); } catch { ok = false; } return { ok, reads: t.envReads ?? new Map() }; } });
+      if (!found?.draws) throw e0;
+      options.envDraws = found.draws; envDrawn = { by: 'lean', draws: Object.fromEntries(found.draws), forms: found.forms, trials: found.trials.length };
+      await loadCandidate(abs, new Environment(seed * 7919), options, ms, sources);
+    }
   } catch (e) { const r = loadFailure(base, e, 0, bound); return { ...r, records: [coverage('load', r.reason)] }; }
   stageClock.leave(); stageClock.enter('reading');
   let spec, reading, decl, nullable = false, exactOptional = false;
@@ -1620,6 +1631,7 @@ async function runNewInner(opts) {
   const shapes = new Map(), fakes = new Set(), faultExamples = [];
   const throwsSeen = []; // (lane m-hard-ask-first-throw) each draw's throw, read for new:draws firstThrow
   const book = recordBook();
+  if (envDrawn) book.add({ kind: 'new:env-drawn', ...envDrawn, claim: drawnWords({ draws: new Map(Object.entries(envDrawn.draws)) }) }); // (lane m-envload)
   resetIdentityReads(); // (m-hard-ask) the runtime's identity this unit's run reads (fakes/process.mjs)
   resetQuietCoreReads(); // (m-hard-ask) the core-object members its load reads quietly (fake.mjs)
   const worldAll = [], heldGlobals = new Set(); let lastKinds = null; // (lane w9cs) the world rows of every input's environment (new:world); the faked modules' kinds
@@ -1827,7 +1839,7 @@ async function runNewInner(opts) {
     // (lane hs-new-code) each test's run names the unit's own statements it completed (`reach`, new-tests.mjs)
     const reachKeys = broken('hs-new-pr-tests') ? null : newProbes?.statements ?? null; // LEAN_BREAK=hs-new-pr-tests
     if (reachKeys) { newProbes.aliases = new Set(aliases.map((a) => path.resolve(a))); for (const a of newProbes.aliases) sources.delete(a); } // compiled again, with the probes
-    tests = await runTests({ candidate: abs, aliases, unit, testFiles: opts.tests.map((t) => path.resolve(t)), ms, seed, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), graphWorld: (loaded) => graphWorld(loaded, sources, TEST_MODULES), options, reach: reachKeys });
+    tests = await runTests({ candidate: abs, aliases, unit, testFiles: opts.tests.map((t) => path.resolve(t)), ms, seed, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, { ...extra, noDraw: true }), graphWorld: (loaded) => graphWorld(loaded, sources, TEST_MODULES), options, reach: reachKeys });
     for (const r of tests.records) book.add(r, `${r.kind} ${r.file}:${r.test}`);
     const prTests = reachKeys ? prTestsRecord(tests.outcomes, opts.testsRoot) : null;
     if (prTests) book.add(prTests, 'pr-tests');
@@ -1850,7 +1862,7 @@ async function runNewInner(opts) {
       // (lane hs-writer-reach) a top-level unit no export names is searched too: its own draws are a test's cases under the
       // export the proposal adds (new-test.mjs needsExport), and its run picks it as they do (run.mjs pickUnit __lean_units)
       const searchOwn = broken('new-test-search') ? null : (exported || (exported === false && !script && !broken('hs-writer-reach-unexported'))) && !spec.isMethod ? ownSearch({ abs, spec, decl, declared, edgeSteps: plan.slice(0, edges), seed, n, ms, options, sources, nullable, exactOptional, graph: reach.graphWorld ?? [], unitSeconds: opts.unitSeconds }) : spec.isMethod && declared && drawMember ? memberSearch({ candidate, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, unitSeconds: opts.unitSeconds }) : null;
-      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: Object.defineProperty({ ...spec, exported }, 'fixtures', { value: spec.fixtures, enumerable: false }), script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, heldGlobals: [...heldGlobals].sort(), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, extra), reading, project, drawCaller, drawMember, searchOwn }); }
+      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: Object.defineProperty({ ...spec, exported }, 'fixtures', { value: spec.fixtures, enumerable: false }), script, decl, declared, handedParams: spec.handedParams ?? null, nullable, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, heldGlobals: [...heldGlobals].sort(), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, { ...extra, noDraw: true }), reading, project, drawCaller, drawMember, searchOwn }); }
     catch (e) { proposed = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
     // (m-hard-ask, design/real-or-fake.md) a run that read the runtime's identity: an expected value may state the runner's
     // Node release, which the checker pins per repository, so no test is written and the row names the reads
@@ -1873,7 +1885,7 @@ async function runNewInner(opts) {
   { const rows = mergeWorldRows(worldAll); if (rows) book.add({ kind: 'new:world', rows: rows.sort((a, b) => b.n - a.n).slice(0, 48), claim: 'the world values this unit\'s inputs met, by provenance kind, name, when (load, run) and what lean answered; no claim about the unit' }, 'world'); } // (lane w9cs, design/w9cs-world-model.md rule 5)
   if (realGraph() && [...linkedKept.keys()].some((m) => fakes.has(m))) book.add({ kind: 'new:kept', modules: [...linkedKept].filter(([m]) => fakes.has(m)).map(([module, reason]) => ({ module, reason })).sort((x, y) => x.module.localeCompare(y.module)), claim: 'the modules this second attempt kept as lean\'s handles: a real module that throws at load stays a handle, and so does every importer that reads it at load' }); // (m-hard-ask, design/real-or-fake.md) the keep
   if (!reach.closed) book.add({ ...coverage('draw', decl?.overloaded ? 'the unit is overloaded: its callers are admitted by its overload signatures, which this reading does not take one by one' : !declared ? 'the declaration was not read' : reach.admitted === 0 ? `no drawn input is one the declared types say they admit (${reach.notAdmitted} of ${reach.inputs}: a parameter type lean reads as opaque, a type parameter, or a draw wider than the declaration)${standInText(reach)}` : `every admitted input reached the world (${reach.world} of ${reach.admitted}): ${[...reach.worldOps.keys()].slice(0, 4).join('; ')}`), ...(reach.params ? { params: refusedSummary(reach.params) } : {}) }, 'coverage draw');
-  return { ...base, verdict: 'NEW', loaded: true, inputs: n, seed, fakes: [...fakes].sort(), faults, faultExamples, traceShape: [...shapes.values()], bound, records: book.list(), declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}), ...(tests ? { tests: tests.summary } : {}), ...(networkDenied() ? { sandbox: sandboxEntry() } : {}), ...(opts.sandboxSpawn ? { sandboxSpawned: spawnRefusals() } : {}) };
+  return { ...base, verdict: 'NEW', ...(envDrawn ? { reason: drawnWords({ draws: new Map(Object.entries(envDrawn.draws)) }) } : {}), loaded: true, inputs: n, seed, fakes: [...fakes].sort(), faults, faultExamples, traceShape: [...shapes.values()], bound, records: book.list(), declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}), ...(tests ? { tests: tests.summary } : {}), ...(networkDenied() ? { sandbox: sandboxEntry() } : {}), ...(opts.sandboxSpawn ? { sandboxSpawned: spawnRefusals() } : {}) };
 }
 
 // a call as a test restates it (new-test.mjs): its input, its outcome, the statements of the probed unit it completed; the

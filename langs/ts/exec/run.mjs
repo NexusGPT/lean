@@ -32,6 +32,7 @@ import { guard as libGuard } from './guard-state.mjs'; // (design/lib-outside-ca
 import { buildPlatformLib } from './fakes/web/platform.mjs';
 import crypto from 'node:crypto';
 import { broken } from '../break.mjs';
+import { drawSearch, drawnWords, moduleTexts } from './env-draw.mjs'; // (lane m-envload, design/env-draw.md)
 import { joinRealms } from './realm-join.mjs'; // (lane m-hard-survivors-class-identity)
 import { holdHostState, restoreHostState, setStageSource, resetHostNotes, takeHostNotes } from './host-state.mjs'; // (lane m-hard-survivors-guard-restore, m-hard-survivors-host-truth)
 import { rebindings } from './import-bind.mjs'; // (lane m-merge-lean-import-bind) a changed import reached only when what it binds is shown the same
@@ -3074,6 +3075,8 @@ async function runPairInFlight(opts) {
   // (lane m-merge-lean, the lead's ruling of 23 Nov) a unit run on what a load that ended under lean's world defined: its
   // row says so (runPairOnce mountSides: unitRecord.loadEnded), so every such row can be counted
   if (unitRecord.loadEnded) { const e = Object.values(unitRecord.loadEnded)[0]; res.loadEnded = unitRecord.loadEnded; res.reason = [res.reason, `the module's load ended under lean's world on both sides (${e.error}); the unit ran on what the load defined before it`].filter(Boolean).join('; '); }
+  // (lane m-envload, design/env-draw.md) a unit run after lean drew an environment value for a module whose load stopped without it: the row says which value, for which name
+  if (unitRecord.envDrawn) { res.envDrawn = unitRecord.envDrawn; res.reason = [res.reason, drawnWords({ draws: new Map(Object.entries(unitRecord.envDrawn.draws)) })].filter(Boolean).join('; '); }
   if (networkDenied()) unitRecord.sandbox = res.sandbox ?? sandboxEntry(deniedFrom); // the mode, what holds it, and every connection or lookup it refused, with the side that made it; a unit run in another process (new-unit.mjs) brings that process's entry
   if (opts.sandboxSpawn) res.sandboxSpawned = spawnRefusals().slice(spawnFrom); // the programs this unit's code tried and the list refused; the parent adds them to the list's rows
   res.record = unitRecord; // one home: lane B's result; check.mjs and pr.mjs pass it to the certificate
@@ -3968,6 +3971,10 @@ async function runPairOnce(opts) {
     return { sides, oP, oC };
   };
   const mountedEnvs = {};
+  // (lane m-envload, design/env-draw.md) a module whose load stopped on an environment value: the value lean drew (envPlan.draws),
+  // the same on every side and every input; trialLoads loads each side once under a candidate assignment. LEAN_BREAK=env-draw: none
+  const envPlan = { tried: false, draws: null, found: null };
+  const trialLoads = async (sidesFiles, draws) => { const reads = new Map(); let ok = true; for (const [name, file] of sidesFiles) { const trial = new Environment(seed * 7919); trial.shapes = spec; trial.envDraws = draws; if (runFree.size) trial.freeGlobals = new Set(runFree); try { sandbox(trial, roots[name]).load(file); if (trial.loadThrew) ok = false; } catch { ok = false; } for (const [k, v] of trial.envReads ?? []) reads.set(k, v); dropLoadTimers(trial); } return { ok, reads }; };
   // (lane r3-replay, design/recorded-replay.md) a method's recorded call whose receiver's construction is recorded: on each
   // side the side's class builds the receiver on the recorded arguments and it takes its earlier calls in their order, so
   // its private fields, closures and internal slots are the ones the test made; the unit is then called on it. Null for
@@ -4000,6 +4007,7 @@ async function runPairOnce(opts) {
     for (const [name, file] of files) {
       const env = new Environment(seed * 7919 + (j >= 0 ? j : n + seedOf(i)));
       env.shapes = spec;
+      if (envPlan.draws) env.envDraws = envPlan.draws; // (lane m-envload)
       if (opts.replay?.vary) { env.replaySalt = 0x2d1f5a5a; env.replayRng = makeRng(((seed * 7919 + (j >= 0 ? j : n)) ^ 0x2d1f5a5a) >>> 0); } // (design/witness-replay.md) the clock and Math.random moved, the replay's own
       // (lane hs-pair-typed-drives) a function the unit hands out in what it returns is driven on arguments drawn by its
       // declared parameter types, as the candidate-only path drives it (new-unit.mjs handedDraws; run.mjs driveOne): the
@@ -4012,6 +4020,8 @@ async function runPairOnce(opts) {
       let exportsObj;
       mountedEnvs[name] = env; // (lane w9cp) the bound names what each side's loader took from the repository
       try { exportsObj = sandbox(env, roots[name]).load(file); realmGuard(name, `load (input ${i})`, i); } catch (e) { realmGuard(name, `load (input ${i})`, i); if (e && e.ownThrow && files.length > 1) { (ownThrows ??= []).push([name, String(e.message).slice(0, 200)]); continue; } harnessAsk = `${name}: load failed: ${String(e && e.message).slice(0, 200)}`; if (!aside) console.error(`lean: ${name}: load failed (input ${i}): ${String(e && e.stack || e).split('\n').slice(0, 6).join(' | ').slice(0, 900)}`); break; } // (lane w9g34) the stack's head on stderr, where the record keeps its tail: a load that failed once in six runs of one tree (typescript-go#4030~h1, `Unexpected token '.'`) left only its message
+      // (lane m-envload, design/env-draw.md) the load stopped after it read an environment value: lean draws values of the forms the code asks for, loads both sides again with them and mounts again. LEAN_BREAK=env-draw: as before
+      if (env.loadThrew && !envPlan.tried && !aside && !broken('env-draw') && env.envReads?.size) { envPlan.tried = true; const found = await drawSearch({ names: [...env.envReads.keys()], texts: [...moduleTexts(parent), ...moduleTexts(candidate)], tryLoad: (draws) => trialLoads(files, draws) }); unitRecord.envDrawTrials = found ? found.trials : null; if (found?.draws) { envPlan.draws = found.draws; envPlan.found = found; unitRecord.envDrawn = { by: 'lean', draws: Object.fromEntries(found.draws), forms: found.forms, trials: found.trials.length }; return mountSides(i, recipe, world, files, aside); } }
       env.receiverDraw = j; // (lane m-hard-ask-public-state) the draw a constructed receiver's open fields follow
       let u = pickUnit(exportsObj, spec, env);
       if (!u) { harnessAsk = env.callbackRefusal ?? `${name}: unit ${unit} not exported`; break; }

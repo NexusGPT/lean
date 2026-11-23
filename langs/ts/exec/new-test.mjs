@@ -1824,7 +1824,7 @@ export function inputArgs(args, handles) {
 const TIMER_APIS = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'];
 const fakeTimerLines = (D, typed) => [D === 'jest' ? "jest.useFakeTimers({ doNotFake: ['Date', 'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback'] });" : `vi.useFakeTimers({ toFake: [${TIMER_APIS.map((x) => `'${x}'`).join(', ')}] });`,
   `${D}.spyOn(AbortSignal, 'timeout').mockImplementation((ms${typed ? ': number' : ''}) => { const c = new AbortController(); setTimeout(() => c.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), ms); return c.signal; });`];
-export function stubsOf(kept, dialect, imported = new Map(), { typed = false, links = new Map(), mocks = false, loadWorld = null, fresh = false } = {}) { // `fresh` (design/fresh-load-made.md): each case loads the unit afresh (testText); `loadWorld` (lane hs-newunit-world): the load's held globals and the packages the install lacks
+export function stubsOf(kept, dialect, imported = new Map(), { typed = false, links = new Map(), mocks = false, loadWorld = null, fresh = false, envDraws = null } = {}) { // `fresh` (design/fresh-load-made.md): each case loads the unit afresh (testText); `loadWorld` (lane hs-newunit-world): the load's held globals and the packages the install lacks
   const out = { imports: [], hoisted: [], hooks: [], cases: new Map(), stubs: 0, surfaces: new Set(), typed, reloads: [] };
   if (broken('new-test-stubs')) { for (const c of kept) out.cases.set(c, { before: [], targets: [], restore: [] }); return out; }
   const D = dialect === 'jest' ? 'jest' : 'vi', plain = dialect === 'node:test' || dialect === 'mocha';
@@ -1859,7 +1859,9 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
   // test imports the unit (testText: a dynamic import in the file's first hook) and put back once it has: each environment
   // variable as lean's process answered it at load (or deleted), each host member defined to lean's value. The kept cases
   // share one load (writeNewTest keeps the cases whose loads answered alike). LEAN_BREAK=w9do-load-answers: none
-  const atLoad = broken('w9do-load-answers') ? [] : kept.find((c) => c.loads && c.load?.answers?.length)?.load.answers ?? [];
+  const atLoad0 = broken('w9do-load-answers') ? [] : kept.find((c) => c.loads && c.load?.answers?.length)?.load.answers ?? [];
+  // (lane m-envload, design/env-draw.md) a value lean drew for a module whose load stopped without it is set before the test imports the unit, whether or not the cases' calls reached the world: the unit's module does not load in the runner without it. LEAN_BREAK=env-draw: none
+  const atLoad = envDraws && !broken('env-draw') ? [...atLoad0, ...[...envDraws].filter(([name]) => !atLoad0.some((a) => a.kind === 'env' && a.name === name)).map(([name, value]) => ({ kind: 'env', name, value }))] : atLoad0;
   if (atLoad.length) {
     const set = [], undo = [], envs = atLoad.filter((a) => a.kind === 'env');
     const at = (n) => (ident(n) ? `process.env.${n}` : `process.env[${JSON.stringify(n)}]`);
@@ -3774,7 +3776,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       };
     }
     return withLocated(scope, () => {
-      const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks, loadWorld, fresh: fresh && !scripted }); if (fresh && !scripted) stubs.load ??= { set: [], undo: [], typed: opts.typed, held: [] }; for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
+      const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks, loadWorld, fresh: fresh && !scripted, envDraws: options?.envDraws ?? null }); if (fresh && !scripted) stubs.load ??= { set: [], undo: [], typed: opts.typed, held: [] }; for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
       const isAsync = cs.some((c) => c.thenable) || !!spec?.isAsync;
       const names = [], asserts = [], title = callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit; // (lane hs-writer-route-fallback) each case's test name, the self-check's outcomes read by it
       let body = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts });

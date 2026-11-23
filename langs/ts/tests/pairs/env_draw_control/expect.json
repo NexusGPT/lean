@@ -1,0 +1,9 @@
+{
+ "why": "lane m-envload (design/env-draw.md). Control: the module reads no environment value and its answer changes; nothing is drawn and the verdict is the same with the switch on or off.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "scaled": "WITNESS"
+ }
+}
