@@ -48,3 +48,18 @@
   the pinned runner before admit may take it; red: k3; control: a handle whose identity the unit compares.
 - The two single files (the unit's own check, a global the sandbox lacks): the URI validation needs a meet on the
   checked text's shape (a parsed URI), the global needs the sandbox's model of that global; each its own pair first.
+
+## The first call, again (the repair of 23 Nov)
+- tests/verdict-first.mjs read red in 2 of 5 runs alone on the 41b assembly: heavy's first call of input 0 ended at the
+  call's CPU bound of 2000 ms. Not the meet probes' holds (bound.meetHolds max 0 on 72ba87506d): the OTHER recorders.
+  While a draw recorded its meets, the recorders of an order compare (ro, rl, rr: the loop's own `i < 1000000`), a flag
+  test, an emptiness test, a held object and a class or constructor test held values and built keys on every pass,
+  although the draw's meetOnly says only its keyed reads and lookups record. Counted in one full call of heavy (ms 20000,
+  LEAN_BREAK=meet-site-bound, the code before both repairs): 4,857,150 holds, of which 930,892 by the compares' meet
+  probes (72ba87506d removed those) and the rest by the order compare's recorders. The call's CPU, bracketed by its own
+  bound (n 1): with those recorders, over 800 ms (and near 2000 ms under the suite's load: the red runs); without, under
+  400 ms, as with the meet starts switched off.
+- Now (exec/run.mjs quietMeets): while meetOnly is set those recorders record nothing and return at once; a compare's or
+  a switch's meet probe returns at once too, and the compare's second probe finds nothing held unless a keyed read or a
+  lookup held one. bound.meetHolds counts the order compare's and the flag test's holds with the meet probes': 0 in a
+  call of heavy. LEAN_BREAK=meet-site-bound: as before both repairs.
