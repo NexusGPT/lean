@@ -33,7 +33,14 @@ const noted = (r, want) => none(r) && JSON.stringify(r.bound?.loadedWorldAlone) 
 { const r = await run('package-new'); ok(r.verdict === 'WITNESS' && noted(r, [entry('stand-kit', 1)]), `(a) a named import of a package used only in new code: WITNESS, the note (got ${shown(r)})`); }
 { const r = await run('costly'); ok(r.verdict === 'WITNESS' && noted(r, [entry('stand-kit', 1)]), `(b) the same with a costly top level: WITNESS from the draws (got ${shown(r)})`); }
 { const r = await run('value-too'); ok(r.verdict === 'WITNESS' && noted(r, [entry('stand-kit', 1)]) && (r.witnesses ?? []).length > 0, `(c) a side-effect import and a changed exported value: WITNESS on the value (got ${shown(r)})`); }
-{ const r = await run('bad-first'); ok(![...(sd(r)?.where ?? []), ...(r.bound?.loadedWorldAlone ?? [])].some((w) => w.module === 'stand-kit'), `(d) the candidate's imported file throws at its load before a package import: never "the parent loads stand-kit, which the candidate does not" (got ${shown(r)})`); }
+// case (d) (the lead's word, 23 Nov): a file of the tree one side could not load is not a stated difference: an open
+// loader result (kind load, coverage failed:loader) when the result was a same; any other result stands, noted
+const run2 = (name) => runPair({ parent: path.join(fx, name, 'parent', 'mod.ts'), candidate: path.join(fx, name, 'candidate', 'mod.ts'), unit: '(module)', n: 20, seed: 1 });
+const loaderOpen = (r, words) => r.verdict === 'ASK' && r.kind === 'load' && !sd(r) && r.reason === `module unit: ${words}: the two sides were not compared` && Array.isArray(r.bound?.unloadedOneSide);
+{ const r = await run('bad-first'); ok(loaderOpen(r, "bad.ts does not load in lean's world on the candidate (answered by a stand-in), and the parent does not request it") && ![...(r.bound?.loadedWorldAlone ?? [])].some((w) => w.module === 'stand-kit'), `(d) the candidate's added file throws at its load: the open loader result, never a stated difference (got ${shown(r)})`); }
+{ const r = await run2('split-dep'); ok(loaderOpen(r, "dep.ts loads on the parent and does not load in lean's world on the candidate (answered by a stand-in)"), `(d) a file the parent loads as code and the candidate cannot load: the open loader result (got ${shown(r)})`); }
+{ const r = await run2('split-dep-value'); ok(r.verdict === 'WITNESS' && !sd(r) && JSON.stringify(r.bound?.unloadedOneSide) === JSON.stringify([{ file: 'dep.ts', unloadedOn: 'candidate', parent: 'loads' }]), `(d) the same with a changed exported value: the WITNESS stands, noted (got ${shown(r)} ${JSON.stringify(r.bound?.unloadedOneSide ?? null)})`); }
+{ const r = await run('unloaded-both'); ok(r.verdict === 'WITNESS' && none(r) && !r.bound?.unloadedOneSide && !r.bound?.loadedWorldAlone, `a file unloaded on both sides: no difference, the result as before (got ${shown(r)})`); }
 // files of the tree loaded as code: no row
 { const r = await run('code-effect'); ok(none(r) && r.verdict === 'WITNESS', `a side-effect import of a file of the tree with an effect at load: no row, a WITNESS (got ${shown(r)})`); }
 { const r = await run('code-quiet'); ok(none(r) && r.verdict === 'PASS-bounded' && JSON.stringify(r.bound?.loadedAlone) === JSON.stringify({ parent: [], candidate: ['fx.ts'] }), `the same with no effect: PASS-bounded, loadedAlone names the file (got ${shown(r)})`); }
@@ -53,6 +60,7 @@ for (const [name, what] of [['moved', 'an import moved'], ['type-only', 'an `imp
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'load-difference-'));
     const git = (...a) => { const r = spawnSync('git', ['-C', tmp, ...a], { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@localhost', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@localhost' } }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
     git('init', '-q');
+    for (const f of fs.readdirSync(path.join(fx, name))) if (!/^(parent|candidate)\.ts$/.test(f) && fs.statSync(path.join(fx, name, f)).isFile()) fs.copyFileSync(path.join(fx, name, f), path.join(tmp, f)); // the fixture's other files, on both sides
     fs.copyFileSync(path.join(fx, name, 'parent.ts'), path.join(tmp, 'mod.ts')); git('add', '-A'); git('commit', '-qm', 'base'); const base = git('rev-parse', 'HEAD');
     fs.copyFileSync(path.join(fx, name, 'candidate.ts'), path.join(tmp, 'mod.ts')); git('add', '-A'); git('commit', '-qm', 'head'); const head = git('rev-parse', 'HEAD');
     try { const rows = await prReport({ repo: tmp, base, head, project: false, n: 5, dafnySeconds: 1, fresh: true, runsDir: path.join(tmp, '.runs'), cacheDir: path.join(tmp, '.cache') }); return rows.find((x) => x.file === 'mod.ts' && x.unit === '(module)'); }
@@ -60,6 +68,8 @@ for (const [name, what] of [['moved', 'an import moved'], ['type-only', 'an `imp
   };
   const a = await repoOf('side-effect');
   ok(a && a.verdict === 'ASK' && a.coverage === 'stated:load-difference' && a.statedDifference?.kind === 'load-difference' && a.statedDifference.where?.[0]?.module === 'stand-kit' && !a.witness, `pr.mjs's row of the false same: ASK, stated:load-difference, its statedDifference (got ${JSON.stringify(a ? { verdict: a.verdict, coverage: a.coverage, statedDifference: a.statedDifference ?? null } : null)})`);
+  const c = await repoOf('bad-first');
+  ok(c && c.verdict === 'ASK' && c.coverage === 'failed:loader' && !c.statedDifference, `pr.mjs's row of case (d): ASK, failed:loader, no statedDifference (got ${JSON.stringify(c ? { verdict: c.verdict, coverage: c.coverage, statedDifference: c.statedDifference ?? null, reason: String(c.reason).slice(0, 160) } : null)})`);
   const b = await repoOf('value-too');
   ok(b && b.verdict === 'WITNESS' && !b.statedDifference, `pr.mjs's row of a WITNESS: no statedDifference on it (got ${JSON.stringify(b ? { verdict: b.verdict, statedDifference: b.statedDifference ?? null } : null)})`);
 }

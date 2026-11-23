@@ -1589,13 +1589,14 @@ export function sandbox(env, root) {
     const reqOf = (spec, o) => {
       const out = {};
       if (spec.startsWith('.') ) {
-        if (assetModule(spec)) return env.module(spec); // an asset, not code (or a component: lane hs-components): a fake module
+        if (assetModule(spec)) { o.world = 'asset'; return env.module(spec); } // an asset, not code (or a component: lane hs-components): a fake module
         const r = aliased(resolveRelative(abs, spec)); // (lane w9g11) a cycle back to the side's module reads the side's copy // (lane w9g11) a cycle back to the side's module reads the side's copy
         if (r && /\.json$/i.test(r) && insideRoot(r)) { try { const j = JSON.parse(fs.readFileSync(r, 'utf8')); o.own = true; o.file = r; return j; } catch { return env.module(spec); } } // a .json outside the root falls through to the fake below
         if (r && !/\.json$/i.test(r) && insideRoot(r)) {
           if (broken('relative-unloadable')) { o.own = true; o.file = r; return load(r); }
           if (loadOrEnvironment(spec, r, out)) { o.own = true; o.file = r; return loadedEdge(env, abs, r, out.exports); }
-        }
+          o.world = 'unloaded'; o.path = r; // (the lead, 23 Nov) a file of the tree that did not load in lean's world: a stand-in answers it
+        } else if (r && !insideRoot(r)) { o.world = 'outside'; o.path = r; } else if (!r) o.world = 'unresolved';
         return env.module(spec);
       }
       if (spec === 'react') return react;
@@ -1604,6 +1605,7 @@ export function sandbox(env, root) {
       if (mapped?.reason) (env.repositoryRows ??= new Map()).set(`module:${spec}`, { module: spec, faked: mapped.reason });
       if (mapped?.file && mapped.via !== 'paths' && mapped.via !== 'imports') { env.environmentDid?.aliased.add(spec); testStandIns.set(spec, path.relative(root || path.dirname(mapped.file), mapped.file)); } // (lane m-hard-survivors) the stand-in's file, for the record // (lane w9cy) an alias the test configuration declares
       if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) { o.own = true; o.file = aliased(mapped.file); return loadedEdge(env, abs, aliased(mapped.file), out.exports); } // (lane w9g11) an alias to the side's module reads the side's copy
+      if (mapped?.file && !o.own) { o.world = 'unloaded'; o.path = aliased(mapped.file); } // (the lead, 23 Nov) a mapped file of the tree that did not load
       heldEdge(env, abs, spec); // (lane m-tail-proof, design/run-held-standins.md) a bare specifier the environment answers: held
       return decoratedModule(env, spec) ?? env.module(spec); // packages, builtins, aliases that leave the package or resolve to nothing the tree holds: the environment (a package of the decorator table answers its listed exports by their rows)
     };
@@ -1617,8 +1619,10 @@ export function sandbox(env, root) {
       if (top) ls.via = spec;
       let v; try { v = reqOf(spec, o); } finally { if (top) ls.via = was; }
       if (!o.own) env.worldOpCount = (env.worldOpCount ?? 0) + 1;
-      // (the lead, 23 Nov) a relative request the world answers (an asset, a file that did not load) is keyed by its resolved path, never by its text
-      if (ls) { const key = o.file ? (path.resolve(o.file) === ls.own ? null : `file:${path.relative(path.dirname(ls.own), path.resolve(o.file)).split(path.sep).join('/')}`) : spec.startsWith('.') ? `asset:${path.relative(path.dirname(ls.own), path.resolve(path.dirname(abs), spec)).split(path.sep).join('/')}` : `module:${spec.replace(/^node:/, '')}`; if (key && !ls.map.has(key)) ls.map.set(key, top ? spec : ls.via ?? spec); }
+      // (the lead, 23 Nov) a relative request the world answers is keyed by its resolved path from the side's own folder,
+      // never by its text, under its own prefix: asset: (an asset), unloaded: (a file of the tree that did not load: a
+      // stand-in answers it), outside: (a path outside the root), unresolved: (a path that resolves to nothing)
+      if (ls) { const key = o.file ? (path.resolve(o.file) === ls.own ? null : `file:${path.relative(path.dirname(ls.own), path.resolve(o.file)).split(path.sep).join('/')}`) : spec.startsWith('.') || o.world === 'unloaded' ? `${o.world ?? 'asset'}:${path.relative(path.dirname(ls.own), path.resolve(o.path ?? path.resolve(path.dirname(abs), spec))).split(path.sep).join('/')}` : `module:${spec.replace(/^node:/, '')}`; if (key && !ls.map.has(key)) ls.map.set(key, top ? spec : ls.via ?? spec); }
       return v;
     };
     // CommonJS gives __filename and __dirname; a script that declares its own gets them under other names
@@ -3320,8 +3324,16 @@ const passedOf = (obs) => { const ms = obs.marks ?? [], out = new Set(); ms.forE
 // the side's own import it came through (null where no such line is found)
 function loadDifference(sides, P, C) {
   if (!P || !C) return null;
+  P = new Map(P); C = new Map(C); // the warm loads' notes stay as they were (coldLoadSets): this reading takes copies
   const lineOf = (file, spec) => { try { const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true); for (const st of sf.statements) { const m = (ts.isImportDeclaration(st) || ts.isExportDeclaration(st)) && st.moduleSpecifier && ts.isStringLiteralLike(st.moduleSpecifier) ? st.moduleSpecifier.text : null; if (m === spec || (!m && st.getText(sf).includes(`require(${JSON.stringify(spec)})`) )|| (!m && st.getText(sf).includes(`require('${spec}')`))) return sf.getLineAndCharacterOfPosition(st.getStart(sf)).line + 1; } } catch { /* no line */ } return null; };
-  const name = (k) => k.replace(/^(file|module|asset):/, '');
+  const name = (k) => k.replace(/^(file|module|asset|unloaded|outside|unresolved):/, '');
+  // (the lead, 23 Nov, case (d)) a file one side could not load (unloaded:) is not a stated difference: lean could not
+  // load one side's file, so the two sides were not compared. Each such file one side alone holds unloaded, beside the
+  // other side loading it as code or not requesting it at all; an unloaded file on both sides is no difference
+  const unloaded = [];
+  for (const [X, Y, side, other] of [[C, P, 'candidate', 'parent'], [P, C, 'parent', 'candidate']]) for (const k of X.keys()) if (k.startsWith('unloaded:') && !Y.has(k)) { const f = k.slice('unloaded:'.length); unloaded.push({ file: f, unloadedOn: side, [other]: Y.has(`file:${f}`) ? 'loads' : 'does not request it' }); X.delete(k); Y.delete(`file:${f}`); }
+  const loaderWords = unloaded.map((u) => { const other = u.unloadedOn === 'candidate' ? 'parent' : 'candidate'; return u[other] === 'loads' ? `${u.file} loads on the ${other} and does not load in lean's world on the ${u.unloadedOn} (answered by a stand-in)` : `${u.file} does not load in lean's world on the ${u.unloadedOn} (answered by a stand-in), and the ${other} does not request it`; });
+  const loader = unloaded.length ? { entries: unloaded, words: `module unit: ${loaderWords.join('; ')}: the two sides were not compared` } : null;
   // (the lead, 23 Nov) only a module lean's WORLD answers (a stand-in package, a builtin's model: `module:`) is a stated
   // difference: lean cannot see into its load. A file of the tree loaded as code (`file:`) runs its own load under lean's
   // world on each side, so its effects are in the draws: one side's alone go to the record (codeAlone), no row
@@ -3329,10 +3341,10 @@ function loadDifference(sides, P, C) {
   for (const [k, via] of C) if (!P.has(k)) { if (k.startsWith('file:')) codeAlone.candidate.push(name(k)); else where.push({ field: 'load', line: lineOf(sides.candidate.file, via), module: name(k), loadedBy: { parent: false, candidate: true } }); }
   for (const [k, via] of P) if (!C.has(k)) { if (k.startsWith('file:')) codeAlone.parent.push(name(k)); else where.push({ field: 'load', line: lineOf(sides.parent.file, via), module: name(k), loadedBy: { parent: true, candidate: false } }); }
   const alone = codeAlone.parent.length || codeAlone.candidate.length ? { parent: codeAlone.parent.sort(), candidate: codeAlone.candidate.sort() } : null;
-  if (!where.length) return alone ? { where: null, codeAlone: alone } : null;
+  if (!where.length) return alone || loader ? { where: null, codeAlone: alone, loader } : null;
   where.sort((a, b) => Number(b.loadedBy.candidate) - Number(a.loadedBy.candidate) || a.module.localeCompare(b.module));
   const words = where.map((w) => w.loadedBy.candidate ? `the candidate loads ${w.module}, which the parent does not` : `the parent loads ${w.module}, which the candidate does not`).join('; ');
-  return { where, words: `module unit: ${words}`, codeAlone: alone };
+  return { where, words: `module unit: ${words}`, codeAlone: alone, loader };
 }
 // (lane m-merge-lean, the lead's rulings of 23 Nov) the stated load difference. After each side's first load (the warm
 // load) the two sides' load sets are known: every file and module the sandbox required at any depth, read from lean's
@@ -3349,7 +3361,11 @@ async function runModuleUnit(opts) {
   const ld = loadDifference(sides, coldLoadSets.get(coldKey(sides.parent)), coldLoadSets.get(coldKey(sides.candidate)));
   if (!ld) return r;
   const bound = { ...(r.bound ?? {}), ...(ld.codeAlone ? { loadedAlone: ld.codeAlone } : {}) };
+  // (case (d)) a file one side could not load: a same becomes the open loader result (failed:loader), no stated
+  // difference; any other result stands, the files noted (bound.unloadedOneSide)
+  if (ld.loader) { bound.unloadedOneSide = ld.loader.entries; if (/^PASS-/.test(r.verdict) || r.verdict === 'WIDENED') return { verdict: 'ASK', kind: 'load', unit: r.unit ?? MODULE_UNIT, reason: ld.loader.words, bound: { ...bound, ...(ld.where ? { loadedWorldAlone: ld.where } : {}) } }; }
   if (!ld.where) return { ...r, bound };
+  if (ld.loader) return { ...r, bound: { ...bound, loadedWorldAlone: ld.where } };
   if (/^PASS-/.test(r.verdict) || r.verdict === 'WIDENED') return { verdict: 'ASK', kind: 'load-difference', unit: r.unit ?? MODULE_UNIT, reason: ld.words, bound: { ...bound, statedDifference: { kind: 'load-difference', where: ld.where } } };
   return { ...r, bound: { ...bound, loadedWorldAlone: ld.where } };
 }

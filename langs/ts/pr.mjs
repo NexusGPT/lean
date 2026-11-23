@@ -1104,7 +1104,8 @@ export function coverageOf(result) {
   const lanes = result.certificate?.lanes ?? {};
   if (['WITNESS', 'PASS-proved', 'PASS-typed', 'PASS-decided', 'PASS-bounded', 'NEW', 'IN-SCOPE'].includes(result.verdict)) return 'checked';
   const reason = lanes.B?.reason ?? result.reason ?? '';
-  if (lanes.B?.bound?.statedDifference?.kind === 'load-difference') return 'stated:load-difference'; // (lane m-merge-lean, the lead's word of 23 Nov) a stated difference of what is loaded: never checked by a same, its own word
+  if (lanes.B?.bound?.statedDifference?.kind === 'load-difference') return 'stated:load-difference';
+  if (lanes.B?.bound?.unloadedOneSide && result.verdict === 'ASK' && /the two sides were not compared$/.test(lanes.B?.reason ?? '')) return 'failed:loader'; // (lane m-merge-lean, case (d)) one side's file did not load in lean's world // (lane m-merge-lean, the lead's word of 23 Nov) a stated difference of what is loaded: never checked by a same, its own word
   if (/^stopped on memory:/.test(result.reason ?? reason) && !broken('memory-stop')) return 'failed:memory'; // (lane m-speed, design/memory-stop.md) the child passed its heap limit: its own class
   if (lanes.B?.kind === 'load' || /load failed(?: on both sides)?:/.test(reason)) return 'failed:loader'; // (lane m-merge-lean) both sides' own throw at load (exec/run.mjs mountSides)
   if (lanes.B?.kind === 'spin-bound' || /^spin-bound:/.test(reason)) return 'failed:spin-bound'; // lane B killed at its per-unit wall-clock bound (exec/run.mjs runPair): never cached, a larger bound may finish
