@@ -22,13 +22,17 @@ const h = run('held', plain(1), plain(2), 'scale', 20, { ...brk('held-witness'),
 const hb = h?.certificate?.lanes?.B?.bound ?? {};
 ok(h?.certificate?.lanes?.B?.verdict === 'WITNESS' && /^spin-bound: lane B passed its CPU-time bound/.test(String(hb.stoppedPastWitness ?? '')) && hb.held?.before, `a held witness survives the kill at lane B's bound (lane B ${h?.certificate?.lanes?.B?.verdict}; held before ${hb.held?.before}; ${String(hb.stoppedPastWitness ?? h?.reason ?? h?.certificate?.lanes?.B?.reason ?? '').slice(0, 90)})`);
 const costly = (k) => `export function f(x: number, s: string): number {\n  let r = 0;\n  if (x > 1000) { for (let i = 0; i < 3e5; i++) r ^= i; r = ${k}; }\n  const n = s.length * 1;\n  return r + n;\n}\n`;
-const g = run('gate', costly(1), costly(2), 'f', 15, brk('gate-costliest'));
+// (the lead, 23 Nov) the gate's answer by construction: the input's cost injected (LEAN_HELD_TEST=cost:<ms>), never a fixed
+// bound against a measured cost. cost:0: time is left for two replays whatever the load; cost:1e9: none is left
+const g = run('gate', costly(1), costly(2), 'f', 15, { ...brk('gate-costliest'), LEAN_HELD_TEST: 'cost:0' });
+const gt = run('gatetwin', costly(1), costly(2), 'f', 15, { ...brk('gate-costliest'), LEAN_HELD_TEST: 'cost:1000000000' });
 const wc = g?.certificate?.lanes?.B?.bound?.witnessControl ?? null;
 // (the lead's word of 23 Nov, design/held-witness-first.md) the first witness's control runs at once, while time is left:
 // WITNESS, no inconclusive control; with LEAN_BREAK=held-witness-first the old outcome: the control at the end, named
 // inconclusive for want of time
 ok(g?.verdict === 'WITNESS' && !(wc?.inconclusive ?? []).length, `a costly witness input: its control runs at once, while time is left: WITNESS, none inconclusive (${g?.verdict}; ${JSON.stringify(wc?.inconclusive ?? null).slice(0, 140)})`);
-const go = run('gateold', costly(1), costly(2), 'f', 15, { ...brk('gate-costliest'), LEAN_BREAK: [brk('gate-costliest').LEAN_BREAK, 'held-witness-first'].filter(Boolean).join(',') });
+ok(gt?.verdict === 'ASK' && gt?.kind === 'held-witness' && gt?.heldWitness?.control === 'not run', `the twin: the bound leaves less than two replays of the input's cost: ASK held-witness, the control not run (${gt?.verdict}; ${JSON.stringify(gt?.heldWitness ?? null)})`);
+const go = run('gateold', costly(1), costly(2), 'f', 15, { ...brk('gate-costliest'), LEAN_HELD_TEST: 'cost:1000000000', LEAN_BREAK: [brk('gate-costliest').LEAN_BREAK, 'held-witness-first'].filter(Boolean).join(',') });
 const wco = go?.certificate?.lanes?.B?.bound?.witnessControl ?? null;
 ok(go?.verdict === 'WITNESS' && (wco?.inconclusive ?? []).some((x) => /no time for two replays/.test(String(x.why))), `held-witness-first off, the old outcome: a costly witness input near the end of the unit: its control is named inconclusive, not run past the bound (${go?.verdict}; ${JSON.stringify(wco?.inconclusive ?? null).slice(0, 140)})`);
 fs.rmSync(dir, { recursive: true, force: true });
