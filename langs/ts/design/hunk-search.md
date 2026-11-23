@@ -11,7 +11,8 @@ their record was lane B's `bound.hunkSequences`, on no row the checker keeps. Th
   order: not rendered; no witness; no command depth; a harness stop (its words); no hunk left; the switch
   hs-host2-hunk-sequences ("not reached" when none of these, the unit having ended before the gate);
 - `draws`: the draws counted;
-- `cost`, on the row only (the seconds stay off the certificate: two runs of one input differ on them): the unit's
+- the row's `timing.hunkSearch` (the seconds stay off the certificate and off hunkSearch: two runs of one input differ
+  on them; every second of a row is under its timing): the unit's
   seconds, the ceiling the sequences may reach (REACH_CEILING of them), the seconds used when the record was made, the
   draws' measured CPU and mean, and `room`: the fit's (fitsPath) room and need at its first and last decision, and
   whether it fit. They travel as the phase seconds do (the worker's crumb, runPair's timing sink laneBHunkCost, the
