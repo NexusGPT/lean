@@ -409,6 +409,10 @@ function codeFileOf(fromAbs, spec) {
 const virtualFiles = new Map(); // a candidate-only run's probes (new-unit.mjs newUnitProbes): the NEW path's reach, the same hooks
 // the files whose call sites lane B records for the callee facts (callee-trace.mjs): the pair's two files while runPair runs
 let factFiles = new Set();
+// (lane m-hard-survivors-parity-cost, design/hunk-search.md) a reverted candidate (a virtual sibling with one hunk put back)
+// is marked as the candidate is while it runs: one emit path for the two sides a reversion compares. LEAN_BREAK=revert-marks
+const markReverted = (abs) => { if (broken('revert-marks') || factFiles.has(abs)) return false; factFiles = new Set([...factFiles, abs]); return true; };
+const unmarkReverted = (abs, added) => { if (added) { const s = new Set(factFiles); s.delete(abs); factFiles = s; } };
 // (lane w9bm, design/w9bm-world-decided.md) the module's state cells: an exported top-level `let` or `var` that starts
 // absent (no initialiser, null, undefined, void 0) and that a function of the module assigns: the current effect, the
 // active batch, the context a setter installs while the program runs. Syntax only. At a call the cell holds what the
@@ -1112,7 +1116,7 @@ export const onCrumb = (f) => { crumbListener = f; };
 let heldListener = null;
 export const onHeld = (f) => { heldListener = f; };
 const tellHeld = (make) => { if (!heldListener || broken('held-witness')) return; try { heldListener(make()); } catch { /* a result the channel cannot carry is not held */ } };
-const tellCrumb = () => { if (crumbListener) crumbListener({ phaseSeconds: phaseSnapshot(), ownCpuSeconds: crumb.ownCpuSeconds ?? null, phase: crumb.phase, input: crumb.input, side: crumb.side, loading: crumb.loading, timedOut: crumb.timedOut, contention: crumb.contention, reading: crumb.reading, programs: crumb.programs, ...(crumb.seen ? { seen: crumb.seen } : {}) }); };
+const tellCrumb = () => { if (crumbListener) crumbListener({ phaseSeconds: phaseSnapshot(), ownCpuSeconds: crumb.ownCpuSeconds ?? null, ...(crumb.hunkCost ? { hunkCost: crumb.hunkCost } : {}), phase: crumb.phase, input: crumb.input, side: crumb.side, loading: crumb.loading, timedOut: crumb.timedOut, contention: crumb.contention, reading: crumb.reading, programs: crumb.programs, ...(crumb.seen ? { seen: crumb.seen } : {}) }); };
 onProgramReading((r) => { crumb.reading = r.cpuMs / 1000; crumb.programs = { built: r.programs, files: r.files, parsed: r.parsed }; tellCrumb(); }); // (lane w9ee) each program lean builds tells the process that holds the bound what it cost
 const callTimedOut = () => { crumb.timedOut++; tellCrumb(); }; // a call that hit its own bound: paid for by that bound, reported to the process that holds the unit's
 // the unit's CPU slowdown is sampled at its start and at every input (a short spin, about 10 ms): a thread moves between
@@ -2532,6 +2536,9 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
   // declares a name the others use) says nothing of its hunk there; one that cannot load says nothing at all
   if (reverted) {
     const live = reverted.slice(), hunkWitnesses = [], broke = /is not defined|has already been declared|before initialization/;
+    // (design/hunk-search.md) why a walked path attributed no step: kept for the row's hunkSearch, bounded
+    const attempts = [], noteOn = !broken('hunk-search-key');
+    const firstApart = (a, b) => { if (!a || !b) return a || b ? 'one side has no observation' : null; for (const key of [...new Set([...Object.keys(a), ...Object.keys(b)])]) { const x = JSON.stringify(a[key] ?? null), y = JSON.stringify(b[key] ?? null); if (x === y) continue; if (Array.isArray(a[key]) && Array.isArray(b[key])) { let i = 0; while (i < Math.max(a[key].length, b[key].length) && JSON.stringify(a[key][i]) === JSON.stringify(b[key][i])) i++; return `${key}[${i}]`; } return key; } return null; };
     const stops = (e) => e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop;
     let stop = null;
     for (let level = 0; level <= depth && live.length && !stop; level++) {
@@ -2543,8 +2550,10 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
         let P, C;
         try { P = await runPath('parent', labels); C = await runPath('candidate', labels); } catch (e) { if (stops(e)) { stop = `sequence ${JSON.stringify(labels)}: ${e.message}`; break; } throw e; }
         const differing = []; for (let k = 0; k < Math.max(P.obs.length, C.obs.length); k++) { const a = P.obs[k] ?? null, b = C.obs[k] ?? null; if (JSON.stringify(a) !== JSON.stringify(b) && !undecidedDrives(a, b)) differing.push(k); }
+        const note = noteOn && differing.length && attempts.length < 6 ? { path: labels.slice(0, 4), differing: differing.slice(0, 4).map((k) => ({ step: k, apart: firstApart(P.obs[k] ?? null, C.obs[k] ?? null) })), hunks: [] } : null; if (note) attempts.push(note);
         for (const v of differing.length ? live.slice() : []) {
-          let R; try { R = await runPath(v.name, labels); } catch (e) { if (stops(e)) { stop = `sequence ${JSON.stringify(labels)}, hunk ${v.id}: ${e.message}`; break; } live.splice(live.indexOf(v), 1); continue; }
+          let R; try { R = await runPath(v.name, labels); } catch (e) { if (note) note.hunks.push({ id: v.id, stopped: String(e?.message ?? e).slice(0, 120) }); if (stops(e)) { stop = `sequence ${JSON.stringify(labels)}, hunk ${v.id}: ${e.message}`; break; } live.splice(live.indexOf(v), 1); continue; }
+          if (note) note.hunks.push({ id: v.id, steps: differing.slice(0, 4).map((x) => { const r = JSON.stringify(R.obs[x] ?? null), c = JSON.stringify(C.obs[x] ?? null); return r === c ? { step: x, same: true } : { step: x, same: false, apart: firstApart(R.obs[x] ?? null, C.obs[x] ?? null), ...(broke.test(r) && !broke.test(c) ? { broke: true } : {}) }; }) });
           const k = differing.find((x) => { const r = JSON.stringify(R.obs[x] ?? null), c = JSON.stringify(C.obs[x] ?? null); return r !== c && !(broke.test(r) && !broke.test(c)); });
           if (k === undefined) continue;
           hunkWitnesses.push({ hunk: v.id, input: inputIndex, sequence: labels.slice(0, k + 1).concat(k >= labels.length ? ['unmount'] : []), step: k, parent: P.obs[k] ?? null, candidate: C.obs[k] ?? null, ...witnessPatch(P.obs[k] ?? null, C.obs[k] ?? null) });
@@ -2555,7 +2564,7 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
       }
       frontier = next;
     }
-    return { paths, walked, targets, hunkWitnesses, ...(stop ? { stop } : {}) };
+    return { paths, walked, targets, hunkWitnesses, ...(attempts.length ? { attempts } : {}), ...(stop ? { stop } : {}) };
   }
   for (let level = 0; level <= depth; level++) {
     const next = [];
@@ -2945,7 +2954,11 @@ export async function runPair(opts) {
   const read = opts.unit ? propertyRead(opts.parent, opts.candidate, opts.unit) : null;
   if (read) return { ...await runPair({ ...opts, unit: read }), unit: opts.unit, 'read-as': read };
   if (!opts.recordHead) opts = { ...opts, recordHead: leanHeadForRecords() }; // the lean head every record names, read once per process
-  if (opts.inProcess || !parentHolds(opts.parent, opts.unit)) return runPairInProcess(opts);
+  if (opts.inProcess || !parentHolds(opts.parent, opts.unit)) { // (design/hunk-search.md) the seconds of a run in this process to the caller's sink as a worker's
+    const r = await runPairInProcess(opts);
+    if (opts.timing && typeof opts.timing === 'object' && crumb.hunkCost && !broken('hunk-search-key') && !broken('phase-seconds')) opts.timing.laneBHunkCost = crumb.hunkCost;
+    return r;
+  }
   // the unit's CPU bound covers its real work; a call that hits its own --ms bound is paid for by that bound, so the
   // unit's allowance grows by ms for each such call the worker reports (for_desugar chunks: half the drawn sizes spin,
   // 2 s each, two sides, 30 inputs: 60 s of bounded calls beside the work, against a 120 s bound). CPU time does not
@@ -2965,7 +2978,7 @@ export async function runPair(opts) {
     // (lane m-tail-proof, design/worker-last-words.md) the worker's stderr passes through to ours as before, and its last
     // 4,000 characters are kept: a worker that exits before a verdict leaves its own words in the row
     let said = ''; child.stderr?.on('data', (d) => { if (measuring()) { d = takeRecipeLines(String(d)); if (!d) return; } process.stderr.write(d); said = (said + d).slice(-4000); }); // (lane w9cz) vm modules: the observation runs the repository's tests through the module loader (new-unit.mjs loadCandidate)
-    const end = (res) => { if (done) return; done = true; clearTimeout(timer); cpuWatch.stop(); if (timing && typeof timing === 'object' && !broken('phase-seconds')) { let ps = last?.phaseSeconds ? { ...last.phaseSeconds } : null; if (ps && last?.ownCpuSeconds == null) { const seen = Object.values(ps).reduce((a, x) => a + x, 0), rest = Math.max(0, cpuSeen - seen); if (rest > 0) ps[`${last.phase ?? 'start'} (to the end)`] = Math.round(rest * 100) / 100; } if (ps) timing.laneBPhaseSeconds = ps; timing.laneBWorkerCpuSeconds = Math.round(cpuSeen * 100) / 100; if (last?.ownCpuSeconds != null) timing.laneBWorkerOwnCpuSeconds = last.ownCpuSeconds; timing.laneBUnitSeconds = Math.round(allowance() * 100) / 100; } /* (design/unit-bound.md) a worker's CPU per step, a killed one's from its last crumb */ if (process.env.LEAN_PHASE_CLOCK) console.error(`lean worker ${opts.unit} cpu ${Math.round(cpuSeen * 10) / 10} s reading ${Math.round(reading * 10) / 10} s programs ${last?.programs?.built ?? 0} parsed ${last?.programs?.parsed ?? 0} wall ${Math.round((Date.now() - started) / 100) / 10} s`); /* (lane hs-speed-units) a lane B worker's CPU and the part of it lean's reading of the types took */ if (last?.programs?.built > 0 || reading > 0) { const full = { programs: last?.programs?.built ?? null, files: last?.programs?.files ?? null, parsed: last?.programs?.parsed ?? null, cpuSeconds: Math.round(reading * 10) / 10, charged: broken('w9ee-reading-bound') ? 'the unit' : 'lean' }; const { cpuSeconds, ...fixed } = full; res.readings = broken('readings-seconds-record') ? full : fixed; if (timing) timing.readingsB = full; } if (!res.record) res.record = incompleteUnitRecord(opts, res.reason ?? 'worker returned no capture'); if (box.entry) res.sandboxList = box.entry(res.sandboxSpawned); delete res.sandboxSpawned; resolve(res); };
+    const end = (res) => { if (done) return; done = true; clearTimeout(timer); cpuWatch.stop(); if (timing && typeof timing === 'object' && !broken('phase-seconds')) { let ps = last?.phaseSeconds ? { ...last.phaseSeconds } : null; if (ps && last?.ownCpuSeconds == null) { const seen = Object.values(ps).reduce((a, x) => a + x, 0), rest = Math.max(0, cpuSeen - seen); if (rest > 0) ps[`${last.phase ?? 'start'} (to the end)`] = Math.round(rest * 100) / 100; } if (ps) timing.laneBPhaseSeconds = ps; timing.laneBWorkerCpuSeconds = Math.round(cpuSeen * 100) / 100; if (last?.ownCpuSeconds != null) timing.laneBWorkerOwnCpuSeconds = last.ownCpuSeconds; timing.laneBUnitSeconds = Math.round(allowance() * 100) / 100; if (last?.hunkCost && !broken('hunk-search-key')) timing.laneBHunkCost = last.hunkCost; } /* (design/unit-bound.md) a worker's CPU per step, a killed one's from its last crumb */ if (process.env.LEAN_PHASE_CLOCK) console.error(`lean worker ${opts.unit} cpu ${Math.round(cpuSeen * 10) / 10} s reading ${Math.round(reading * 10) / 10} s programs ${last?.programs?.built ?? 0} parsed ${last?.programs?.parsed ?? 0} wall ${Math.round((Date.now() - started) / 100) / 10} s`); /* (lane hs-speed-units) a lane B worker's CPU and the part of it lean's reading of the types took */ if (last?.programs?.built > 0 || reading > 0) { const full = { programs: last?.programs?.built ?? null, files: last?.programs?.files ?? null, parsed: last?.programs?.parsed ?? null, cpuSeconds: Math.round(reading * 10) / 10, charged: broken('w9ee-reading-bound') ? 'the unit' : 'lean' }; const { cpuSeconds, ...fixed } = full; res.readings = broken('readings-seconds-record') ? full : fixed; if (timing) timing.readingsB = full; } if (!res.record) res.record = incompleteUnitRecord(opts, res.reason ?? 'worker returned no capture'); if (box.entry) res.sandboxList = box.entry(res.sandboxSpawned); delete res.sandboxSpawned; resolve(res); };
     const started = Date.now();
     let cpuSeen = 0, timedOut = 0, contention = 1, reading = 0;
     // (lane w9ee, design/w9ee-installed-spin.md) the CPU the worker spent building the project's type programs (lean's
@@ -3053,7 +3066,7 @@ export function realmResult(r) {
   return hr.ask && !keep ? { ...r, verdict: 'ASK', kind: 'host-realm-changed', reason: hr.words, hostRealm: hr.key, bound } : { ...r, hostRealm: hr.key, bound };
 }
 export const realmRefused = (opts) => { const pre = realmStart(); return pre ? { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: `host realm changed before this unit: ${pre} change(s) an earlier unit of this process made to builtins of lean's own realm; no unit runs in a changed realm`, bound: { hostRealm: { changes: [], total: pre, verdict: 'ASK: the realm was changed before the unit' } } } : null; };
-export async function runPairInProcess(opts) { { const refused = realmRefused(opts); if (refused) return refused; } runsInFlight++; let r = null; traceStart(); phaseReset(); const own0 = process.cpuUsage(); try { r = realmResult(await runPairInFlight(opts)); { const u = process.cpuUsage(own0); crumb.ownCpuSeconds = Math.round((u.user + u.system) / 1e4) / 100; tellCrumb(); } /* (design/unit-bound.md) the last snapshot of the worker's CPU per step, told on a crumb: never in the record */ /* (design/unit-bound.md) the worker's CPU per step */ if (r && typeof r === 'object' && !RUN_SETTINGS.hostRealmClosed && settingsOn()) { r.hostRealmOpen = true; if (r.bound && typeof r.bound === 'object') r.bound.hostRealmOpen = true; } return r; } /* (m-hard-ask, design/run-settings.md) a unit run where the host realm is open says so */ catch (e) { const hr = realmEnd(); if (hr && hr.ask) return (r = { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: hr.words + "; lean's own code then failed: " + String(e && e.message || e).slice(0, 160), hostRealm: hr.key, bound: { hostRealm: hr.key } }); throw e; } /* (m-hard-ask, design/realm-guard.md) a run that broke lean's own code after its realm was changed says so */ finally { runsInFlight--; unitsRan++; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
+export async function runPairInProcess(opts) { { const refused = realmRefused(opts); if (refused) return refused; } runsInFlight++; let r = null; traceStart(); phaseReset(); crumb.hunkCost = null; const own0 = process.cpuUsage(); try { r = realmResult(await runPairInFlight(opts)); { const u = process.cpuUsage(own0); crumb.ownCpuSeconds = Math.round((u.user + u.system) / 1e4) / 100; tellCrumb(); } /* (design/unit-bound.md) the last snapshot of the worker's CPU per step, told on a crumb: never in the record */ /* (design/unit-bound.md) the worker's CPU per step */ if (r && typeof r === 'object' && !RUN_SETTINGS.hostRealmClosed && settingsOn()) { r.hostRealmOpen = true; if (r.bound && typeof r.bound === 'object') r.bound.hostRealmOpen = true; } return r; } /* (m-hard-ask, design/run-settings.md) a unit run where the host realm is open says so */ catch (e) { const hr = realmEnd(); if (hr && hr.ask) return (r = { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: hr.words + "; lean's own code then failed: " + String(e && e.message || e).slice(0, 160), hostRealm: hr.key, bound: { hostRealm: hr.key } }); throw e; } /* (m-hard-ask, design/realm-guard.md) a run that broke lean's own code after its realm was changed says so */ finally { runsInFlight--; unitsRan++; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
 async function runPairInFlight(opts) {
   readLoadFactor();
   realPaths.clear(); relatives.clear(); // (lane hs-unit-load) the loader's disk answers are one unit run's
@@ -3762,6 +3775,7 @@ async function runPairOnce(opts) {
       if (out.tried.size >= REVERTED_HUNKS) break;
       out.tried.add(id);
       const file = path.join(dir, `.lean_hunk_${id}_${base}`); // a virtual sibling: the loader reads it from memory (virtualFiles)
+      const marked = markReverted(path.resolve(file)); // (design/hunk-search.md) emitted as the candidate is
       try {
         virtualFiles.set(path.resolve(file), revertedText(id));
         const s = await mountSides(run.i, run.recipe ?? null, run.world ?? null, [['candidate', file]], true);
@@ -3772,7 +3786,7 @@ async function runPairOnce(opts) {
         out.set(id, { sites: new Set(JSON.stringify(o) === JSON.stringify(run.oC) ? [] : fieldDifferences(o, run.oC).map(siteOf)), needed });
         if (process.env.LEAN_HUNK_DEBUG) console.error(`hunk reversion: input ${key} hunk ${id} (${JSON.stringify(allHunks[id].lines)}): ${JSON.stringify([...out.get(id).sites])}${needed ? ' needed' : ''}; reverted outcome ${JSON.stringify(o.outcome).slice(0, 120)} candidate ${JSON.stringify(run.oC?.outcome).slice(0, 120)}`);
       } catch (e) { if (process.env.LEAN_HUNK_DEBUG) console.error(`hunk reversion: hunk ${id} failed: ${String(e && e.stack || e).slice(0, 400)}`); /* a reverted side that cannot run says nothing of the hunk */ }
-      finally { virtualFiles.delete(path.resolve(file)); }
+      finally { virtualFiles.delete(path.resolve(file)); unmarkReverted(path.resolve(file), marked); }
     }
     return out;
   };
@@ -4516,15 +4530,20 @@ async function runPairOnce(opts) {
   // no sequence past a witness, as before; LEAN_BREAK=hs-host2-sequence-hunks: the sequences past a witness compare the
   // two sides alone, the first differing step their witness, attributed to no hunk
   const hunkSequences = { ran: false };
+  // (lane m-hard-survivors-parity-cost, design/hunk-search.md) what held the sequences when a hunk is left with no witness,
+  // read at the gate: the first condition that fails, in the gate's order; and the room the sequences' fit read at its
+  // first and last decision (the unit's share past its CPU so far, and what a path needs at the draws' mean cost)
+  const hunkGate = !hunkPlan ? null : !sawJsx ? 'not rendered' : !diffs.length ? 'no witness' : !(sequenceDepth > 0) ? 'no command depth' : harnessAsk ? `a harness stop: ${String(harnessAsk).slice(0, 120)}` : !hunksLeft() ? 'no hunk left' : broken('hs-host2-hunk-sequences') ? 'the switch hs-host2-hunk-sequences' : null;
+  const roomReads = [];
   if (sawJsx && diffs.length && sequenceDepth > 0 && !harnessAsk && hunksLeft() && !broken('hs-host2-hunk-sequences')) {
     const attributed = !broken('hs-host2-sequence-hunks'), goals = unwitnessedHunks().slice(0, REVERTED_HUNKS), dir = path.dirname(path.resolve(candidate)), base = path.basename(candidate);
     const variants = goals.map((id) => ({ id, name: `hunk ${id}`, file: path.join(dir, `.lean_hunk_${id}_${base}`) })); // virtual siblings, served from memory by the loader (virtualFiles)
-    const fitsPath = (runs) => unitMsAll * REACH_CEILING - boundNow() > runs * meanDraw;
+    const fitsPath = (runs) => { const room = unitMsAll * REACH_CEILING - boundNow(), need = runs * meanDraw, roomFits = room > need; if (roomReads.length < 2) roomReads.push({ roomSeconds: Math.round(room / 10) / 100, needSeconds: Math.round(need / 10) / 100, fits: roomFits }); else roomReads[1] = { roomSeconds: Math.round(room / 10) / 100, needSeconds: Math.round(need / 10) / 100, fits: roomFits }; return roomFits; };
     const texts = { parent: fs.readFileSync(parent, 'utf8').split('\n'), candidate: fs.readFileSync(candidate, 'utf8').split('\n') };
     const sideLines = (side, L) => (L ? { file: path.resolve(side === 'parent' ? parent : candidate), start: L[0], end: L[1], text: texts[side].slice(L[0] - 1, L[1]).join('\n').trim() } : null);
     const sequenceWitness = (x) => ({ input: x.input, sequence: x.sequence, step: x.step, parent: x.parent, candidate: x.candidate, patch: x.patch, patchSummary: x.patchSummary, source: 'sequence', where: { field: 'sequence', command: x.sequence[x.step] ?? 'unmount', ...(x.hunk !== undefined ? { lines: { kind: 'hunk', parent: sideLines('parent', allHunks[x.hunk].lines.parent), candidate: sideLines('candidate', allHunks[x.hunk].lines.candidate) }, hunk: hunkMark(x.hunk, 'reversion at the site') } : {}) } });
     Object.assign(hunkSequences, { ran: true, goals: goals.length, attributed, inputs: [] });
-    if (attributed) for (const v of variants) virtualFiles.set(path.resolve(v.file), revertedText(v.id));
+    if (attributed) for (const v of variants) { virtualFiles.set(path.resolve(v.file), revertedText(v.id)); v.marked = markReverted(path.resolve(v.file)); } // (design/hunk-search.md) emitted as the candidate is
     try {
       for (const i of sequenceFrom()) {
         const left = variants.filter((v) => !witnessedHunks().has(v.id));
@@ -4535,11 +4554,11 @@ async function runPairOnce(opts) {
         walkedInto(i, r);
         const found = attributed ? r.hunkWitnesses ?? [] : r.witness ? [r.witness] : [];
         for (const x of found) keepSite(sequenceWitness(x));
-        hunkSequences.inputs.push({ input: i, paths: r.paths ?? 0, witnessed: found.map((x) => x.hunk ?? null), ...(r.stop ?? r.ask ? { stop: r.stop ?? r.ask } : {}) });
+        hunkSequences.inputs.push({ input: i, paths: r.paths ?? 0, witnessed: found.map((x) => x.hunk ?? null), ...(r.stop ?? r.ask ? { stop: r.stop ?? r.ask } : {}), ...(r.attempts && !broken('hunk-search-key') ? { attempts: r.attempts } : {}) });
         if (r.ask || r.stop || !attributed) break;
       }
     } catch (e) { hunkSequences.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the hunk sequences, never the WITNESS
-    finally { for (const v of variants) virtualFiles.delete(path.resolve(v.file)); }
+    finally { for (const v of variants) { virtualFiles.delete(path.resolve(v.file)); unmarkReverted(path.resolve(v.file), v.marked); } }
   }
   if (sawJsx) { const r = await latePhase(); if (r) return r; } // (lane hs-inputs-additive) a rendered unit: past the hunk sequences
   // (lane hs-inputs-additive) the changed statements a late input or a late search completed are completed: the record of
@@ -4558,6 +4577,23 @@ async function runPairOnce(opts) {
   if (faultEnds.draws || faultEnds.search) bound.faultEnded = { draws: faultEnds.draws, search: faultEnds.search, sites: [...faultEnds.sites].slice(0, 8) }; // (lane m-hard-survivors, design/fault-once.md) the runs of lane B's draws and search that ended on a seeded fault
   if (process.env.LEAN_RECORD_CPU === '1') bound.seconds = { unit: unitMsAll / 1000, ceiling: unitMsAll * REACH_CEILING / 1000, used: Math.round(boundNow() / 100) / 10, process: (() => { const u = process.cpuUsage(); return Math.round((u.user + u.system) / 1e5) / 10; })() }; // (lane hs-unreached-budget) a measuring aid: the worker's CPU at the records against the unit's seconds, the thread's (the ceiling's clock) and the process's (what the parent's bound counts); off by default, a record carries no CPU reading its time did not stop
   if (hunkSequences.ran) bound.hunkSequences = hunkSequences; // (lane hs-host2) the sequences past the draws' witnesses: per input the paths walked and the hunks witnessed
+  // (design/hunk-search.md) the row's own key: the hunks with no witness (id and each side's lines, at most 8, the cut
+  // said), what the sequences did (bound.hunkSequences, its inputs at most 4) or the gate that held them, and for the
+  // cost reading the unit's share, the draws' measured CPU and the fit's room at its first and last decision.
+  // LEAN_BREAK=hunk-search-key: no key
+  if (hunkPlan && !broken('hunk-search-key')) {
+    const left = unwitnessedHunks();
+    const seq = hunkSequences.ran ? { ...hunkSequences, inputs: (hunkSequences.inputs ?? []).slice(0, 4), ...((hunkSequences.inputs ?? []).length > 4 ? { inputsCut: `${hunkSequences.inputs.length - 4} more inputs not listed` } : {}) } : null;
+    bound.hunkSearch = {
+      hunks: hunks.length, left: left.slice(0, 8).map((id) => ({ id, lines: allHunks[id]?.lines ?? null })), ...(left.length > 8 ? { leftCut: `${left.length - 8} more hunks not listed` } : {}),
+      sequences: seq, ...(seq ? {} : left.length ? { gate: hunkGate ?? 'not reached' } : {}),
+      draws: drawCount,
+    };
+    // the seconds, off the bound (a certificate holds nothing two runs of one input differ on): the worker's crumb, then
+    // runPair's timing sink (laneBHunkCost), the row's hunkSearch.cost (pr.mjs)
+    crumb.hunkCost = { unitSeconds: Math.round(unitMsAll / 10) / 100, ceilingSeconds: Math.round(unitMsAll * REACH_CEILING / 10) / 100, usedSeconds: Math.round(boundNow() / 10) / 100, drawCpuSeconds: Math.round(drawCpu / 10) / 100, meanDrawSeconds: drawCount ? Math.round(drawCpu / drawCount / 10) / 100 : 0, ...(roomReads.length ? { room: { first: roomReads[0], last: roomReads[roomReads.length - 1] } } : {}) };
+    tellCrumb();
+  }
   if (behaviourRecords) bound.behaviour = compareRecords(behaviourRecords, { searched: !!searchSummary && searchSummary.tried > 0, unreached: searchSummary?.unreached ?? null, exit: bound.unreached?.exit ?? null }); // (lane w9ct) the changed statements' status (agree, witnessed, unreached) and the gaps named
   if (worldSummary) bound.world = worldSummary;
   else if (!broken('reach-words')) { const why = !wPlan ? 'off: no world plan' : harnessAsk ? 'a harness stop' : sawJsx ? 'a rendered unit' : !worldStarts.length ? 'no world start' : diffs.length ? 'a witness: past it, only for hunks with no witness and the time to share' : 'not run'; bound.worldNot = why; } // (m-merge-lean, design/reach-words.md) why the world search did not run, for the reach record's words
