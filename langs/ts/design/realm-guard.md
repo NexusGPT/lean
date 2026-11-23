@@ -32,6 +32,19 @@ No record said so. Until the program's names are the context's own classes (the 
 - A member that cannot be taken away (not configurable) is a change the run keeps: ASK. A replaced or removed member, or
   a frozen, sealed or non-extensible holder, is not taken back: ASK, as before.
 - Each input's module is loaded afresh (mountSides), so a load-time addition is in place for its own input's run.
+- EVERY PHASE (the phase guards of 22 and 23 Nov): a side's additions are taken away, and charged to the phase that made
+  them, wherever a side runs, not only at its input's end:
+  - lane B's mount (mountSides): a side's load-time additions are taken away when it is mounted and given back when its
+    own input runs (observeSide), so the other side mounts from the true state;
+  - the command sequences (runSequences): each side's path ends with its additions taken away;
+  - the warm compile of a module unit: its load leaves the realm as it found it;
+  - the environment programs (exec/program.mjs) and the class programs (exec/programs.mjs), where both sides stay alive
+    and their steps interleave: a SWAP, each side's additions taken away after its step and given back before its next
+    (realmGuard with end returns what it took; realmGive puts it back), so a side's own later steps still find them and
+    the other side never does. A plain end guard there would remove a side's own polyfill under its later steps.
+  The stack trap of 22 Nov (out/gp/trap2.log) found the additions the per-input guards missed in the environment
+  programs' setup mounts and in the search's mounts. LEAN_BREAK=realm-phase-guards: the per-input guards only.
+  Ruling 2 (below) lands with these guards: a phase left unguarded could make an "additions only" WITNESS false.
 - A FOUND DIFFERENCE STANDS (the lead's ruling 2 of 22 Nov): a WITNESS whose sides only ADDED members (nothing replaced,
   removed or frozen) was shown with each side run from the true state, its exact replay through the same guards: it
   stands, the key naming what each side added. A SAME answer whose additions differ stays ASK. An addition seen only at

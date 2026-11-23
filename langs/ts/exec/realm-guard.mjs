@@ -14,7 +14,7 @@
 // LEAN_BREAK=host-realm-guard (read once, here): no fingerprint, no guard, as before.
 import { broken } from '../break.mjs';
 const OFF = broken('host-realm-guard');
-const deleteProperty = Reflect.deleteProperty; // (the repair of 22 Nov) a member a side added is taken away at the end of its input
+const deleteProperty = Reflect.deleteProperty, defineProperty = Reflect.defineProperty; // (the phase guards of 22 Nov) a side's additions given back before its next step // (the repair of 22 Nov) a member a side added is taken away at the end of its input
 const ownKeys = Reflect.ownKeys, gopd = Reflect.getOwnPropertyDescriptor, isExtensible = Reflect.isExtensible, getProto = Reflect.getPrototypeOf, apply = Reflect.apply;
 const isFrozen = Object.isFrozen, isSealed = Object.isSealed, same = Object.is, hasOwn = Object.hasOwn, objectCreate = Object.create, nullObject = () => objectCreate(null);
 const fnText = Function.prototype.toString, symbolDescription = Object.getOwnPropertyDescriptor(Symbol.prototype, 'description').get;
@@ -87,17 +87,30 @@ export function realmStart() { events = []; last = nullObject(); const now = cha
 // ADDED to a host holder is taken away again (deleteProperty), so the other side and the next input start from the
 // true state, and a side's own additions are its own: two sides that add alike are seen to add alike, input by input.
 // A member that cannot be taken away (not configurable) stays, and is a change the run keeps (worst, below).
+// (the phase guards of 22 Nov, design/realm-guard.md "a side alive across steps") with `end`, the guard returns what it
+// took away ({ holder, key, descriptor } each): a phase where both sides stay alive and their steps interleave (the
+// environment programs, the class programs, a mount before its input runs) gives a side its own additions back before
+// its next step (realmGive), so a side's polyfill stays in place for its own later steps and the other side never sees it
 export function realmGuard(side, at, input = null, end = false) {
-  if (OFF) return;
+  const held = [];
+  if (OFF) return held;
   const now = changesNow();
   for (let i = 0; i < now.length; i++) {
     const c = now[i];
     if (!(c.path in last) || !same(last[c.path], c.token)) { events[events.length] = { path: c.path, kind: c.kind, side, at, input, ...(c.signature !== undefined ? { signature: c.signature } : {}) }; last[c.path] = c.token; }
     if (end && c.kind === 'added') {
-      if (deleteProperty(c.holder, c.key)) { last[c.path] = undefined; deletePathMark(c.path); }
+      const d = gopd(c.holder, c.key);
+      if (deleteProperty(c.holder, c.key)) { last[c.path] = undefined; deletePathMark(c.path); held[held.length] = { holder: c.holder, key: c.key, descriptor: d }; }
       else events[events.length] = { path: c.path, kind: 'added, not removable', side, at, input };
     }
   }
+  return held;
+}
+// a side's own additions put back before its next step (the list its last guard took away); one that cannot be put back
+// (its holder made non-extensible since) is a change the run keeps
+export function realmGive(held) {
+  if (OFF || !held) return;
+  for (let i = 0; i < held.length; i++) { const h = held[i]; if (!defineProperty(h.holder, h.key, h.descriptor)) events[events.length] = { path: 'given back', kind: 'not given back', side: null, at: 'a side\'s next step' }; }
 }
 function deletePathMark(p) { deleteProperty(last, p); }
 export const KEPT = 12;
