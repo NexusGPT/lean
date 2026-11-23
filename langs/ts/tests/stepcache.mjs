@@ -125,6 +125,7 @@ export const ROW_SETTINGS = [
   // (22 Nov) the injected clocks and stops of the tests: the counted test clock (ci/group-clock.mjs), the injected cut
   // (exec/run.mjs injectedCut), the injected phase stop (exec/run.mjs), the supervisor's stall window (pr.mjs)
   'LEAN_TEST_CLOCK', 'LEAN_TEST_CLOCK_CUT', 'LEAN_PHASE_KEEPS_TEST', 'LEAN_STALL_SECONDS',
+  'LEAN_SHARE_TEST', // (the lead, 24 Nov) the unit share's injected first-pass cut (exec/run.mjs, tests/unit-share.mjs): it changes rows
 ];
 export const NOT_ROW_SETTINGS = {
   LEAN_BREAK_TRACE: 'a file the consulted switches are written to', LEAN_MEM_TRACE: 'a memory measuring aid', LEAN_MEM_TRACE_EVERY: 'a memory measuring aid',

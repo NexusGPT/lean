@@ -199,6 +199,10 @@
    "class": "testOnly",
    "changesVerdict": false
   },
+  "LEAN_SHARE_TEST": {
+   "class": "testOnly",
+   "changesVerdict": true
+  },
   "LEAN_STALL_SECONDS": {
    "class": "operator",
    "changesVerdict": true
