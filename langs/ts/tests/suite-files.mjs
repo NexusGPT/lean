@@ -47,6 +47,7 @@ export const JOINED = [
   'tests/class-commonjs-export.mjs',
   'tests/clock-cuts.mjs',
   'tests/collection-holds.mjs',
+  'tests/command-wrappers.mjs',
   'tests/compiled-graph.mjs',
   'tests/component-handler-props.mjs',
   'tests/component-own-text.mjs',

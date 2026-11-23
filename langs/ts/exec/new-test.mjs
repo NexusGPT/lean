@@ -682,7 +682,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
       `    ${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`, `    const m = await import('${place.importFrom}');`, assert,
       broken('load-bound') ? '  });' : `  }, ${LOAD_BOUND_MS});`, '});', ''].join('\n'); // (the lead, design/load-bound.md) the case is the module's load: it states the load's bound, not a call's
   const esmText = dialect === 'jest' ? esmJestText(text, place.file) : text; // (m-hard-ask, design/jest-module-kind.md)
-  if (esmText === null) return null;
+  if (esmText === null) return jestTestForm(place.file).unread ? cover(`no test of the module: ${jestTestForm(place.file).why}`) : null; // (m-hard-ask, design/command-wrappers.md)
   const typedText = untypedText(esmText, place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane p-runner-fail) no type check of lean's stand-ins
   return withAbsent(candidate, { kind: 'new:proposed-test', unit: '(module)', file: path.relative(dir, place.file).split(path.sep).join('/'), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1, module: { exports: keys.length },
     ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), ...(held.length ? { world: { globals: world.globals, packages: [...world.lacking.keys()].sort() } } : {}), text: typedText,
@@ -2181,6 +2181,7 @@ export function cjsJestText(text) {
   return out.join('\n');
 }
 export function esmJestText(text, testFile) {
+  if (!broken('jest-module-kind') && jestTestForm(testFile).unread) return null; // (m-hard-ask, design/command-wrappers.md) the form is not read: no test in a guessed form
   if (!broken('jest-module-kind') && jestTestForm(testFile).cjs) return cjsJestText(text); // (lane m-hard-survivors-writer-faults, design/jest-test-form.md)
   if (broken('jest-module-kind') || jestModuleKind(testFile).kind !== 'esm') return text;
   const lines = text.split('\n'), out = [], late = [];
@@ -3475,6 +3476,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     if (/^\.[cm]?tsx?$/.test(path.extname(candidate)) && !broken('node-import-form') && wholeNames(at.file, dialect)) at.importFrom += path.extname(candidate); // (m-reach, node-import-form) as writeNewTest's
     const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: lackingOrHeld(candidate), typed: /\.[cm]?tsx?$/.test(at.file), globals: globalObjectLoads(candidate, at.file, dialect) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
     if (!got) return null;
+    if (runnerRow(dialect)?.defaultCompiler && !broken('jest-module-kind') && jestTestForm(at.file).unread) return { ...refusal, reason: `${refusal.reason}; no observed test: ${jestTestForm(at.file).why}` }; // (m-hard-ask, design/command-wrappers.md)
     const observedForm = runnerRow(dialect)?.defaultCompiler && !broken('jest-module-kind') && jestTestForm(at.file).cjs ? cjsJestText(got.text) : got.text; // (lane m-hard-survivors-writer-faults, design/jest-test-form.md)
     if (observedForm === null) return { ...refusal, reason: `${refusal.reason}; no observed test: ${jestTestForm(at.file).why}, and its text keeps an import or export statement` };
     return withAbsent(candidate, { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
@@ -3738,7 +3740,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       const unsetLines = broken('env-unset-at-load') ? '' : [...new Set(cs.flatMap((c) => c.envUnset ?? []))].sort().map((n) => `// ran with ${n} unset, as the repository's test configuration leaves it\n`).join(''); // (design/program-facts.md) the evidence names each variable read unset
       const whole0 = (header ? `${header.line}\n` : '') + unsetLines + body, whole = renderEntry ? renderedText(whole0, place.importFrom, renderEntry, dialect) : whole0; // (m-hard-ask, design/component-render.md)
       const esm = dialect === 'jest' ? esmJestText(whole, place.file) : whole; // (m-hard-ask, design/jest-module-kind.md)
-      if (esm === null) throw new Error(jestTestForm(place.file).cjs ? `no CommonJS form of the jest test: ${jestTestForm(place.file).why}, and the text keeps an import or export statement` : `no ES module form of the jest test: jest runs ${path.basename(place.file)} as an ES module (${jestModuleKind(place.file).why}) and the text needs require or a virtual module mock`); // (m-hard-ask, design/jest-module-kind.md)
+      if (esm === null) throw new Error(jestTestForm(place.file).unread ? `no jest test: ${jestTestForm(place.file).why}` : jestTestForm(place.file).cjs ? `no CommonJS form of the jest test: ${jestTestForm(place.file).why}, and the text keeps an import or export statement` : `no ES module form of the jest test: jest runs ${path.basename(place.file)} as an ES module (${jestModuleKind(place.file).why}) and the text needs require or a virtual module mock`); // (m-hard-ask, design/jest-module-kind.md)
       const text = untypedText(esm, place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane hs-test-environment) the environment's docblock first; (lane p-runner-fail) untypedText
       return { text, stubs, respec, callers, isAsync, names: names.map((n) => `${title} > ${n}`), asserts, cases: cs, ...(() => { const got = new Set([...classImports.values()].flatMap((m) => [...m.values()])), unnamed = (scope?.unnamed ?? []).filter((n) => !got.has(n)).sort(); return unnamed.length || classImports.size ? { valueKinds: { imported: [...classImports].flatMap(([at, m]) => [...m.values()].map((n) => `${n} from ${at}`)).sort(), ...(unnamed.length ? { unnamed, why: "value's class not nameable from the test" } : {}) } } : {}; })(), /* a class named in one case and imported in another counts as imported */ location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
     });
