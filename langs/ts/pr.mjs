@@ -1104,6 +1104,7 @@ export function coverageOf(result) {
   const lanes = result.certificate?.lanes ?? {};
   if (['WITNESS', 'PASS-proved', 'PASS-typed', 'PASS-decided', 'PASS-bounded', 'NEW', 'IN-SCOPE'].includes(result.verdict)) return 'checked';
   const reason = lanes.B?.reason ?? result.reason ?? '';
+  if (lanes.B?.bound?.statedDifference?.kind === 'load-difference') return 'stated:load-difference'; // (lane m-merge-lean, the lead's word of 23 Nov) a stated difference of what is loaded: never checked by a same, its own word
   if (/^stopped on memory:/.test(result.reason ?? reason) && !broken('memory-stop')) return 'failed:memory'; // (lane m-speed, design/memory-stop.md) the child passed its heap limit: its own class
   if (lanes.B?.kind === 'load' || /load failed(?: on both sides)?:/.test(reason)) return 'failed:loader'; // (lane m-merge-lean) both sides' own throw at load (exec/run.mjs mountSides)
   if (lanes.B?.kind === 'spin-bound' || /^spin-bound:/.test(reason)) return 'failed:spin-bound'; // lane B killed at its per-unit wall-clock bound (exec/run.mjs runPair): never cached, a larger bound may finish
@@ -1713,6 +1714,7 @@ async function prWorker(opts) {
         { const m = /^cut-at:(.+):(\d+)$/.exec(process.env.LEAN_LEDGER_TEST_FAULT ?? ''); if (m && m[1] === u.name && !caller) { injectedCuts.set(u.name, (injectedCuts.get(u.name) ?? 0) + 1); if (injectedCuts.get(u.name) <= Number(m[2])) Object.assign(row, { verdict: 'ASK', laneB: 'ASK', coverage: 'failed:spin-bound', reason: `spin-bound: lane B passed its CPU-time bound of ${Math.round(unitSecondsValue() * 10) / 10} s per unit (the injected cut of tests/draws-pass.mjs); the worker was killed at lane B (input 0)` }); } }
         // (design/clock-cuts.md) the inputs a clock cut in lane B's draws, the row's own key (never its words)
         { const cc = row.certificate?.lanes?.B?.bound?.clockCuts; if (cc && !broken('clock-cuts')) row = { ...row, clockCuts: cc }; }
+        { const sd = row.certificate?.lanes?.B?.bound?.statedDifference; if (sd) row = { ...row, statedDifference: sd }; } // (lane m-merge-lean) a module unit's stated load difference (exec/run.mjs loadDifference), the row's own key
         { const hr = row.certificate?.lanes?.B?.bound?.hostRealm; if (hr && !broken('host-realm-guard')) row = { ...row, hostRealm: hr }; } // (m-hard-ask, design/realm-guard.md) what the unit changed of lean's own realm
         { const mk = settingsMark(!!row.certificate?.lanes?.B?.bound?.hostRealmOpen); if (mk) row = { ...row, settingsMark: mk }; } // (m-hard-ask, design/run-settings.md) a row made where a test-only name is present or the host realm is open
         { const sa = row.certificate?.lanes?.B?.bound?.sameArgument; if (sa && !broken('one-argument')) row = { ...row, sameArgument: sa }; } // (design/one-argument.md) the inputs lane B drew, compared and dropped: the row's own key (never its words)

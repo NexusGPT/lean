@@ -148,6 +148,7 @@ export const JOINED = [
   'tests/load-coercions.mjs',
   'tests/load-drives.mjs',
   'tests/load-made-writes.mjs',
+  'tests/load-difference.mjs',
   'tests/load-trace-guard.mjs',
   'tests/m-reach-absent-members.mjs',
   'tests/m-reach-class-meets.mjs',

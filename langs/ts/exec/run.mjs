@@ -1591,10 +1591,10 @@ export function sandbox(env, root) {
       if (spec.startsWith('.') ) {
         if (assetModule(spec)) return env.module(spec); // an asset, not code (or a component: lane hs-components): a fake module
         const r = aliased(resolveRelative(abs, spec)); // (lane w9g11) a cycle back to the side's module reads the side's copy // (lane w9g11) a cycle back to the side's module reads the side's copy
-        if (r && /\.json$/i.test(r) && insideRoot(r)) { try { const j = JSON.parse(fs.readFileSync(r, 'utf8')); o.own = true; return j; } catch { return env.module(spec); } } // a .json outside the root falls through to the fake below
+        if (r && /\.json$/i.test(r) && insideRoot(r)) { try { const j = JSON.parse(fs.readFileSync(r, 'utf8')); o.own = true; o.file = r; return j; } catch { return env.module(spec); } } // a .json outside the root falls through to the fake below
         if (r && !/\.json$/i.test(r) && insideRoot(r)) {
-          if (broken('relative-unloadable')) { o.own = true; return load(r); }
-          if (loadOrEnvironment(spec, r, out)) { o.own = true; return loadedEdge(env, abs, r, out.exports); }
+          if (broken('relative-unloadable')) { o.own = true; o.file = r; return load(r); }
+          if (loadOrEnvironment(spec, r, out)) { o.own = true; o.file = r; return loadedEdge(env, abs, r, out.exports); }
         }
         return env.module(spec);
       }
@@ -1603,13 +1603,23 @@ export function sandbox(env, root) {
       const mapped = repositoryModule(abs, spec, insideRoot, env.environment); // the repository's own map (a `paths` alias, a package.json `imports` entry, the test configuration's alias) to a file of the repository is code, loaded like a relative import (exec/repo-map.mjs; lanes w9cp, w9cy)
       if (mapped?.reason) (env.repositoryRows ??= new Map()).set(`module:${spec}`, { module: spec, faked: mapped.reason });
       if (mapped?.file && mapped.via !== 'paths' && mapped.via !== 'imports') { env.environmentDid?.aliased.add(spec); testStandIns.set(spec, path.relative(root || path.dirname(mapped.file), mapped.file)); } // (lane m-hard-survivors) the stand-in's file, for the record // (lane w9cy) an alias the test configuration declares
-      if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) { o.own = true; return loadedEdge(env, abs, aliased(mapped.file), out.exports); } // (lane w9g11) an alias to the side's module reads the side's copy
+      if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) { o.own = true; o.file = aliased(mapped.file); return loadedEdge(env, abs, aliased(mapped.file), out.exports); } // (lane w9g11) an alias to the side's module reads the side's copy
       heldEdge(env, abs, spec); // (lane m-tail-proof, design/run-held-standins.md) a bare specifier the environment answers: held
       return decoratedModule(env, spec) ?? env.module(spec); // packages, builtins, aliases that leave the package or resolve to nothing the tree holds: the environment (a package of the decorator table answers its listed exports by their rows)
     };
     // (lane m-merge-lean, the lead's ruling of 23 Nov) a module the world answers (a stand-in, a builtin's model, lean's
     // react) is a call into lean's world; a file of the tree loaded as code, or its JSON, is not (its own requests count)
-    const req = (spec) => { const o = { own: false }; const v = reqOf(spec, o); if (!o.own) env.worldOpCount = (env.worldOpCount ?? 0) + 1; return v; };
+    // (lane m-merge-lean, the lead's ruling of 23 Nov: the stated load difference) under env.loadSet (the warm load of a
+    // module unit's side) every module the load requires, at any depth, is noted once: a file of the tree by its path from
+    // the side's own folder, a module the world answers by its name; each with the side's own import it came through (via)
+    const req = (spec) => {
+      const o = { own: false, file: null }, ls = env.loadSet, top = !!ls && path.resolve(abs) === ls.own, was = ls ? ls.via : null;
+      if (top) ls.via = spec;
+      let v; try { v = reqOf(spec, o); } finally { if (top) ls.via = was; }
+      if (!o.own) env.worldOpCount = (env.worldOpCount ?? 0) + 1;
+      if (ls) { const key = o.file ? (path.resolve(o.file) === ls.own ? null : `file:${path.relative(path.dirname(ls.own), path.resolve(o.file)).split(path.sep).join('/')}`) : `module:${spec.replace(/^node:/, '')}`; if (key && !ls.map.has(key)) ls.map.set(key, top ? spec : ls.via ?? spec); }
+      return v;
+    };
     // CommonJS gives __filename and __dirname; a script that declares its own gets them under other names
     const declares = loaderOut.declares;
     let wrapper, awaits = false;
@@ -2145,6 +2155,7 @@ const notKept = (bucket) => { const n = lateKeep[bucket]; lateKeep[bucket] = 0; 
 // drained before the timed load. The record names what it paid (bound.coldLoad: ms, files compiled).
 // LEAN_BREAK=cold-load skips it: input 0 pays the compile inside its bound again.
 const coldLoads = new Map();
+const coldLoadSets = new Map(); // (lane m-merge-lean) the side's first load: every module it loaded, with the own import it came through
 const coldKey = (side) => `${side.file}\u0000${probes ? 'probes' : ''}`;
 export const coldLoadOf = (side) => coldLoads.get(coldKey(side)) ?? null;
 async function warmCompile(side, root) {
@@ -2154,7 +2165,9 @@ async function warmCompile(side, root) {
   const t0 = Date.now(), before = siteCompiles.size;
   const env = new Environment(0); env.wholeLoad = true; // (design/load-trace-guard.md) the module unit's load: past the run's count, so the whole graph compiles here
   const box = sandbox(env, root);
+  if (!broken('load-difference')) env.loadSet = { own: path.resolve(side.file), map: new Map(), via: null }; // (lane m-merge-lean) what this first load loads (sandbox req)
   try { box.load(side.file); } catch { /* the timed load reports what the module does; the warm load only compiles */ }
+  if (env.loadSet) { coldLoadSets.set(key, env.loadSet.map); env.loadSet = null; }
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
   lateErrors.length = 0; lateKeep.during = 0;
@@ -3302,6 +3315,24 @@ function moduleChanged(side, changed) {
   return out;
 }
 const passedOf = (obs) => { const ms = obs.marks ?? [], out = new Set(); ms.forEach((m, k) => { if (k < ms.length - 1 || Object.hasOwn(obs.outcome ?? {}, 'returned')) out.add(m.index); }); return out; };
+// (lane m-merge-lean) the modules one side's first load loaded and the other's did not: one entry each, with the line of
+// the side's own import it came through (null where no such line is found)
+function loadDifference(sides, P, C) {
+  if (!P || !C) return null;
+  const lineOf = (file, spec) => { try { const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true); for (const st of sf.statements) { const m = (ts.isImportDeclaration(st) || ts.isExportDeclaration(st)) && st.moduleSpecifier && ts.isStringLiteralLike(st.moduleSpecifier) ? st.moduleSpecifier.text : null; if (m === spec || (!m && st.getText(sf).includes(`require(${JSON.stringify(spec)})`) )|| (!m && st.getText(sf).includes(`require('${spec}')`))) return sf.getLineAndCharacterOfPosition(st.getStart(sf)).line + 1; } } catch { /* no line */ } return null; };
+  const name = (k) => k.replace(/^(file|module):/, '');
+  // (the lead, 23 Nov) only a module lean's WORLD answers (a stand-in package, a builtin's model: `module:`) is a stated
+  // difference: lean cannot see into its load. A file of the tree loaded as code (`file:`) runs its own load under lean's
+  // world on each side, so its effects are in the draws: one side's alone go to the record (codeAlone), no row
+  const where = [], codeAlone = { parent: [], candidate: [] };
+  for (const [k, via] of C) if (!P.has(k)) { if (k.startsWith('file:')) codeAlone.candidate.push(name(k)); else where.push({ field: 'load', line: lineOf(sides.candidate.file, via), module: name(k), loadedBy: { parent: false, candidate: true } }); }
+  for (const [k, via] of P) if (!C.has(k)) { if (k.startsWith('file:')) codeAlone.parent.push(name(k)); else where.push({ field: 'load', line: lineOf(sides.parent.file, via), module: name(k), loadedBy: { parent: true, candidate: false } }); }
+  const alone = codeAlone.parent.length || codeAlone.candidate.length ? { parent: codeAlone.parent.sort(), candidate: codeAlone.candidate.sort() } : null;
+  if (!where.length) return alone ? { where: null, codeAlone: alone } : null;
+  where.sort((a, b) => Number(b.loadedBy.candidate) - Number(a.loadedBy.candidate) || a.module.localeCompare(b.module));
+  const words = where.map((w) => w.loadedBy.candidate ? `the candidate loads ${w.module}, which the parent does not` : `the parent loads ${w.module}, which the candidate does not`).join('; ');
+  return { where, words: `module unit: ${words}`, codeAlone: alone };
+}
 async function runModuleUnit(opts) {
   resetUnreadable(); // (lane m-merge-lean-render-total) the kinds this unit's run meets that the render cannot show
   const { parent, candidate, n = 200, seed = 1, ms = 2000 } = opts, unit = MODULE_UNIT;
@@ -3319,6 +3350,19 @@ async function runModuleUnit(opts) {
     const cP = comparable(oP, oC), cC = comparable(oC, oP), same = JSON.stringify(cP) === JSON.stringify(cC);
     const rw = { parent: cP, candidate: cC, where: same ? null : moduleDifference(sides, oP, oC, cP, cC) }; if (rw.where) observedSides(rw);
     return { verdict: 'REPLAY', unit, replay: { input: i, args: [], parent: cP, candidate: cC, harness: null, differences: rw.where ? [rw.where] : [], ...(opts.replay.field ? { atField: rw.where && rw.where.field === opts.replay.field ? rw.where : null } : {}) } };
+  }
+  // (lane m-merge-lean, the lead's ruling of 23 Nov) the stated load difference: after each side's first load (the warm
+  // load, before any draw), what each side LOADED is compared: every file and module the sandbox required at any depth,
+  // the row only for modules lean's world answers (narrowed by the lead, 23 Nov: a file loaded as code shows in the draws),
+  // read from lean's emitted JavaScript (an import the compiler erases requires nothing). Sets that differ end the unit at
+  // once with a row of its own kind: a difference of what is loaded, never of a result (no WITNESS, no same), its words
+  // the load and never an effect; one entry per module in one side's set only. Equal sets: nothing changes.
+  // LEAN_BREAK=load-difference: no comparison, as before (tests/load-difference.mjs)
+  if (!broken('load-difference') && !broken('cold-load')) {
+    await warmCompile(sides.parent, roots.parent); await warmCompile(sides.candidate, roots.candidate);
+    const ld = loadDifference(sides, coldLoadSets.get(coldKey(sides.parent)), coldLoadSets.get(coldKey(sides.candidate)));
+    if (ld?.codeAlone) bound.loadedAlone = ld.codeAlone; // the files of the tree one side alone loaded as code: a count for readers, no verdict changed
+    if (ld?.where) return { verdict: 'ASK', kind: 'load-difference', unit, reason: ld.words, bound: { ...bound, statedDifference: { kind: 'load-difference', where: ld.where } } };
   }
   const diffs = [], skipped = [], extra = extraDraws(opts); let stopped = null;
   const modArg = { drawn: 0, compared: 0, dropped: 0, byCause: {}, drawnApart: 0 }; if (!broken('one-argument')) bound.sameArgument = modArg; // (design/one-argument.md) the row key
