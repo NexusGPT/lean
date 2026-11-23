@@ -164,6 +164,7 @@ export const JOINED = [
   'tests/meet-site-bound.mjs',
   'tests/member-functions.mjs',
   'tests/member-holds.mjs',
+  'tests/member-survivor-search.mjs',
   'tests/member-writes.mjs',
   'tests/memo-slots.mjs',
   'tests/memory-stop.mjs',
