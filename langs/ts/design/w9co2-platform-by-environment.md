@@ -69,3 +69,22 @@ names, as `RUNNERS` and `RUNNER_SCRIPT` already are.
   Each check turns red under `--break`.
 - `tests/run.mjs`: a candidate-only step is keyed by every file of its pair folder (lane B's steps already were), since
   a config file beside the unit decides its kind.
+
+## Open (m-hard-ask, 23 Nov, recorded by the lead, not built): the global object without the host's names
+
+The state found: where the repository states no browser environment, the platform set is absent (the rule above), yet
+the global object is still reachable as `window` (exec/bridge.mjs, design/bridge-fake.md), and the bridge leaves every
+lib-declared name absent (exec/bridge.test.mjs asserts `w.location === undefined`). A unit's own browser guard
+(`typeof window !== "undefined" ? window.location.origin : undefined`) then sees a browser and meets a non-browser: it
+throws `TypeError ... reading 'origin'` on every input, a state no real host makes (Node has no `window`; a browser has
+both). Bare `location.origin` throws `ReferenceError`, as Node does. Shown on stand-ins on candidate 41c (the helper's
+out/q3/probe3). Count: 1 file, 2 units of the stored results, under the build line of 3 files; its effect is in the safe
+direction (the unit throws on every input and its row stays open; no file is decided wrongly by it).
+
+The form of a repair, if the class reaches 3 files: the host kind is a fact of the world, drawn per input where the
+repository states none, as the bridge already draws a name's presence (bridgePresent): on some inputs a browser
+(`window` and the platform set both there), on the others not a browser (`typeof window` is "undefined"), the same on
+both sides of one input, so both arms of a `typeof window` guard run. The owner's decision of 31 Oct (design/bridge-fake.md)
+rules the fake for a name no lib declares; it does not rule whether the global object is named `window` where no browser
+is stated, so it does not forbid this repair, but a repair that removed `window` there on every input would cost the
+applications that decision was made for: hence a draw, never a removal.
