@@ -56,10 +56,16 @@ export function recipeCause(P, C) {
   if (P.parentDrawn || C.parentDrawn) return { apart: true, cause: 'drawn apart (a parent parameter the change removed, or renamed and retyped)' };
   const im = (r) => JSON.stringify(r.instance.map((x) => [x.key, x.made])), ir = (r) => JSON.stringify(r.instance.map((x) => [x.key, x.reads]));
   const km = (r) => JSON.stringify(r.kinds.map((x) => [x.at, kindName(x.v), x.resolves]));
-  if (im(P) !== im(C)) return { cause: 'instance draw of a class one side cannot make', detail: P.instance.filter((x, k) => C.instance[k]?.made !== x.made).map((x) => x.key) };
-  if (ir(P) !== ir(C)) return { cause: 'fill made from one side\'s own reads', detail: P.instance.map((x) => x.key) };
+  // (lane m-hard-survivors-one-argument-fix, rule 1) a meet's class and the world menu first (a handle's prototype is no part
+  // of its shape); then the shape decides: values handed alike are one argument, whatever an instance test's bookkeeping
+  // says; the instance and fill sources only name the cause of a shape that differs. LEAN_BREAK=one-argument-shape-decides:
+  // the sources first, as before
+  const shapeFirst = !(process.env.LEAN_BREAK ?? '').split(/[,+]/).map((x) => x.trim()).includes('one-argument-shape-decides');
   if (km(P) !== km(C)) return { cause: 'draw shaped by comparisons (a meet class one side cannot resolve)', detail: P.kinds.filter((x, k) => C.kinds[k]?.resolves !== x.resolves).map((x) => x.v) };
   if (P.world !== C.world) return { cause: 'world menu differs by side' };
+  if (shapeFirst && digest(P.shape) === digest(C.shape)) return null;
+  if (im(P) !== im(C)) return { cause: 'instance draw of a class one side cannot make', detail: P.instance.filter((x, k) => C.instance[k]?.made !== x.made).map((x) => x.key) };
+  if (ir(P) !== ir(C)) return { cause: 'fill made from one side\'s own reads', detail: P.instance.map((x) => x.key) };
   if (digest(P.shape) === digest(C.shape)) return null;
   return { cause: 'other: the handed values differ', detail: firstDiff(P.shape, C.shape, 'args') };
 }

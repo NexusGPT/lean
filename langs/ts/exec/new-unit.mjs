@@ -1679,6 +1679,7 @@ async function runNewInner(opts) {
     const ownMeets = broken('new-unit-meet-starts') ? null : drawMeets(); if (ownMeets) { ownMeets.arm(env); env.siteState.meetOnly = new Set(newProbes.entry.meets.filter((m) => m.kind === 'keyed' || m.kind === 'lookup').map((m) => `${newProbes.abs}:${m.k}`)); }
     const observation = injectedCut('candidate', i) ?? await observe({ env, unit: picked }, spec, inputs, ms); // (m-hard-ask) the tests' injected cut first
     const answers = env.answers ?? []; env.answers = null;
+    if (ownMeets) { const h = env.siteState.meetHolds ?? 0; bound.meetHolds = { draws: (bound.meetHolds?.draws ?? 0) + 1, max: Math.max(bound.meetHolds?.max ?? 0, h), total: (bound.meetHolds?.total ?? 0) + h }; } // (m-hard-ask, design/new-unit-starts.md) the values the draws' meet sites held, per call at most
     if (ownMeets) { env.siteState.meetOnly = null; ownMeets.keep({ from: i, changes: [] }, env, !!observation.outcome && Object.hasOwn(observation.outcome, 'threw'), answers); } // (m-merge-lean, candidate 37) a harness stop (a clock cut) carries no outcome
     const withMeets = (w) => { if (ownMeets) Object.defineProperty(w, 'meets', { value: ownMeets.of({ from: i, changes: [] }), enumerable: false }); return w; };
     // (lane m-speed, design/load-cpu-bound.md) a stop by the call's wall guard under its CPU bound is the harness's: no
@@ -2107,7 +2108,7 @@ const ownFieldsOf = (picked) => { try { const r = picked?.receiver; return typeo
 const searchMeets = () => {
   const by = new Map(), blocks = new Map(), lists = new Map(), key = (recipe) => JSON.stringify(recipeText(recipe));
   return {
-    arm(env) { env.siteState.meets = []; env.siteState.meetHeld = null; env.siteState.answered0 = env.answered.length; },
+    arm(env) { env.siteState.meets = []; env.siteState.meetHeld = null; env.siteState.meetCall = {}; env.siteState.meetHolds = 0; env.siteState.answered0 = env.answered.length; }, // meetCall: this call's stamp (run.mjs siteOf)
     keep(recipe, env, threw = false, answers = null, own = null) { // own: the receiver's own fields (a constructed receiver keeps them real), for holdsChanges // answers: the run's writer record (env.answers, taken off the environment before the keep)
       const pairs = env.siteState.meets ?? []; env.siteState.meets = null; const world = [...worldMeetChanges(worldLeavesOf(env), pairs, env.untyped ?? new Set(), env.shapes?.parsed ?? null), ...holdsChanges(env, pairs, own)]; /* (the lead, design/collection-holds.md) a collection of the world or of the receiver takes the looked-up object */ if ((pairs.length || world.length) && !this.blockOnly) by.set(key(recipe), { pairs, world }); // blockOnly: a start's own run (its unblock moves) keeps no meets: a start's meets are the draw's (startMeets), as before
       if (!broken('hs-writer-reach')) blocks.set(key(recipe), { threw: !!threw, answered: env.answered.slice(env.siteState.answered0 ?? 0).map(({ path, kind, alts }) => ({ path, kind, ...(alts ? { alts } : {}) })) });

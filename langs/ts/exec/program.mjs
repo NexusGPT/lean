@@ -25,9 +25,14 @@ export async function runEnvironmentPrograms({ files, roots, spec, seed, ms, rt,
   const mount = (name) => { const env = new Environment(seed * 7919 + 777); env.shapes = spec; env.knownCallables = []; const exportsObj = rt.sandbox(env, roots[name]).load(files[name]); const u = rt.pickUnit(exportsObj, spec, env); if (!u) throw new Error(`${name}: unit ${spec.unit} not exported`); return { name, env, unit: u, retained: [] }; };
   // the two sides share one event loop: whatever a module started while loading (a `main().catch(...)` entry) settles
   // here, once for both, and is the starting state of both, never the observation of whichever side drains it first
+  // (the phase guards of 22 Nov, design/realm-guard.md) a side's additions to a host holder are taken away when its step ends
+  // and given back before its next step: its own later steps still find them, the other side never does
+  const realmTake = (s) => (rt.realmGuard && !broken('realm-phase-guards') ? rt.realmGuard(s.name, 'environment programs', 'environment programs', true) : null);
+  const realmBack = (s) => { if (rt.realmGive && s.realmHeld) { rt.realmGive(s.realmHeld); s.realmHeld = null; } };
   const startFrom = async (sides) => { await drain(); for (const s of sides) { s.env.trace.length = 0; s.env.pending.length = 0; s.env.calls.clear(); } };
   // one command on one side: the thrown or returned value, what was asked of the environment since the last command
-  const step = async (s, fn) => {
+  const step = async (s, fn) => { realmBack(s); try { return await stepIn(s, fn); } finally { s.realmHeld = realmTake(s); } };
+  const stepIn = async (s, fn) => {
     const mark = s.env.trace.length; let outcome, named = null;
     openEscapes(s.env); // a command is an observation window: every function it shows is driven at its end (design/callbacks.md)
     try { const thunk = fn(s); let v = rt.guardedCall(s.env, thunk, ms); named = promiseName(v); if (v && typeof v.then === 'function') v = await rt.awaitUnit(s.env, v, ms); outcome = { returned: isGen(v) ? renderStepped(v) : render(v) }; if (named) outcome.promise = named; if (retainable(v)) { s.retained.push(v); outcome.retained = s.retained.length - 1; } }
@@ -42,7 +47,7 @@ export async function runEnvironmentPrograms({ files, roots, spec, seed, ms, rt,
   class Call { constructor(idx) { this.idx = idx; } check() { return true; } async run(m, real) { await both(real, `call(${this.idx})`, (s) => { const args = inputsFor(spec, seed, this.idx, s.env); return () => s.unit.call(args); }); sync(m, real); } toString() { return `call(${this.idx})`; } }
   class Invoke { constructor(i, idx) { this.i = i; this.idx = idx; } check(m) { return m.functions.length > 0; } async run(m, real) { const i = m.functions[this.i % m.functions.length]; await both(real, `invoke(${i}, ${this.idx})`, (s) => { const fn = s.retained[i]; const args = Array.from({ length: Math.min(fn.length, 3) }, (_, k) => s.env.fake(`invoke${this.idx}.arg${k}`)); return () => fn(...args); }); sync(m, real); } toString() { return `invoke(${this.i}, ${this.idx})`; } }
   class Fire { constructor(j, idx) { this.j = j; this.idx = idx; } check(m) { return m.callables > 0; } async run(m, real) { const j = this.j % m.callables; await both(real, `fire(${j}, ${this.idx})`, (s) => { const { fn, path } = s.env.knownCallables[j]; const args = Array.from({ length: Math.min(fn.length, 2) }, (_, k) => s.env.fake(`${path}#fire${this.idx}.arg${k}`)); return () => fn(...args); }); sync(m, real); } toString() { return `fire(${this.j}, ${this.idx})`; } }
-  class Tick { check(m) { return m.timers > 0; } async run(m, real) { const outs = []; for (const s of [real.parent, real.candidate]) { const mark = s.env.trace.length; await rt.runTimers(s.env, ms); outs.push({ trace: s.env.trace.slice(mark), pending: s.env.pending.length }); } if (JSON.stringify(outs[0]) !== JSON.stringify(outs[1])) { rt.onDiffer?.(); throw new Divergence('tick', outs[0], outs[1]); } sync(m, real); } toString() { return 'tick'; } }
+  class Tick { check(m) { return m.timers > 0; } async run(m, real) { const outs = []; for (const s of [real.parent, real.candidate]) { const mark = s.env.trace.length; realmBack(s); try { await rt.runTimers(s.env, ms); } finally { s.realmHeld = realmTake(s); } outs.push({ trace: s.env.trace.slice(mark), pending: s.env.pending.length }); } if (JSON.stringify(outs[0]) !== JSON.stringify(outs[1])) { rt.onDiffer?.(); throw new Divergence('tick', outs[0], outs[1]); } sync(m, real); } toString() { return 'tick'; } }
   class Settle { check() { return true; } async run(m, real) { const sides = [real.parent, real.candidate]; const marks = sides.map((s) => s.env.trace.length); await drain(); const outs = sides.map((s, k) => ({ trace: s.env.trace.slice(marks[k]), pending: s.env.pending.length })); if (JSON.stringify(outs[0]) !== JSON.stringify(outs[1])) { rt.onDiffer?.(); throw new Divergence('settle', outs[0], outs[1]); } sync(m, real); } toString() { return 'settle'; } } // one drain of the shared loop, both marks taken before it: a drain is never one side's window
   class Next { constructor(i, kind, v) { this.i = i; this.kind = kind; this.v = v; } check(m) { return m.generators.length > 0; } async run(m, real) { const i = m.generators[this.i % m.generators.length]; const [p] = await both(real, `${this.kind}(${i}, ${this.v})`, (s) => { const g = s.retained[i]; return () => (this.kind === 'throw' ? g.throw(new Error(`thrown ${this.v}`)) : this.kind === 'return' ? g.return(this.v) : g.next(this.v)); }); if (p?.outcome && (Object.hasOwn(p.outcome, 'threw') || p.outcome.returned?.done === true)) (real.parent.doneGens ??= new Set()).add(i); sync(m, real); } toString() { return `${this.kind}(${this.i}, ${this.v})`; } }
   const arbs = [
@@ -53,7 +58,7 @@ export async function runEnvironmentPrograms({ files, roots, spec, seed, ms, rt,
     fc.constant(null).map(() => new Settle()),
     fc.tuple(fc.nat({ max: 7 }), fc.constantFrom('next', 'throw', 'return'), fc.nat({ max: 9 })).map(([i, k, v]) => new Next(i, k, v)),
   ];
-  const setup = async () => { const real = { parent: mount('parent'), candidate: mount('candidate') }; await startFrom([real.parent, real.candidate]); return { model: { retained: 0, callables: 0, timers: 0, generators: [], functions: [] }, real }; };
+  const setup = async () => { const p = mount('parent'); p.realmHeld = realmTake(p); const c = mount('candidate'); c.realmHeld = realmTake(c); const real = { parent: p, candidate: c }; await startFrom([real.parent, real.candidate]); return { model: { retained: 0, callables: 0, timers: 0, generators: [], functions: [] }, real }; };
   // (lane m-merge-lean-render-whole) when a program ends, lean holds the iterators its commands retained and nothing else
   // does: each one no command ran to its end is stepped on, on both sides alike, up to DRAIN_STEPS; a step that differs
   // is a divergence (the program's witness), and one still not done keeps the mark: what it yields after is unread
@@ -64,7 +69,8 @@ export async function runEnvironmentPrograms({ files, roots, spec, seed, ms, rt,
       if (!isGen(gp) || real.parent.doneGens?.has(i)) continue;
       let done = false;
       for (let k = 0; k < DRAIN_STEPS && !done; k++) {
-        const one = async (s, g) => { let r; try { r = rt.guardedCall(s.env, () => g.next(), ms); if (r && typeof r.then === 'function') r = await rt.awaitUnit(s.env, r, ms); return { r, shown: { returned: render(r) } }; } catch (e) { if (e instanceof BudgetError || isTimeout(e)) throw e; return { r: { done: true }, shown: { threw: render(e) } }; } };
+        const one = async (s, g) => { realmBack(s); try { return await oneIn(s, g); } finally { s.realmHeld = realmTake(s); } };
+        const oneIn = async (s, g) => { let r; try { r = rt.guardedCall(s.env, () => g.next(), ms); if (r && typeof r.then === 'function') r = await rt.awaitUnit(s.env, r, ms); return { r, shown: { returned: render(r) } }; } catch (e) { if (e instanceof BudgetError || isTimeout(e)) throw e; return { r: { done: true }, shown: { threw: render(e) } }; } };
         const p = await one(real.parent, gp), c = isGen(gc) ? await one(real.candidate, gc) : { r: { done: true }, shown: { returned: null } };
         if (JSON.stringify(p.shown) !== JSON.stringify(c.shown)) throw new Divergence(`drain(${i}, ${k})`, p.shown, c.shown);
         done = !p.r || p.r.done === true;

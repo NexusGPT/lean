@@ -56,7 +56,8 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { runPair, crumb, crumbText, verdictGuard, deepDepth, valuesOpt, unitSecondsValue, treeOf } from './exec/run.mjs';
+import { runPair, crumb, crumbText, verdictGuard, deepDepth, valuesOpt, unitSecondsValue, treeOf, comparedFloorOf } from './exec/run.mjs';
+import { specOf } from './exec/spec.mjs'; // (design/vocab-bounded.md) the inputs' shapes on each side
 import { loadSandboxList, useSandboxList } from './exec/sandbox-list.mjs';
 import { formatOp } from './patch.mjs';
 import { unitTextEqual, runEqualOf } from './exec/callees.mjs';
@@ -397,6 +398,24 @@ async function checkUnit(opts, made) {
     const why = th.out.trim().slice(-400);
     const iface = /differs|does not define|opaque block calls/.test(why);
     cert.lanes.A = { verdict: iface ? 'ASK:interface' : 'ASK:theorem', detail: why }; noteDoubles();
+    // (lane m-hard-ask, design/vocab-bounded.md, the lead's three cases of 23 Nov) the theorem refused ONLY because the two
+    // sides' vocabulary differs (a prelude block, a scope name the parent lacks, an opaque block that differs), no adapter:
+    // - (3) the unit's INPUTS take the same shapes on both sides (every parameter's declared shape, nested members included,
+    //   the same on each side: the differing block is a callee, an opaque block, or a shape used inside the body or in the
+    //   result), lane B ran that code: its own rung stands, when every input it compared was given alike to both sides
+    //   (sameArgument: drawn apart 0) and the inputs compared reach the compared floor of the inputs drawn;
+    // - (1) an input shape only ADDS members, (2) an input shape removes or changes one: ASK, as before (lean has no form on
+    //   this path for a candidate that accepts more: the added members were never drawn).
+    // LEAN_BREAK=vocab-bounded: ASK, as before
+    const sa = b.bound?.sameArgument, vocabOnly = /theorem: refused: scope lists \S+, which the parent does not define/.test(why) && !/theorem: refused: (?:prelude block \S+ differs|an opaque block calls \S+, which differs)/.test(why); // a callee or a prelude block that DIFFERS is changed behaviour, never vocabulary (pair opaque_statement_callee)
+    if (iface && vocabOnly && !adapter && sa && sa.compared > 0 && sa.drawnApart === 0 && rung() !== 'ASK' && !broken('vocab-bounded')) {
+      const shapes = (file) => { try { return JSON.stringify(specOf(file, unit, { project }).params ?? null); } catch { return null; } };
+      const pShapes = shapes(parent), cShapes = shapes(candidate), floor = comparedFloorOf(sa.drawn);
+      if (pShapes !== null && pShapes === cShapes && sa.compared >= floor) {
+        const first = (why.match(/theorem: refused: [^;\n]*/) ?? [why])[0].slice(0, 220);
+        return finish(rung(), cert, unreached({ reason: `same on the ${sa.compared} input(s) drawn, each given alike to both sides (the inputs take the same shapes on both); the proof refused: ${first}`, vocabularyRefused: { compared: sa.compared, drawn: sa.drawn, floor, theorem: first } })); // with lane B's own reach words, as every bounded same carries them
+      }
+    }
     return (iface ? null : localProof()) ?? finish(iface || adapter ? 'ASK' : (rung()), cert, iface ? {} : unreached({}));
   }
   const withheldLine = (fs.readFileSync(path.join(tmp, 'theorem.dfy'), 'utf8').match(new RegExp(`^// UNGUARDED Equal_${dafnyName(unit)}: (interface differs: .*)$`, 'm')) || [])[1] ?? null;

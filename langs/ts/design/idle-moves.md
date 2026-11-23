@@ -29,3 +29,26 @@
 - Pair search_idle_meet (tests/pairs, bSeed 3): lane B WITNESS; bTries: the input search finds the witness within 80
   tries (bound.search.tried, the search's own count: 71 with the rule), and with LEAN_BREAK=idle-moves it does not (167).
 - tests/run.mjs: `bSeed` (lane B's seed for the pair's lane B runs) and `bTries` ({ unit: { max, break } }).
+
+## The order within a kind (m-hard-ask, 23 Nov, the lead's item "climb long guard chains again")
+
+The kinds part counted a change's turn among its kind's changes in the order the changes were given. Where each guard of a chain
+reads its own leaf and the leaves' values are given leaf by leaf, that put every value of leaf 0 before the first value of
+leaf 1: a value that moves nothing (the second of each leaf) was tried before the next guard's first, the climb paid two
+tries a guard, and tests/w9dt-stall-bound.mjs stopped at guard 7 of 16 (input bound, 40 tries) from 5fbad880d2 on. Now a
+change's turn is counted in the order the search takes without the turns (the frontier chain, the tier, the leaf's own
+n-th change, the leaves' rotation): the kinds still take their turns, and within a kind the first value of every leaf
+comes before any leaf's second, as before idle-moves. No bound moves. LEAN_BREAK=kind-turns-in-order: the turns in the
+given order, as idle-moves first made them.
+
+## Idle once by reach (m-hard-ask, 23 Nov, the same item)
+
+The `once` part skipped a change idle once from a start on every later entry of that start. A change's effect depends on
+what the run reaches: in a conjunction of compares (`a === 'x' && b === 'y' && ...`) the meet of a later conjunct is idle
+while an earlier conjunct fails, and once the climb passed the earlier one it was never tried again (pair
+new_unit_test_unexported_reach: the conjunct order the changes happened to be given in was the only one that climbed).
+Now the same change is skipped again only from an entry whose run reached the same target branches as the entry it was
+idle from; an entry that completed a target the other had not (an earlier conjunct passed) tries it again. Keyed by every
+branch outcome instead, the kind climbs of pair search_idle_meet (whose entries differ in outcomes that are no target)
+retried their idle changes and the witness came at try 81, past the stated 80. LEAN_BREAK=idle-once-by-reach: per start
+alone, as before.

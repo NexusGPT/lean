@@ -46,7 +46,9 @@ function makeRepo(name, { reach = false, probe = false } = {}) {
   put('src/lib/index.ts', 'export const enum L { V = 10 }\n');
   if (probe) put('src/lib.ts', 'export const enum L { V = 30 }\n');
   const a = (annotated) => `import { E } from './c';\nimport { L } from './lib';\nexport function f(x: number)${annotated ? ': number' : ''} {\n  return x + E.A + L.V;\n}\n`;
-  const b = (directive) => `export function g(s: string) {\n${directive ? '  // @ts-expect-error a length is no string\n  const n: string = s.length;\n' : '  const n = s.length;\n'}  return n;\n}\n`;
+  // (22 Nov) since 5298305e26 a file whose runtime text is equal is decided before any unit runs, so no typed reading is
+  // made for it: b.ts's head also changes h at runtime, so b.ts is not equal at runtime and g's types unit needs the reading
+  const b = (directive) => `export function g(s: string) {\n${directive ? '  // @ts-expect-error a length is no string\n  const n: string = s.length;\n' : '  const n = s.length;\n'}  return n;\n}\nexport function h(k: number): number {\n  return k ${directive ? '* 3' : '* 2'};\n}\n`;
   put('src/a.ts', a(false)); put('src/b.ts', b(false));
   git(repo, ['add', '-A']); git(repo, ['commit', '-qm', 'base']);
   put('src/a.ts', a(true)); put('src/b.ts', b(true));
@@ -92,7 +94,7 @@ const checks = [
     const kinds = ['typed', 'directive-errors'];
     const wrote = kinds.every((k) => one.writes.includes(k)), read = kinds.every((k) => two.hits.includes(k)) && !two.misses.length && !two.writes.length;
     const same = !!want && said(one) === want && said(two) === want;
-    return { ok: wrote && read && same && /f PASS-typed/.test(verdicts(two)) && /g PASS-typed/.test(verdicts(two)),
+    return { ok: wrote && read && same && /f PASS-typed/.test(verdicts(two)) && /g PASS-typed/.test(verdicts(two)) && /h WITNESS/.test(verdicts(two)),
       detail: `first run wrote [${one.writes}], second hit [${two.hits}] missed [${two.misses}] wrote [${two.writes}]; ${same ? 'both byte-equal to the run without the store' : 'DIFFER from the run without the store'}; ${verdicts(two)}` };
   }],
   ['w9ca-store-verify', 'a file the PR does not touch changes (c.ts: the const enum a.ts inlines): the stored typed reading is not read, and the run says what a fresh run says', (m) => {

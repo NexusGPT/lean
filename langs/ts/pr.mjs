@@ -25,7 +25,7 @@
 // Lane B draws its values first on every unit; the report names the file and its hash, each certificate carries the
 // hash, and the cache keys on it. Without a root file, each unit reads the nearest `.lean/values.json` above its file.
 import { startClosed, closedFlags } from './exec/closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
-import { RUN_SETTINGS, settingsMark, settingsOn } from './exec/run-settings.mjs'; // (m-hard-ask, design/run-settings.md)
+import { RUN_SETTINGS, settingsMark, settingsOn, verdictSettings } from './exec/run-settings.mjs'; // (m-hard-ask, design/run-settings.md)
 import { isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { closedSpawn, ownRepoSpawn } from './exec/closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
 import fs from 'node:fs';
@@ -91,7 +91,7 @@ function realDecidesMore(first, second) {
   if (first.verdict === 'ASK' && second.verdict && second.verdict !== 'ASK') return true;
   return false;
 }
-import { mapRow, componentLines, compileComponent, COMPONENT_INFIX, COMPONENT_EXTS } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
+import { mapRow, componentLines, compileComponent, COMPONENT_INFIX, COMPONENT_EXTS, previewLoadsNothing } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
 import { reachOf, reachRule } from './reach-row.mjs'; // (lane hs-reach-honest) the changed statements a bounded PASS reached
 import path from 'node:path';
 import os from 'node:os';
@@ -1104,8 +1104,10 @@ export function coverageOf(result) {
   const lanes = result.certificate?.lanes ?? {};
   if (['WITNESS', 'PASS-proved', 'PASS-typed', 'PASS-decided', 'PASS-bounded', 'NEW', 'IN-SCOPE'].includes(result.verdict)) return 'checked';
   const reason = lanes.B?.reason ?? result.reason ?? '';
+  if (lanes.B?.bound?.statedDifference?.kind === 'load-difference') return 'stated:load-difference';
+  if (lanes.B?.bound?.unloadedOneSide && result.verdict === 'ASK' && /the two sides were not compared$/.test(lanes.B?.reason ?? '')) return 'failed:loader'; // (lane m-merge-lean, case (d)) one side's file did not load in lean's world // (lane m-merge-lean, the lead's word of 23 Nov) a stated difference of what is loaded: never checked by a same, its own word
   if (/^stopped on memory:/.test(result.reason ?? reason) && !broken('memory-stop')) return 'failed:memory'; // (lane m-speed, design/memory-stop.md) the child passed its heap limit: its own class
-  if (lanes.B?.kind === 'load' || /load failed:/.test(reason)) return 'failed:loader';
+  if (lanes.B?.kind === 'load' || /load failed(?: on both sides)?:/.test(reason)) return 'failed:loader'; // (lane m-merge-lean) both sides' own throw at load (exec/run.mjs mountSides)
   if (lanes.B?.kind === 'spin-bound' || /^spin-bound:/.test(reason)) return 'failed:spin-bound'; // lane B killed at its per-unit wall-clock bound (exec/run.mjs runPair): never cached, a larger bound may finish
   if (/\btimeout\b|__timeout__/.test(reason)) return 'failed:timeout';
   if (lanes.B?.verdict === 'ASK:harness' || /^harness:/.test(reason)) return 'failed:harness';
@@ -1250,6 +1252,7 @@ export async function prReport(opts) {
   try { return await prReportRun(opts); } finally { if (ownLowering) { try { fs.rmSync(ownLowering, { recursive: true, force: true }); } catch { /* gone */ } if (process.env.LEAN_CACHE_DIR === ownLowering) delete process.env.LEAN_CACHE_DIR; } }
 }
 async function prReportRun(opts) {
+  if (opts.preview) previewLoadsNothing(true); // (design/host-closed.md) a preview, open by design, loads nothing of the repository
   const ledger = routeChanges(buildChangeManifest(opts));
   const artifactRows = ledgerRows(ledger);
   const taskMap = new Map(), listed = unitFilter(opts.units);
@@ -1713,6 +1716,7 @@ async function prWorker(opts) {
         { const m = /^cut-at:(.+):(\d+)$/.exec(process.env.LEAN_LEDGER_TEST_FAULT ?? ''); if (m && m[1] === u.name && !caller) { injectedCuts.set(u.name, (injectedCuts.get(u.name) ?? 0) + 1); if (injectedCuts.get(u.name) <= Number(m[2])) Object.assign(row, { verdict: 'ASK', laneB: 'ASK', coverage: 'failed:spin-bound', reason: `spin-bound: lane B passed its CPU-time bound of ${Math.round(unitSecondsValue() * 10) / 10} s per unit (the injected cut of tests/draws-pass.mjs); the worker was killed at lane B (input 0)` }); } }
         // (design/clock-cuts.md) the inputs a clock cut in lane B's draws, the row's own key (never its words)
         { const cc = row.certificate?.lanes?.B?.bound?.clockCuts; if (cc && !broken('clock-cuts')) row = { ...row, clockCuts: cc }; }
+        { const sd = row.certificate?.lanes?.B?.bound?.statedDifference; if (sd) row = { ...row, statedDifference: sd }; } // (lane m-merge-lean) a module unit's stated load difference (exec/run.mjs loadDifference), the row's own key
         { const hr = row.certificate?.lanes?.B?.bound?.hostRealm; if (hr && !broken('host-realm-guard')) row = { ...row, hostRealm: hr }; } // (m-hard-ask, design/realm-guard.md) what the unit changed of lean's own realm
         { const mk = settingsMark(!!row.certificate?.lanes?.B?.bound?.hostRealmOpen); if (mk) row = { ...row, settingsMark: mk }; } // (m-hard-ask, design/run-settings.md) a row made where a test-only name is present or the host realm is open
         { const sa = row.certificate?.lanes?.B?.bound?.sameArgument; if (sa && !broken('one-argument')) row = { ...row, sameArgument: sa }; } // (design/one-argument.md) the inputs lane B drew, compared and dropped: the row's own key (never its words)
@@ -1809,7 +1813,7 @@ async function prWorker(opts) {
             calleeSummaries: { parent: parent.callees, candidate: candidate.callees },
             fileContext: { parent: parent.fileContext, candidate: candidate.fileContext },
             imports: { parent: parent.imports, candidate: candidate.imports }, tsconfig: { parent: parent.tsconfig, candidate: candidate.tsconfig },
-            flags: { n, seed, dafnySeconds, project, deep, scope: scope.has(u.name) || scope.has(`${rel}:${u.name}`), adapters, values: valuesHash(headFile ?? baseFile),
+            flags: { ...((vs) => (vs ? { settings: vs } : {}))(verdictSettings()), unitSeconds: unitSecondsValue(), timeBudget: timeBudget ?? null, n, seed, dafnySeconds, project, deep, scope: scope.has(u.name) || scope.has(`${rel}:${u.name}`), adapters, values: valuesHash(headFile ?? baseFile),
               file: rel, unit: u.name, caller: !!caller, ...(prTests.length ? { prTests: testsKey } : {}) } });
           cacheFile = path.join(cacheDir, key + '.json');
         }); } catch (e) { console.error('Cache key unavailable: ' + (e.code ?? e.name)); }
@@ -2239,7 +2243,7 @@ function newRecordText(x) {
   return x.reason ?? '';
 }
 
-if (isEntry(import.meta.url) && await startClosed()) { // (m-hard-ask, design/host-closed.md) started closed, or started again closed
+if (isEntry(import.meta.url) && await startClosed({ runsCode: !process.argv.slice(2).includes('--preview') })) { // (m-hard-ask, design/host-closed.md) started closed, or started again closed
   if (process.argv[2] === '--ledger-worker') {
     await ledgerWorker(process.argv[3]);
   } else {

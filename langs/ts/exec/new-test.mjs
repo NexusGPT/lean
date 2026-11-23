@@ -682,7 +682,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
       `    ${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`, `    const m = await import('${place.importFrom}');`, assert,
       broken('load-bound') ? '  });' : `  }, ${LOAD_BOUND_MS});`, '});', ''].join('\n'); // (the lead, design/load-bound.md) the case is the module's load: it states the load's bound, not a call's
   const esmText = dialect === 'jest' ? esmJestText(text, place.file) : text; // (m-hard-ask, design/jest-module-kind.md)
-  if (esmText === null) return null;
+  if (esmText === null) return jestTestForm(place.file).unread ? cover(`no test of the module: ${jestTestForm(place.file).why}`) : null; // (m-hard-ask, design/command-wrappers.md)
   const typedText = untypedText(esmText, place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane p-runner-fail) no type check of lean's stand-ins
   return withAbsent(candidate, { kind: 'new:proposed-test', unit: '(module)', file: path.relative(dir, place.file).split(path.sep).join('/'), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1, module: { exports: keys.length },
     ...(header ? { environment: { kind: header.kind, from: header.from } } : {}), ...(held.length ? { world: { globals: world.globals, packages: [...world.lacking.keys()].sort() } } : {}), text: typedText,
@@ -2181,6 +2181,7 @@ export function cjsJestText(text) {
   return out.join('\n');
 }
 export function esmJestText(text, testFile) {
+  if (!broken('jest-module-kind') && jestTestForm(testFile).unread) return null; // (m-hard-ask, design/command-wrappers.md) the form is not read: no test in a guessed form
   if (!broken('jest-module-kind') && jestTestForm(testFile).cjs) return cjsJestText(text); // (lane m-hard-survivors-writer-faults, design/jest-test-form.md)
   if (broken('jest-module-kind') || jestModuleKind(testFile).kind !== 'esm') return text;
   const lines = text.split('\n'), out = [], late = [];
@@ -2623,6 +2624,30 @@ async function replayCase(virtual, c, { spec, seed, ms, load, handedParams = nul
   if (JSON.stringify(driveView(o.drives)) !== JSON.stringify(driveView(c.drives))) return { how: 'a handed-out function did otherwise' };
   return null;
 }
+
+// ----- (m-hard-ask, design/module-reader.md) a unit that writes its module's state, seen through a reader -----
+// One run on a fresh load of `file` (the candidate or a mutant's text): the case's own draw called (unless `alone`), then
+// the module's export `reader` called with no argument. Its outcome rendered, and whether its call asked the world (a
+// request on the trace: a clock read, a file, a fake): a reader that asks is never taken (no stub restates it here).
+async function readerRun(file, c, reader, { spec, seed, ms, load, handedParams = null, alone = false }) {
+  const draw = c.draw ?? c.i, env = Environment.writer(seed, draw); env.shapes = spec;
+  let loaded; try { loaded = await load(file, env, {}); } catch (e) { return { load: String(e?.message ?? e).slice(0, 120) }; }
+  const fn = loaded.exports?.[reader]; if (typeof fn !== 'function') return { load: 'no reader' };
+  await new Promise((r) => setImmediate(r)); env.trace.length = 0; env.pending.length = 0; pastLoad(env);
+  if (!alone) {
+    const picked = pickUnit(loaded.exports, spec, env); if (!picked) return { load: 'unit not callable' };
+    const drawn = inputsFor(spec, seed, draw, env); const inputs = c.recipe ? freshInput(c.step ? edgeInput(drawn, c.step) : drawn) : c.step ? edgeInput(drawn, c.step) : drawn;
+    if (c.recipe && !applyRecipe(inputs, c.recipe)) return { load: 'the searched input could not be made again' };
+    env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
+    env.callAnswers = new Map(); handedDraws(env, handedParams, { standIns: true });
+    let o; try { o = await observe({ env, unit: picked }, spec, inputs, ms); } catch (e) { return { load: `the run failed: ${String(e?.message ?? e).slice(0, 80)}` }; }
+    if (o.harness) return { load: 'out of its bound' };
+  }
+  const before = env.trace.length;
+  let out; try { const v = await fn(); out = { returned: render(v) }; } catch (e) { out = { threw: render(e) }; }
+  return { out, asked: env.trace.length > before };
+}
+const readerPlain = (v) => { try { const t = JSON.stringify(v); return t !== undefined && !/"\$[a-zA-Z]/.test(t); } catch { return false; } };
 
 // ----- (lane hs-literal-redraw, design/hs-literal-redraw.md) a value of a case, by the route its assertion states -----
 export const REDRAWS = 6; // the rounds a case is re-drawn on its literals at most (design/hs-literal-redraw.md)
@@ -3075,6 +3100,13 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
   const alive = (kills?.planted ?? []).filter((m) => m.killer === null && !m.load && m.virtual);
   if (!alive.length || broken('hs-survivor-search')) return null;
   const clock = kills.clock, found = []; let tried = 0, refused = 0, unsettled = 0, stop = null;
+  const bySource = { own: 0 }; // (m-hard-ask, design/survivor-moves.md) the runs each added kind of move made
+  // (m-hard-ask, design/member-survivor-search.md) a member's survivors are searched through the member search (searchOwn
+  // with `member`): its starts are the receiver cases, a run is memberSearch.run on the case's own draw (its kind and draw
+  // by `from`, the case's index), and a constructed receiver's moves are its method's arguments alone: the receiver is
+  // the constructor's own, never a field set after it. LEAN_BREAK=member-survivor-search: no member is searched, as before
+  const memberOk = !!searchOwn?.member && !broken('member-survivor-search');
+  const memberMoves = { args: 0, fields: 0, other: 0 }; // (design/member-survivor-search.md) a member's runs by the place each move changes
   const told = [];
   for (const m of alive) {
     if (m.killer !== null) continue; // told apart by a case an earlier survivor's search kept
@@ -3083,17 +3115,28 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
     // (lane hs-hard-new-tests) the cases completing the survivor's statement that complete the most statements first: a
     // changed value shows where the unit goes on to use it. LEAN_BREAK=hs-hard-new-tests-starts: the usable cases' order
     const further = (c) => (broken('hs-hard-new-tests-starts') ? 0 : -(c.reached?.length ?? 0));
-    const starts = [...usable.filter((c) => t && c.reached?.includes(t)).map((c, k) => [c, k]).sort((x, y) => further(x[0]) - further(y[0]) || x[1] - y[1]).map(([c]) => c), ...usable.filter((c) => !(t && c.reached?.includes(t)))].filter((c) => !c.script && !c.replay && !c.receiver).slice(0, SURVIVOR_STARTS);
-    let literals = null; if (searchOwn && !searchOwn.member && t) { try { literals = searchOwn.plan([t]).literals; } catch { literals = null; } }
+    const starts = [...usable.filter((c) => t && c.reached?.includes(t)).map((c, k) => [c, k]).sort((x, y) => further(x[0]) - further(y[0]) || x[1] - y[1]).map(([c]) => c), ...usable.filter((c) => !(t && c.reached?.includes(t)))].filter((c) => !c.script && (memberOk && c.receiver ? true : !c.replay && !c.receiver)) /* a member's case holds its own replay (memberSearch): a start */.slice(0, SURVIVOR_STARTS);
+    let literals = null; if (searchOwn && (!searchOwn.member || memberOk) && t) { try { literals = searchOwn.plan([t]).literals; } catch { literals = null; } }
     let n = 0;
     search: for (const s of starts) {
-      const from = s.draw ?? s.i, base = s.recipe?.changes ?? [];
+      const from = memberOk && s.receiver ? s.i : s.draw ?? s.i, base = s.recipe?.changes ?? [];
       const moves = broken('hs-survivor-search-faults') ? [] : faultMoves(s);
-      if (literals && !s.via && !broken('hs-survivor-search-literals')) { try { const all = (await searchOwn.changes({ from, changes: base }, literals)) ?? []; const first = all.filter((c) => c.tier === 0 || (c.tier === MEET_TIER && (c.member || c.own || c.truth) && !broken('w9g31-survivor-meets'))); moves.push(...first); if (!broken('hs-hard-new-tests-tiers')) moves.push(...all.filter((c) => !first.includes(c) && c.tier !== MEET_TIER && c.op === 'set' && typeof c.value === 'number').sort((a, b) => a.tier - b.tier)); } catch { /* no input change */ } } // (lane w9g31) the meets-tier changes that decide a guard of the survivor's statement (a compared member, an owned key, a truth key: search.mjs changesOf) are moves too: before, only tier 0 was, so a member the condition compares never told a survivor apart. LEAN_BREAK=w9g31-survivor-meets: tier 0 alone
+      const fenced = (ms) => (memberOk && s.receiver?.kind === 'constructed' ? ms.filter((mv) => typeof mv.at?.[0] === 'number') : ms); // a constructed receiver: the method's arguments only
+      if (literals && !s.via && !broken('hs-survivor-search-literals')) { try { const all = (await searchOwn.changes({ from, changes: base }, literals)) ?? []; const first = all.filter((c) => c.tier === 0 || (c.tier === MEET_TIER && (c.member || c.own || c.truth) && !broken('w9g31-survivor-meets'))); moves.push(...fenced(first)); if (!broken('hs-hard-new-tests-tiers')) moves.push(...fenced(all).filter((c) => !first.includes(c) && c.tier !== MEET_TIER && c.op === 'set' && typeof c.value === 'number').sort((a, b) => a.tier - b.tier)); } catch { /* no input change */ } } // (lane w9g31) the meets-tier changes that decide a guard of the survivor's statement (a compared member, an owned key, a truth key: search.mjs changesOf) are moves too: before, only tier 0 was, so a member the condition compares never told a survivor apart. LEAN_BREAK=w9g31-survivor-meets: tier 0 alone
+      // (m-hard-ask, design/survivor-moves.md) a start with no move at all (no world call to fail, no change the guards'
+      // literals give): M2, each parameter set to each literal of the survivor's own statement and the conditions guarding
+      // it (a switch's case labels, an equality's operand: the plan's strings and numbers). The writer's gates decide every
+      // run as every case's: a value the declared type does not admit is refused (admit), a case the unit does not give
+      // again is never kept (replay null). LEAN_BREAK=survivor-own-moves: no literal move added
+      if (!moves.length && !s.via) {
+        const nArgs = Array.isArray(s.args) ? s.args.length : 0;
+        if (!broken('survivor-own-moves')) for (let i = 0; i < nArgs; i++) for (const v of [...(literals?.strings ?? []), ...(literals?.numbers ?? [])]) moves.push(...fenced([{ at: [i], op: 'set', value: v, tier: 0, source: 'own' }]));
+      }
       for (const mv of moves) {
         if (n >= SURVIVOR_TRIES) break search;
         if (clock?.over()) { stop = 'the mutant loop\'s bound'; break search; }
-        n++; tried++;
+        n++; tried++; if (mv.source) bySource[mv.source]++;
+        if (memberOk && s.receiver) memberMoves[typeof mv.at?.[0] === 'number' ? 'args' : mv.at?.[0] === 'world' ? 'fields' : 'other']++;
         const recipe = { from, changes: [...base.filter((c) => JSON.stringify(c.at) !== JSON.stringify(mv.at)), mv], ...(Number.isInteger(s.recipe?.world) ? { world: s.recipe.world } : {}) }; // (design/writer-full-world.md) a start's full-world tier kept
         let a; try { a = await rerun(s, recipe); } catch { a = null; }
         if (!a || a.world?.pending?.length) continue;
@@ -3109,7 +3152,7 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
     }
   }
   if (stop && kills.shareMs) stop = `the unit's share of ${Math.round(kills.shareMs / 1000)} s CPU: mutants not scored: budget`; // (lane m-speed, design/verdict-first.md)
-  return { cases: found, summary: { survivors: alive.length, told: told.length, tried, kept: found.length, refused, unsettled, ...(stop ? { stop } : {}), sites: told } };
+  return { cases: found, summary: { survivors: alive.length, told: told.length, tried, kept: found.length, refused, unsettled, ...(stop ? { stop } : {}), ...(bySource.own ? { bySource } : {}), ...(memberMoves.args || memberMoves.fields || memberMoves.other ? { memberMoves } : {}), sites: told } };
 }
 
 // (lane w9bj) what each receiver kind of a member drew, as a reason reads it: a kind refused names why, a drawn one its
@@ -3475,6 +3518,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     if (/^\.[cm]?tsx?$/.test(path.extname(candidate)) && !broken('node-import-form') && wholeNames(at.file, dialect)) at.importFrom += path.extname(candidate); // (m-reach, node-import-form) as writeNewTest's
     const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: lackingOrHeld(candidate), typed: /\.[cm]?tsx?$/.test(at.file), globals: globalObjectLoads(candidate, at.file, dialect) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
     if (!got) return null;
+    if (runnerRow(dialect)?.defaultCompiler && !broken('jest-module-kind') && jestTestForm(at.file).unread) return { ...refusal, reason: `${refusal.reason}; no observed test: ${jestTestForm(at.file).why}` }; // (m-hard-ask, design/command-wrappers.md)
     const observedForm = runnerRow(dialect)?.defaultCompiler && !broken('jest-module-kind') && jestTestForm(at.file).cjs ? cjsJestText(got.text) : got.text; // (lane m-hard-survivors-writer-faults, design/jest-test-form.md)
     if (observedForm === null) return { ...refusal, reason: `${refusal.reason}; no observed test: ${jestTestForm(at.file).why}, and its text keeps an import or export statement` };
     return withAbsent(candidate, { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
@@ -3738,7 +3782,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       const unsetLines = broken('env-unset-at-load') ? '' : [...new Set(cs.flatMap((c) => c.envUnset ?? []))].sort().map((n) => `// ran with ${n} unset, as the repository's test configuration leaves it\n`).join(''); // (design/program-facts.md) the evidence names each variable read unset
       const whole0 = (header ? `${header.line}\n` : '') + unsetLines + body, whole = renderEntry ? renderedText(whole0, place.importFrom, renderEntry, dialect) : whole0; // (m-hard-ask, design/component-render.md)
       const esm = dialect === 'jest' ? esmJestText(whole, place.file) : whole; // (m-hard-ask, design/jest-module-kind.md)
-      if (esm === null) throw new Error(jestTestForm(place.file).cjs ? `no CommonJS form of the jest test: ${jestTestForm(place.file).why}, and the text keeps an import or export statement` : `no ES module form of the jest test: jest runs ${path.basename(place.file)} as an ES module (${jestModuleKind(place.file).why}) and the text needs require or a virtual module mock`); // (m-hard-ask, design/jest-module-kind.md)
+      if (esm === null) throw new Error(jestTestForm(place.file).unread ? `no jest test: ${jestTestForm(place.file).why}` : jestTestForm(place.file).cjs ? `no CommonJS form of the jest test: ${jestTestForm(place.file).why}, and the text keeps an import or export statement` : `no ES module form of the jest test: jest runs ${path.basename(place.file)} as an ES module (${jestModuleKind(place.file).why}) and the text needs require or a virtual module mock`); // (m-hard-ask, design/jest-module-kind.md)
       const text = untypedText(esm, place.file, dialect === 'jest' && tsJestAt(candidate)); // (lane hs-test-environment) the environment's docblock first; (lane p-runner-fail) untypedText
       return { text, stubs, respec, callers, isAsync, names: names.map((n) => `${title} > ${n}`), asserts, cases: cs, ...(() => { const got = new Set([...classImports.values()].flatMap((m) => [...m.values()])), unnamed = (scope?.unnamed ?? []).filter((n) => !got.has(n)).sort(); return unnamed.length || classImports.size ? { valueKinds: { imported: [...classImports].flatMap(([at, m]) => [...m.values()].map((n) => `${n} from ${at}`)).sort(), ...(unnamed.length ? { unnamed, why: "value's class not nameable from the test" } : {}) } } : {}; })(), /* a class named in one case and imported in another counts as imported */ location: scope && (scope.restated || scope.unplaced.length) ? { restated: scope.restated, ...(scope.unplaced.length ? { unplaced: scope.unplaced } : {}) } : null };
     });
@@ -3903,9 +3947,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // (lane hs-survivor-search) each surviving mutant searched for a case that tells it apart (survivorSearch): the case
   // drawn again with a move, through the caller it came by or the unit's own run; joined to the usable cases
   const loadKey = (c) => (c.loads && c.load?.answers?.length && !broken('w9do-load-answers') ? JSON.stringify(c.load.answers) : '');
-  const rerun = async (c, recipe) => (c.via && !c.via.member ? (await drawCaller?.(c.via.name, recipe))?.cases?.[0] ?? null : !c.via && searchOwn && !searchOwn.member ? (await searchOwn.run(recipe))?.case ?? null : null);
+  const memberSearched = !!searchOwn?.member && !broken('member-survivor-search'); // (m-hard-ask, design/member-survivor-search.md)
+  const rerun = async (c, recipe) => (c.via && !c.via.member ? (await drawCaller?.(c.via.name, recipe))?.cases?.[0] ?? null : !c.via && searchOwn && !searchOwn.member ? (await searchOwn.run(recipe))?.case ?? null : !c.via && memberSearched && c.receiver ? (await searchOwn.run(recipe))?.case ?? null : null);
   const prepare = (c) => { c.runner = runnerSurface ?? (c.world ? runnerSurfaceOf(candidate) : null); c.drives = runnerDrives(c.drives, { trace: c.world?.trace, answers: c.world?.answers, outcome: c.outcome }, c.runner); };
-  const told = !scripted && !own ? await timedStage('survivor-search', () => survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad: (c) => loadKey(c) === loadKey(usable[0]), replay: replayOf, searchOwn, listed, at })) : null; // (lane hs-literal-redraw) a literal case by its test's run
+  const told = !scripted && (!own || memberSearched) ? await timedStage('survivor-search', () => survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad: (c) => loadKey(c) === loadKey(usable[0]), replay: replayOf, searchOwn, listed, at })) : null; // (lane hs-literal-redraw) a literal case by its test's run
   if (told) for (const c of told.cases) {
     usable.push(c);
     if (behaviourRecord) addInput(behaviourRecord, { i: c.i, family: 'search', step: c.step ?? null, args: c.args ?? null, receiver: null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: !!c.world, search: c.search });
@@ -4089,6 +4134,47 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       if (droppedCases.length) record.droppedCases = droppedCases;
     }
     if (dropped.length) Object.assign(record, { dropped, unprintable }); // (lane hs-writer-partial) the kept cases no source prints, each with its reason; the usable ones it refused
+    // (m-hard-ask, design/module-reader.md) M3: a unit that returns nothing, called directly, whose kept cases leave planted
+    // changes alive: an export of its own module that takes no argument is its READER where a draw shows the reader's
+    // outcome after the unit's call differs from its outcome on a fresh load without the call; the reader never asks the
+    // world and gives the same outcome twice. Each such case is written as its own fresh load (vi.resetModules, the import
+    // again), the unit called with the case's own printed inputs, then the reader's outcome asserted; the planted changes
+    // are tried through the same two calls, and one the reader cannot see stays a survivor. The whole text is checked again
+    // under lean's runner model; a check that does not pass every case leaves the record as it was.
+    // LEAN_BREAK=module-reader: no reader is sought, as before
+    const resetRow = runnerRow(dialect); // (m-hard-ask) the runner's row says whether a test file resets the module registry for an ES import
+    if (!broken('module-reader') && checking && !!resetRow?.moduleReset && !own && !scripted && !through && !built.callers && record.check?.passed === record.check?.selected && kept.length && kept.every((c) => !c.via && !c.receiver && !c.script && Object.hasOwn(c.outcome ?? {}, 'returned') && (c.outcome.returned === undefined || JSON.stringify(c.outcome.returned) === '{"$undefined":true}')) && (kills?.planted ?? []).some((m) => m.killer === null && m.virtual)) {
+      const opts = { spec, seed, ms, load, handedParams };
+      let names = []; try { const env0 = Environment.writer(seed, 0); const l0 = await load(candidate, env0, {}); names = Object.keys(l0.exports ?? {}).filter((k) => k !== binding && k !== unit && typeof l0.exports[k] === 'function' && l0.exports[k].length === 0).sort(); } catch { names = []; }
+      const tries = [];
+      for (const reader of names.slice(0, 4)) {
+        const rows = [];
+        for (const c of kept.slice(0, 3)) {
+          const args = (c.args ?? []).map((x) => x); if (!readerPlain(args)) continue;
+          const a1 = await readerRun(candidate, c, reader, opts), a2 = await readerRun(candidate, c, reader, opts), b = await readerRun(candidate, c, reader, { ...opts, alone: true });
+          if (a1.load || a2.load || b.load || a1.asked || a2.asked || b.asked) { rows.length = 0; tries.push({ reader, not: a1.asked || b.asked ? 'it asks the world' : a1.load || b.load || a2.load }); break; }
+          if (JSON.stringify(a1.out) !== JSON.stringify(a2.out) || !Object.hasOwn(a1.out, 'returned') || !readerPlain(a1.out.returned)) continue; // twice alike, a value the test can state
+          if (JSON.stringify(a1.out) !== JSON.stringify(b.out)) rows.push({ c, args, after: a1.out.returned });
+        }
+        if (!rows.length) { if (!tries.some((x) => x.reader === reader)) tries.push({ reader, not: 'its outcome does not follow the write' }); continue; }
+        const told = [];
+        for (const m of kills.planted) {
+          if (m.killer !== null || !m.virtual) continue;
+          for (const r of rows) { const x = await readerRun(m.virtual, r.c, reader, opts); if (x.load || JSON.stringify(x.out) !== JSON.stringify({ returned: r.after })) { told.push(m); break; } }
+        }
+        const api = resetRow.mockObject, apiModule = resetRow.globalsModule.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const head = new RegExp(`import \\{([^}]*)\\} from ['"]${apiModule}['"];`).exec(record.text);
+        let text = head && !new RegExp(`\\b${api}\\b`).test(head[1]) ? record.text.replace(head[0], head[0].replace('{', `{ ${api},`)) : record.text;
+        text += ['', `describe(${JSON.stringify(`${unit} through ${reader}`)}, () => {`, ...rows.map((r, k) => [`  it(${JSON.stringify(`${unit}(${r.args.map((x) => JSON.stringify(x)).join(', ')}) then ${reader}() #${k + 1}`)}, async () => {`, `    ${api}.${resetRow.moduleReset}();`, `    const m = await import('${place.importFrom}');`, `    await m.${binding}(${r.args.map((x) => JSON.stringify(x)).join(', ')});`, `    expect(await m.${reader}()).toEqual(${JSON.stringify(r.after)});`, '  });'].join('\n')), '});', ''].join('\n');
+        const r2 = await checkOf({ ...built, text });
+        if (r2.s.selected !== kept.length + rows.length || r2.s.passed !== r2.s.selected || r2.s.world) { tries.push({ reader, not: `the text through it does not pass lean's runner model (selected ${r2.s.selected}, passed ${r2.s.passed})` }); continue; }
+        record.text = text; record.check = r2.s; record.cases = (record.cases ?? kept.length) + rows.length;
+        record.throughReader = { reader, cases: rows.length, killed: told.length, claim: `the module's state the unit writes, asserted through ${reader}` };
+        if (record.mutants) record.mutants = { ...record.mutants, killed: (record.mutants.killed ?? 0) + told.length };
+        break;
+      }
+      if (!record.throughReader && tries.length) record.throughReader = { reader: null, tried: tries.slice(0, 4) };
+    }
     return record;
   }
 }

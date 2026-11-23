@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { z3Binary } from '../solve/z3.mjs';
 import { broken } from '../break.mjs'; // step-cache-sweep's switch
+import { VERDICT_KEY_NAMES } from '../exec/run-settings.mjs'; // (lane m-merge-lean-key-names) the names file's keyed names
 import { dafnyWallCapMs } from './pool.mjs'; // `dafny --version` runs no solver: spawnSync's own timeout kills all it started
 
 export const CACHE_DIR = process.env.LEAN_STEP_CACHE_DIR || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'lean', 'steps');
@@ -32,13 +33,13 @@ export function producerHash(root, kind = 'all') {
   if (producers.has(kind)) return producers.get(kind);
   const files = [];
   const skip = new Set(['tests', 'design', 'audit', 'vendor', 'node_modules', '.lean']);
-  const walk = (dir) => { if (!fs.existsSync(dir)) return; for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) { if (!skip.has(e.name)) walk(p); } else if (/\.(mjs|json|py|d\.ts)$/.test(e.name)) files.push(p); } };
+  const walk = (dir) => { if (!fs.existsSync(dir)) return; for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) { if (!skip.has(e.name) && !e.name.startsWith('.')) walk(p); } else if (/\.(mjs|json|py|d\.ts)$/.test(e.name)) files.push(p); } };
   const ts = path.join(root, 'langs/ts');
   const top = () => { for (const e of fs.readdirSync(ts, { withFileTypes: true })) if (e.isFile() && /\.(mjs|json|d\.ts)$/.test(e.name) && !/^(census|census-env|pr|lower)\.mjs$/.test(e.name)) files.push(path.join(ts, e.name)); }; // the shared readers (common, patch, handlers, readings, ...)
   if (kind === 'exec' || kind === 'all') { walk(path.join(ts, 'exec')); top(); }
   if (kind === 'translate' || kind === 'all') { walk(path.join(ts, 'translate')); walk(path.join(ts, 'lint')); top(); files.push(path.join(ts, 'lower.mjs')); }
   if (kind === 'spec' || kind === 'all') walk(path.join(root, 'spec'));
-  if (kind === 'all') for (const d of fs.readdirSync(ts, { withFileTypes: true })) if (d.isDirectory() && !skip.has(d.name) && !['exec', 'translate', 'lint'].includes(d.name)) walk(path.join(ts, d.name));
+  if (kind === 'all') for (const d of fs.readdirSync(ts, { withFileTypes: true })) if (d.isDirectory() && !skip.has(d.name) && !d.name.startsWith('.') && !['exec', 'translate', 'lint'].includes(d.name)) walk(path.join(ts, d.name));
   const tsLib = path.join(ts, 'vendor/typescript/lib/typescript.js'); if (fs.existsSync(tsLib)) files.push(tsLib);
   const h = createHash('sha256');
   for (const f of [...new Set(files)].sort()) if (fs.existsSync(f)) h.update(path.relative(root, f)).update('\0').update(fs.readFileSync(f)).update('\0');
@@ -110,6 +111,7 @@ export const ROW_SETTINGS = [
   ...PRODUCER_SWITCHES, // keyed as before, in `inherited`
   // the modes of the run: the fakes, the network, the reach families, the world, the tiers and readings on or off
   'LEAN_FAKES', 'LEAN_NET', 'LEAN_REACH', 'LEAN_WORLD', 'LEAN_CHANGED', 'LEAN_ADDED_SOURCES', 'LEAN_LATE_SKIP', 'LEAN_NEW_UNIT_OBSERVE',
+  'LEAN_COMPONENT_MODULES', 'LEAN_STYLE_TEST_FAULT', // (m-hard-ask, design/style-child.md) the stylesheet child's compiler folder, and its test's injected spin: both change a style row
   'LEAN_WITNESS_KEEP_UNREPLAYABLE', 'LEAN_FAITHFUL_STRICT', 'LEAN_FP_CROSS', 'LEAN_PIN', 'LEAN_INSTALLED_PACKAGES', 'LEAN_RECORD_CPU',
   'LEAN_COMPILED_GRAPH_VERIFY', 'LEAN_REAL_ATTEMPT', 'LEAN_PROVISIONAL_VARIANT', 'LEAN_CONFORMANCE', 'LEAN_PAIRS',
   // the tables and stores a step reads by name
@@ -120,10 +122,13 @@ export const ROW_SETTINGS = [
   'TZ', 'LC_ALL', 'LANG', 'NODE_OPTIONS',
   // a fault a test injects
   'LEAN_LEDGER_TEST_FAULT', 'LEAN_WORKER_CRASH_TEST', 'LEAN_TEST_INJECT', 'LEAN_HELD_TEST',
+  // (22 Nov) the injected clocks and stops of the tests: the counted test clock (ci/group-clock.mjs), the injected cut
+  // (exec/run.mjs injectedCut), the injected phase stop (exec/run.mjs), the supervisor's stall window (pr.mjs)
+  'LEAN_TEST_CLOCK', 'LEAN_TEST_CLOCK_CUT', 'LEAN_PHASE_KEEPS_TEST', 'LEAN_STALL_SECONDS',
 ];
 export const NOT_ROW_SETTINGS = {
   LEAN_BREAK_TRACE: 'a file the consulted switches are written to', LEAN_MEM_TRACE: 'a memory measuring aid', LEAN_MEM_TRACE_EVERY: 'a memory measuring aid',
-  LEAN_MEM_PROBE: 'a memory measuring aid', LEAN_MEM_SNAPSHOT: 'a heap snapshot file', LEAN_PHASE_CLOCK: 'a phase timing aid', LEAN_UNIT_TRACE: 'a per-unit trace aid',
+  LEAN_MEASURE_RECIPES: 'a measuring aid: each input\'s argument recipes appended to a file (design/one-argument.md: it changes no verdict)', LEAN_MEM_PROBE: 'a memory measuring aid', LEAN_MEM_SNAPSHOT: 'a heap snapshot file', LEAN_PHASE_CLOCK: 'a phase timing aid', LEAN_UNIT_TRACE: 'a per-unit trace aid',
   LEAN_UNIT_TRACE_DIR: 'the per-unit trace folder', LEAN_RUNNER_DEBUG: 'debug lines on stderr', LEAN_RUNNER_DEBUG_SECONDS: 'debug lines on stderr', LEAN_HUNK_DEBUG: 'debug lines on stderr',
   LEAN_SEARCH_LOG: 'debug lines on stderr', LEAN_CONFORMANCE_DEBUG: 'debug lines on stderr',
   LEAN_CACHE_DIR: 'where the lowering cache is (keyed by its own content)', LEAN_CACHE: 'the lowering cache on or off (keyed by its own content)',
@@ -141,7 +146,10 @@ export const NOT_ROW_SETTINGS = {
 // process's own; a node change can change rows. Under LEAN_STEP_CACHE_SETTINGS=off: not keyed, as before
 let pathNode = null;
 const nodeVersionOf = (cmd) => (process.env.LEAN_STEP_CACHE_SETTINGS === 'off' ? null : cmd === process.execPath ? process.version : cmd === 'node' ? (pathNode ??= (spawnSync('node', ['--version'], { encoding: 'utf8', timeout: 20000 }).stdout ?? '').trim() || 'node version unknown') : null);
-const settingsKeyed = () => (process.env.LEAN_STEP_CACHE_SETTINGS === 'off' ? {} : Object.fromEntries(ROW_SETTINGS.filter((k) => !PRODUCER_SWITCHES.includes(k) && process.env[k] !== undefined && process.env[k] !== '').sort().map((k) => [k, process.env[k]])));
+// (lane m-merge-lean-key-names, the lead's ruling of 23 Nov) the names ROW_SETTINGS lists and every keyed name of
+// exec/env-names.json (VERDICT_KEY_NAMES), once each: a changesVerdict name never stays out because no list names it
+export const KEYED_SETTINGS = () => [...new Set([...ROW_SETTINGS, ...(broken('key-names') ? [] : VERDICT_KEY_NAMES)])];
+const settingsKeyed = () => (process.env.LEAN_STEP_CACHE_SETTINGS === 'off' ? {} : Object.fromEntries(KEYED_SETTINGS().filter((k) => !PRODUCER_SWITCHES.includes(k) && process.env[k] !== undefined && process.env[k] !== '').sort().map((k) => [k, process.env[k]])));
 const answerEnv = () => Object.fromEntries(ANSWER_ENV.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
 function lookup(cmd, args, { root, files = [], outs = [], env = null, normalise = [] }) {
   const norm = (s) => normalise.reduce((t, [from, to]) => (from ? t.split(from).join(to) : t), String(s));

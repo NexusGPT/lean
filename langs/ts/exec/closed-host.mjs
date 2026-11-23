@@ -22,9 +22,12 @@ export function hostRealmClosed() { try { Function('return 0'); return false; } 
 export const closedFlags = () => (broken(OPEN_SWITCH) ? [] : [CLOSE_FLAG]);
 const FORWARDED = ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGQUIT'];
 export const restarts = { count: 0 }; // (tests) the second starts this process made
-// resolves true when this process is to run the entry itself; else it starts the closed program and never resolves
-export function startClosed() {
-  if (broken(OPEN_SWITCH) || hostRealmClosed()) return Promise.resolve(true);
+// resolves true when this process is to run the entry itself; else it starts the closed program and never resolves.
+// (the repair of 22 Nov) `runsCode: false`: an entry whose run executes no code under check (pr.mjs --preview: no lane,
+// no worker, no sandbox, only git) has no realm to close and starts no second process: its contract is that it starts
+// none (tests/fixtures/pr-intake/preview-audit.mjs)
+export function startClosed({ runsCode = true } = {}) {
+  if (broken(OPEN_SWITCH) || hostRealmClosed() || !runsCode) return Promise.resolve(true);
   restarts.count++;
   return new Promise(() => {
     const child = spawn(process.execPath, [...process.execArgv, CLOSE_FLAG, process.argv[1], ...process.argv.slice(2)], { stdio: 'inherit', env: process.env, cwd: process.cwd() });

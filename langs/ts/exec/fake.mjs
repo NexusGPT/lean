@@ -428,6 +428,7 @@ export class Environment {
   // the witness record's events (record.mjs sees every operation on a fake)
   compute(op, path, args) {
     if (isRendering()) return; // (lane hs-render-requests)
+    this.worldOpCount = (this.worldOpCount ?? 0) + 1; // (lane m-merge-lean) every call into lean's world counts: a load's own throw is told from one that met the world (exec/run.mjs loadInner)
     (this.computed ??= []).push(withSite({ op, path, args: args ?? [] }, this.siteState?.current?.site));
     if (this.computed.length > 20000) throw new BudgetError('more than 20000 computed operations');
   }
@@ -435,6 +436,7 @@ export class Environment {
     pastDeadline(this);
     if (QUIET_PATHS.size && typeof path === 'string') for (const q of QUIET_PATHS) if (path === q || path.startsWith(`${q}.`) || path.startsWith(`${q}(`) || path.startsWith(`${q}[`) || path.startsWith(`${q}#`)) { QUIET_USED.add(q.replace(/^module:(?:node:)?/, '')); break; } // (m-hard-ask, the lead's (iii)) a use of a member read quietly
     if (isRendering()) return; // (lane hs-render-requests) a render's own reach into a fake is no request
+    this.worldOpCount = (this.worldOpCount ?? 0) + 1; // (lane m-merge-lean) every call into lean's world counts: a load's own throw is told from one that met the world (exec/run.mjs loadInner)
     // (m-hard-ask) a request that starts, signals or ends a process is never the linker's quiet read, even inside an
     // installed package's own load: the act rule (new-test.mjs PROCESS_ACT) reads it in the load record
     const act = typeof path === 'string' && ACT_PATH.test(path) && !broken('real-act-recorded');
@@ -1246,7 +1248,9 @@ const LEAN_DIR = (() => { try { return path.dirname(path.dirname(fileURLToPath(i
 // specifier read from the file's own import of the name (called.mjs keeps the source text): "the test configuration's stand-in for <spec>
 // has no export <name>: <file>". Under LEAN_BREAK=thrown-record with the rest of the record
 const standInOf = (at) => {
-  const m = /(?:\(0 , )?([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)\)? is not a (?:function|constructor)/.exec(String(at?.message ?? '')); if (!m || !at.file) return null;
+  // (lane m-hard-survivors-one-argument-fix) since read parity the message is the program's callee text: the binding before the
+  // name is optional (`setLogger is not a function`). LEAN_BREAK=thrown-record-callee-text: the emitted member form only, as before
+  const m = (broken('thrown-record-callee-text') ? /(?:\(0 , )?([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)\)? is not a (?:function|constructor)/ : /(?:\(0 , )?(?:([A-Za-z_$][\w$]*)\.)?([A-Za-z_$][\w$]*)\)? is not a (?:function|constructor)/).exec(String(at?.message ?? '')); if (!m || !at.file) return null;
   const src = compiledSource(path.isAbsolute(at.file) ? at.file : path.resolve(at.file)); if (!src) return null;
   let spec = null; // the import that binds the name: `import { name } from 'spec'` (or `name as x`), else a namespace import compiled to the binding
   for (const im of src.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g)) if (im[1].split(',').some((x) => x.trim().split(/\s+as\s+/)[0].trim() === m[2])) { spec = im[2]; break; }

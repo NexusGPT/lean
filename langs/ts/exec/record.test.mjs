@@ -93,8 +93,9 @@ test('lane-A-refused PR rows retain the bounded lane B certificate', async () =>
   const git = (...args) => { const r = spawnSync('git', ['-C', d, ...args], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
   try {
     git('init'); git('config', 'user.name', 'test'); git('config', 'user.email', 'test@example.invalid');
-    fs.writeFileSync(path.join(d, 'a.ts'), 'export function f(x: number) { var y = x; return y; }'); git('add', '.'); git('commit', '-m', 'before');
-    fs.writeFileSync(path.join(d, 'a.ts'), 'export function f(x: number) { var y = x; return y * 1; }');
+    // (22 Nov) lane A proves `var` since 5db629c602/c4e8fde535: the refused construct is the `arguments` object
+    fs.writeFileSync(path.join(d, 'a.ts'), 'export function f(x: number) { return x + (arguments as any).length; }'); git('add', '.'); git('commit', '-m', 'before');
+    fs.writeFileSync(path.join(d, 'a.ts'), 'export function f(x: number) { return x + (arguments as any).length * 1; }');
     const r = (await prReport({ repo: d, base: 'HEAD', project: false, n: 3, dafnySeconds: 1, fresh: true })).find(r => r.unit === 'f');
     assert.match(r.coverage, /^refused:/); assert.equal(r.laneB, 'PASS-bounded');
     assert.equal(r.certificate?.lanes.B.record.schema, 'witness-record/v2');

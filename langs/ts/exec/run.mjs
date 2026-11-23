@@ -21,7 +21,7 @@ import { types as utilTypes } from 'node:util'; // (lane m-hard-survivors-class-
 import { selfPath, pathOfFrame, urlOfPath, pathOfUrl, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { startClosed, closedFlags } from './closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
 import { budgetStopOf } from './budget-stops.mjs'; // (m-hard-ask, design/budget-input.md) every budget stop lean raises
-import { realmStart, realmGuard, realmEnd, realmRebase } from './realm-guard.mjs'; // (m-hard-ask, design/realm-guard.md) taken before any code under check runs
+import { realmStart, realmGuard, realmGive, realmEnd, realmRebase, realmChangedNow } from './realm-guard.mjs'; // (m-hard-ask, design/realm-guard.md) taken before any code under check runs
 import { RUN_SETTINGS, settingsOn } from './run-settings.mjs'; // (m-hard-ask, design/run-settings.md) // (lane m-world-restate, design/file-url.md)
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt
 import fs from 'node:fs';
@@ -1358,33 +1358,63 @@ export function sandbox(env, root) {
   env.siteState.cf = (file, name) => !env.loading && !cellSeen.has(`${file}\0${name}`);
   env.siteState.ca = (file, name, v) => { cellSeen.add(`${file}\0${name}`); return env.cell(`cell:${path.relative(root || path.dirname(file), nameOf(file))}.${name}`, v); };
   env.siteState.cw = (file, name) => { if (!env.loading) cellSeen.add(`${file}\0${name}`); };
-  env.siteState.ml = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetHeld(v)); } return v; };
+  // (m-hard-ask, design/new-unit-starts.md "per site", the repair of 22 Nov) while a new unit's draw records its meets
+  // (meetOnly: its keyed reads and lookups only), a site outside that set holds nothing at all, and a site in it holds at
+  // most SITE_MEET_HOLDS values in one call: what one call records is bounded per site, never by the passes of a loop
+  // (tests/verdict-first.mjs: a loop of 1,000,000 passes held a value at each compare on each pass, about two million
+  // holds, and its first call ran past the call's CPU bound). The site's key string is made once per site (siteKey).
+  // meetHolds counts the holds of the call (the record's bound.meetHolds). LEAN_BREAK=meet-site-bound: as before
+  // Each site has one record (siteOf: its key, whether the draw's meetOnly holds it, its holds in this call, stamped by
+  // the call S.meetCall), so a pass of a loop does one lookup and builds nothing.
+  const siteBound = !broken('meet-site-bound');
+  const holdOn = (S, r) => {
+    if (S.meetOnly && siteBound) {
+      if (r.onlyOf !== S.meetOnly) { r.onlyOf = S.meetOnly; r.only = S.meetOnly.has(r.key); }
+      if (!r.only) return false;
+      if (r.call !== S.meetCall) { r.call = S.meetCall; r.tries = 0; }
+      if (r.tries >= SITE_MEET_HOLDS) return false;
+      r.tries++;
+    }
+    S.meetHolds = (S.meetHolds ?? 0) + 1; return true;
+  };
+  // (the repair of 23 Nov) while meetOnly is set (a new unit's draw: its keyed reads and lookups only, the sites mx and mt
+  // hold), a compare's site (ml) and a switch's (ms) are never recorded: they return at once, no lookup at all, and the
+  // compare's second probe (m) finds nothing held unless a keyed read or a lookup held one in this call
+  env.siteState.ml = (file, k, v) => { const S = env.siteState; if (S.meets) { if (S.meetOnly && siteBound) return v; const r = siteOf(file, k); if (!holdOn(S, r)) return v; const st = (S.meetHeld ??= new Map()); if (!st.has(r.key)) st.set(r.key, []); st.get(r.key).push(meetHeld(v)); } return v; };
   // (lane hs-planted-reach, design/hs-planted-reach.md) a switch (search.mjs meetTable 'switch'): the discriminant held
   // (`ms`), each case's value it is compared with recorded against it (`mc`) as an equality's right side is; both back unchanged
-  env.siteState.ms = (file, k, v) => { if (env.siteState.meets) (env.siteState.switchHeld ??= new Map()).set(`${file}:${k}`, meetHeld(v)); return v; };
-  env.siteState.mc = (file, k, v) => { const held = env.siteState.switchHeld?.get(`${file}:${k}`), ms = env.siteState.meets; if (held && ms && ms.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) ms.push(pair); } return v; };
-  env.siteState.mx = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(keyedHeld(v)); } return v; }; // (q-unreached, design/keyed-reads.md) a keyed read's table (search.mjs meetTable 'keyed')
-  env.siteState.mt = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`; const st = (env.siteState.meetHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(meetReceiver(v)); } return v; }; // a lookup's receiver (search.mjs meetReceiver, lane w9di): a string is held as text
-  env.siteState.mi = (file, k, v, C) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = ctorPairOf(v, C); if (pair && !ms.some((x) => x.cls === pair.cls && x.at === pair.at)) ms.push(pair); } return v; }; // (lane m-hard-ask-shape-gaps) a constructor identity's receiver, back unchanged
-  env.siteState.mr = (file, k, v, C) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = classPairOf(v, C); if (pair && !ms.some((x) => x.cls === pair.cls && x.at === pair.at)) ms.push(pair); } }; // (lane m-reach, design/m-reach-class-meets.md) a class test's two sides
-  env.siteState.mz = (file, k, v) => { const ms = env.siteState.meets; if (ms && ms.length < 64) { const pair = absorbPairOf(v); if (pair && !ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === 1 && x.bs[0] === 0)) ms.push(pair); } return v; }; // an operand of a flag or product compared with 0 (search.mjs meetTable 'absorb')
+  env.siteState.ms = (file, k, v) => { const S = env.siteState; if (S.meets) { if (S.meetOnly && siteBound) return v; const r = siteOf(file, k); if (holdOn(S, r)) (S.switchHeld ??= new Map()).set(r.key, meetHeld(v)); } return v; };
+  env.siteState.mc = (file, k, v) => { const held = env.siteState.switchHeld?.get(siteOf(file, k).key), ms = env.siteState.meets; if (held && ms && ms.length < 64) { const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) ms.push(pair); } return v; };
+  env.siteState.mx = (file, k, v) => { const S = env.siteState; if (S.meets) { const r = siteOf(file, k); if (!holdOn(S, r)) return v; const st = (S.meetHeld ??= new Map()); if (!st.has(r.key)) st.set(r.key, []); st.get(r.key).push(keyedHeld(v)); } return v; }; // (q-unreached, design/keyed-reads.md) a keyed read's table (search.mjs meetTable 'keyed')
+  env.siteState.mt = (file, k, v) => { const S = env.siteState; if (S.meets) { const r = siteOf(file, k); if (!holdOn(S, r)) return v; const st = (S.meetHeld ??= new Map()); if (!st.has(r.key)) st.set(r.key, []); st.get(r.key).push(meetReceiver(v)); } return v; }; // a lookup's receiver (search.mjs meetReceiver, lane w9di): a string is held as text
+  // (the repair of 23 Nov, design/new-unit-starts.md) while meetOnly is set, the recorders below (a constructor's or a
+  // class test's receiver, an absorbed value, a flag test, an emptiness test, a held object, an order compare) record
+  // nothing and return at once, as the design states: only the draw's keyed reads and lookups record. Before, an order
+  // compare in a loop's own condition held a value and built two keys on every pass
+  const quietMeets = () => !!env.siteState.meetOnly && siteBound;
+  env.siteState.mi = (file, k, v, C) => { const ms = env.siteState.meets; if (ms && ms.length < 64 && !quietMeets()) { const pair = ctorPairOf(v, C); if (pair && !ms.some((x) => x.cls === pair.cls && x.at === pair.at)) ms.push(pair); } return v; }; // (lane m-hard-ask-shape-gaps) a constructor identity's receiver, back unchanged
+  env.siteState.mr = (file, k, v, C) => { const ms = env.siteState.meets; if (ms && ms.length < 64 && !quietMeets()) { const pair = classPairOf(v, C); if (pair && !ms.some((x) => x.cls === pair.cls && x.at === pair.at)) ms.push(pair); } }; // (lane m-reach, design/m-reach-class-meets.md) a class test's two sides
+  env.siteState.mz = (file, k, v) => { const ms = env.siteState.meets; if (ms && ms.length < 64 && !quietMeets()) { const pair = absorbPairOf(v); if (pair && !ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === 1 && x.bs[0] === 0)) ms.push(pair); } return v; }; // an operand of a flag or product compared with 0 (search.mjs meetTable 'absorb')
   // (p-reach-guards, design/flag-meets.md) a flag test (search.mjs meetTable 'flag'): its left held (`fl`), its right
   // with it (`fr`), its result recorded against both (`fe`, flagPairsOf); every value back unchanged, nothing coerced here
-  env.siteState.fl = (file, k, v) => { if (env.siteState.meets) (env.siteState.flagHeld ??= []).push({ key: `${file}:${k}`, l: v }); return v; };
+  const held1 = () => { env.siteState.meetHolds = (env.siteState.meetHolds ?? 0) + 1; }; // a value one of these recorders held (the record's bound.meetHolds counts it with the meet probes')
+  env.siteState.fl = (file, k, v) => { if (env.siteState.meets && !quietMeets()) held1(), (env.siteState.flagHeld ??= []).push({ key: `${file}:${k}`, l: v }); return v; };
   env.siteState.fr = (file, k, v) => { const st = env.siteState.flagHeld, top = st?.[st.length - 1]; if (top && top.key === `${file}:${k}` && !('r' in top)) top.r = v; return v; };
   env.siteState.fe = (file, k, v) => { const S = env.siteState, st = S.flagHeld, key = `${file}:${k}`; if (!st?.length) return v; let i = st.length - 1; while (i >= 0 && st[i].key !== key) i--; if (i < 0) return v; const h = st[i]; st.length = i; if ('r' in h && S.meets && !S.meetOnly && S.meets.length < 64) for (const pair of flagPairsOf(h.l, h.r, v, (S.flagAll ??= new Map()))) if (!S.meets.some((x) => x.flag && Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, j) => Object.is(b, pair.bs[j])))) S.meets.push(pair); return v; };
-  env.siteState.mo = (file, k, v) => { const es = env.siteState.meets && (env.siteState.empties ??= []); if (es) { if (v === null || v === undefined) env.siteState.absentLoops = (env.siteState.absentLoops ?? 0) + 1; else if (es.length < 8 && Array.isArray(v) && v.length === 0 && !es.includes(v)) es.push(v); } return v; }; // (lane hs-meet-callees) a for-of's collection (search.mjs meetTable 'loop'): an empty list kept by identity (inputPathsOf), an absent one counted
-  env.siteState.mk = (file, k, v, key) => { const hs = env.siteState.meets && (env.siteState.held ??= []); if (hs && hs.length < 16 && v && typeof v === 'object' && !v.__isFake && !hs.some((h) => h.o === v && h.k === key)) hs.push({ o: v, k: key }); return v; }; // (lane hs-meet-callees) the receiver of an argument `o.k` (search.mjs meetTable 'held')
+  env.siteState.mo = (file, k, v) => { const es = env.siteState.meets && !quietMeets() && (env.siteState.empties ??= []); if (es) { if (v === null || v === undefined) env.siteState.absentLoops = (env.siteState.absentLoops ?? 0) + 1; else if (es.length < 8 && Array.isArray(v) && v.length === 0 && !es.includes(v)) es.push(v); } return v; }; // (lane hs-meet-callees) a for-of's collection (search.mjs meetTable 'loop'): an empty list kept by identity (inputPathsOf), an absent one counted
+  env.siteState.mk = (file, k, v, key) => { const hs = env.siteState.meets && !quietMeets() && (env.siteState.held ??= []); if (hs && hs.length < 16 && v && typeof v === 'object' && !v.__isFake && !hs.some((h) => h.o === v && h.k === key)) hs.push({ o: v, k: key }); return v; }; // (lane hs-meet-callees) the receiver of an argument `o.k` (search.mjs meetTable 'held')
   // (lane hs-meet-kinds, design/hs-meet-kinds.md) an order compare (search.mjs meetTable 'bound'): its operands with their
   // signs in L - R (`ro`), then its left (`rl`) and its right (`rr`), each value back unchanged; the boundary's pairs
   // (search.mjs boundaryPairsOf) join the run's meets
-  env.siteState.ro = (file, k, sign, v) => { if (env.siteState.meets) { const b = (env.siteState.boundOps ??= new Map()), key = `${file}:${k}`; if (!b.has(key)) b.set(key, []); const xs = b.get(key); if (xs.length < 8) xs.push({ v, sign }); } return v; };
-  env.siteState.rl = (file, k, v) => { if (env.siteState.meets) { const key = `${file}:${k}`, st = (env.siteState.boundHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(v); } return v; };
-  env.siteState.rr = (file, k, v) => { const S = env.siteState, key = `${file}:${k}`, held = S.boundHeld?.get(key), ops = S.boundOps?.get(key) ?? []; if (S.boundOps) S.boundOps.delete(key); if (held?.length && S.meets && !S.meetOnly && S.meets.length < 64) { const l = held.pop(); for (const pair of boundaryPairsOf(l, v, ops)) if (!S.meets.some((x) => Object.is(x.a, pair.a) && x.bound && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) S.meets.push(pair); } return v; };
+  env.siteState.ro = (file, k, sign, v) => { if (env.siteState.meets && !quietMeets()) { held1(); const b = (env.siteState.boundOps ??= new Map()), key = `${file}:${k}`; if (!b.has(key)) b.set(key, []); const xs = b.get(key); if (xs.length < 8) xs.push({ v, sign }); } return v; };
+  env.siteState.rl = (file, k, v) => { if (env.siteState.meets && !quietMeets()) { held1(); const key = `${file}:${k}`, st = (env.siteState.boundHeld ??= new Map()); if (!st.has(key)) st.set(key, []); st.get(key).push(v); } return v; };
+  env.siteState.rr = (file, k, v) => { if (quietMeets() && !env.siteState.boundHeld) return v; const S = env.siteState, key = `${file}:${k}`, held = S.boundHeld?.get(key), ops = S.boundOps?.get(key) ?? []; if (S.boundOps) S.boundOps.delete(key); if (held?.length && S.meets && !S.meetOnly && S.meets.length < 64) { const l = held.pop(); for (const pair of boundaryPairsOf(l, v, ops)) if (!S.meets.some((x) => Object.is(x.a, pair.a) && x.bound && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) S.meets.push(pair); } return v; };
   // (lane m-hard-ask-typeof-kind) a kind test's read (search.mjs meetMarks `kind`): a handle of another kind is met at its path (kindMeetOf); the value back unchanged
   env.siteState.mq = (file, k, v, tag) => { const S = env.siteState; if (S.meets && !S.meetOnly && S.meets.length < 64) { const p = kindMeetOf(v, tag); if (p && !S.meets.some((x) => x.kind === p.kind && x.at === p.at)) S.meets.push(p); } return v; };
-  env.siteState.m = (file, k, v) => { if (env.siteState.meets && !broken('new-read-keep')) (env.siteState.metSites ??= new Set()).add(`${file}:${k}`); // (lane m-hard-ask-next-gates) the compare sites this run read
-    const st = env.siteState.meetHeld?.get(`${file}:${k}`); const held = st?.pop(); if (held && env.siteState.meets && (!env.siteState.meetOnly || env.siteState.meetOnly.has(`${file}:${k}`)) && env.siteState.meets.length < 64) { // (m-hard-ask, design/new-unit-starts.md) a new unit's draw records only its keyed reads' and lookups' meets (meetOnly)
+  env.siteState.m = (file, k, v) => { const S0 = env.siteState; if (!S0.meets || (S0.meetOnly && siteBound && !S0.meetHeld)) return v; const r = siteOf(file, k);
+    if (S0.meetOnly && siteBound && r.onlyOf === S0.meetOnly && !r.only) { if (r.metCall !== S0.meetCall) { r.metCall = S0.meetCall; if (!broken('new-read-keep')) (S0.metSites ??= new Set()).add(r.key); } return v; } // a site the draw does not record: read once per call, nothing held to pop
+    if (!broken('new-read-keep')) (env.siteState.metSites ??= new Set()).add(r.key); // (lane m-hard-ask-next-gates) the compare sites this run read
+    const st = env.siteState.meetHeld?.get(r.key); const held = st?.pop(); if (held && env.siteState.meets && (!env.siteState.meetOnly || env.siteState.meetOnly.has(`${file}:${k}`)) && env.siteState.meets.length < 64) { // (m-hard-ask, design/new-unit-starts.md) a new unit's draw records only its keyed reads' and lookups' meets (meetOnly)
       const got = meetPairOf(held, v); for (const pair of !got ? [] : Array.isArray(got) ? got : [got]) if (!env.siteState.meets.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === pair.bs.length && x.bs.every((b, i) => Object.is(b, pair.bs[i])))) env.siteState.meets.push(pair); } return v; };
   // (lane hs-proposal-reach, design/hs-proposal-reach.md) a read site of a hunk proposal (hunk-proposals.mjs readMarks): where
   // lean made the value the read took, while the search lists its changes: a handle's own path (a world answer, a member
@@ -1451,7 +1481,7 @@ export function sandbox(env, root) {
     setTimeout: (fn, ms, ...a) => nodeTimer(env, env.arm('timeout', fn, ms, a), 'clearTimeout'), setInterval: (fn, ms, ...a) => nodeTimer(env, env.arm('interval', fn, ms, a), 'clearInterval'), setImmediate: (fn, ...a) => nodeTimer(env, env.arm('immediate', fn, 0, a), 'clearImmediate'),
     requestAnimationFrame: (fn) => env.arm('frame', fn, 16), requestIdleCallback: (fn) => env.arm('idle', fn, 1),
     clearTimeout: (id) => env.clearTimer(timerId(id), 'clearTimeout'), clearInterval: (id) => env.clearTimer(timerId(id), 'clearInterval'), clearImmediate: (id) => env.clearTimer(timerId(id), 'clearImmediate'), cancelAnimationFrame: (id) => env.clearTimer(id, 'cancelAnimationFrame'), cancelIdleCallback: (id) => env.clearTimer(id, 'cancelIdleCallback'), queueMicrotask: (fn) => Promise.resolve().then(fn),
-    Math: Object.assign(Object.create(Math), { random: () => { const v = (env.replayRng ?? env.rng)(); if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'call', path: 'Math.random', args: [], shown: { returns: v } }); return v; } }), // (lane w9al) the draw is entered among the world's answers (fake.mjs answerOf), never on the trace
+    Math: Object.assign(Object.create(Math), { random: () => { env.worldOpCount = (env.worldOpCount ?? 0) + 1; const v = (env.replayRng ?? env.rng)(); if (env.answers && !env.loading && !broken('new-test-world')) env.answers.push({ op: 'call', path: 'Math.random', args: [], shown: { returns: v } }); return v; } }), // (lane w9al) the draw is entered among the world's answers (fake.mjs answerOf), never on the trace
     Buffer: bufferDoors(env), JSON: P.JSON, Object, Array, String, Number: P.Number, Boolean, Map, Set, WeakMap: weakKinds.WeakMap, WeakSet: weakKinds.WeakSet, Symbol, Promise, RegExp: P.RegExp,
     Error: programConstructor(Error), TypeError: programConstructor(TypeError), RangeError: programConstructor(RangeError), SyntaxError: programConstructor(SyntaxError), ReferenceError: programConstructor(ReferenceError), EvalError: programConstructor(EvalError), URIError: programConstructor(URIError), AggregateError: programConstructor(AggregateError), // an error the unit makes is program-built (fake.mjs programConstructor); one the engine raises is observed by its class alone
     parseInt: P.parseInt, parseFloat: P.parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, encodeURI, decodeURI, URL, URLSearchParams, TextEncoder, TextDecoder, BigInt, Reflect: metadataReflect(env), Proxy, structuredClone,
@@ -1589,16 +1619,17 @@ export function sandbox(env, root) {
         return false;
       }
     };
-    const req = (spec) => {
+    const reqOf = (spec, o) => {
       const out = {};
       if (spec.startsWith('.') ) {
-        if (assetModule(spec)) return env.module(spec); // an asset, not code (or a component: lane hs-components): a fake module
+        if (assetModule(spec)) { o.world = 'asset'; return env.module(spec); } // an asset, not code (or a component: lane hs-components): a fake module
         const r = aliased(resolveRelative(abs, spec)); // (lane w9g11) a cycle back to the side's module reads the side's copy // (lane w9g11) a cycle back to the side's module reads the side's copy
-        if (r && /\.json$/i.test(r) && insideRoot(r)) { try { return JSON.parse(fs.readFileSync(r, 'utf8')); } catch { return env.module(spec); } } // a .json outside the root falls through to the fake below
+        if (r && /\.json$/i.test(r) && insideRoot(r)) { try { const j = JSON.parse(fs.readFileSync(r, 'utf8')); o.own = true; o.file = r; return j; } catch { return env.module(spec); } } // a .json outside the root falls through to the fake below
         if (r && !/\.json$/i.test(r) && insideRoot(r)) {
-          if (broken('relative-unloadable')) return load(r);
-          if (loadOrEnvironment(spec, r, out)) return loadedEdge(env, abs, r, out.exports);
-        }
+          if (broken('relative-unloadable')) { o.own = true; o.file = r; return load(r); }
+          if (loadOrEnvironment(spec, r, out)) { o.own = true; o.file = r; return loadedEdge(env, abs, r, out.exports); }
+          o.world = 'unloaded'; o.path = r; // (the lead, 23 Nov) a file of the tree that did not load in lean's world: a stand-in answers it
+        } else if (r && !insideRoot(r)) { o.world = 'outside'; o.path = r; } else if (!r) o.world = 'unresolved';
         return env.module(spec);
       }
       if (spec === 'react') return react;
@@ -1606,9 +1637,26 @@ export function sandbox(env, root) {
       const mapped = repositoryModule(abs, spec, insideRoot, env.environment); // the repository's own map (a `paths` alias, a package.json `imports` entry, the test configuration's alias) to a file of the repository is code, loaded like a relative import (exec/repo-map.mjs; lanes w9cp, w9cy)
       if (mapped?.reason) (env.repositoryRows ??= new Map()).set(`module:${spec}`, { module: spec, faked: mapped.reason });
       if (mapped?.file && mapped.via !== 'paths' && mapped.via !== 'imports') { env.environmentDid?.aliased.add(spec); testStandIns.set(spec, path.relative(root || path.dirname(mapped.file), mapped.file)); } // (lane m-hard-survivors) the stand-in's file, for the record // (lane w9cy) an alias the test configuration declares
-      if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) return loadedEdge(env, abs, aliased(mapped.file), out.exports); // (lane w9g11) an alias to the side's module reads the side's copy
+      if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) { o.own = true; o.file = aliased(mapped.file); return loadedEdge(env, abs, aliased(mapped.file), out.exports); } // (lane w9g11) an alias to the side's module reads the side's copy
+      if (mapped?.file && !o.own) { o.world = 'unloaded'; o.path = aliased(mapped.file); } // (the lead, 23 Nov) a mapped file of the tree that did not load
       heldEdge(env, abs, spec); // (lane m-tail-proof, design/run-held-standins.md) a bare specifier the environment answers: held
       return decoratedModule(env, spec) ?? env.module(spec); // packages, builtins, aliases that leave the package or resolve to nothing the tree holds: the environment (a package of the decorator table answers its listed exports by their rows)
+    };
+    // (lane m-merge-lean, the lead's ruling of 23 Nov) a module the world answers (a stand-in, a builtin's model, lean's
+    // react) is a call into lean's world; a file of the tree loaded as code, or its JSON, is not (its own requests count)
+    // (lane m-merge-lean, the lead's ruling of 23 Nov: the stated load difference) under env.loadSet (the warm load of a
+    // module unit's side) every module the load requires, at any depth, is noted once: a file of the tree by its path from
+    // the side's own folder, a module the world answers by its name; each with the side's own import it came through (via)
+    const req = (spec) => {
+      const o = { own: false, file: null }, ls = env.loadSet, top = !!ls && path.resolve(abs) === ls.own, was = ls ? ls.via : null;
+      if (top) ls.via = spec;
+      let v; try { v = reqOf(spec, o); } finally { if (top) ls.via = was; }
+      if (!o.own) env.worldOpCount = (env.worldOpCount ?? 0) + 1;
+      // (the lead, 23 Nov) a relative request the world answers is keyed by its resolved path from the side's own folder,
+      // never by its text, under its own prefix: asset: (an asset), unloaded: (a file of the tree that did not load: a
+      // stand-in answers it), outside: (a path outside the root), unresolved: (a path that resolves to nothing)
+      if (ls) { const key = o.file ? (path.resolve(o.file) === ls.own ? null : `file:${path.relative(path.dirname(ls.own), path.resolve(o.file)).split(path.sep).join('/')}`) : spec.startsWith('.') || o.world === 'unloaded' ? `${o.world ?? 'asset'}:${path.relative(path.dirname(ls.own), path.resolve(o.path ?? path.resolve(path.dirname(abs), spec))).split(path.sep).join('/')}` : `module:${spec.replace(/^node:/, '')}`; if (key && !ls.map.has(key)) ls.map.set(key, top ? spec : ls.via ?? spec); }
+      return v;
     };
     // CommonJS gives __filename and __dirname; a script that declares its own gets them under other names
     const declares = loaderOut.declares;
@@ -1643,11 +1691,18 @@ export function sandbox(env, root) {
       units: new Map(compiled.callbacks.map(u => [u.name, { inBody: u.inBody, instances: [] }])),
       capture(name, fn) { callbacks.units.get(name).instances.push(fn); return fn; },
     };
-    let evaluated;
+    let evaluated; const opsFrom = env.worldOpCount ?? 0; // (lane m-merge-lean) the calls into lean's world the evaluation makes before a throw
     try { evaluated = wrapper.call(mod.exports, mod.exports, req, mod, nameOf(abs), path.dirname(nameOf(abs)), env.siteState, callbacks, g); } // g: the global object, which the emit's prologue reads an intrinsic the file shadows from (intrinsicPrologue)
     catch (e) {
       if (!keepThrow || harnessStop(e) || e instanceof BudgetError || (e && e.name === 'ReferenceError' && /^[A-Za-z_$][\w$]* is not defined$/.test(String(e.message)))) throw e;
-      env.loadThrew = { error: e, shown: JSON.stringify(render(e)), at: env.loadAt ?? null }; // at: the top-level statement it threw in (hs-other)
+      // (lane m-merge-lean, the lead's ruling of 23 Nov) a throw with no call into lean's world before it (no stand-in
+      // module, fake, process-model operation, environment read, clock or random draw: env.worldOpCount did not move) is
+      // the program's own and would be the same in reality: the module does not load, as before w9ep (rethrown, marked
+      // `ownThrow`; mountSides names it on both sides). After at least one such call, w9ep rule 6 holds the throw.
+      // LEAN_BREAK=own-throw-load: rule 6 for both, as before (tests/own-throw-load.mjs, pair world_load_throw_own)
+      const worldOps = (env.worldOpCount ?? 0) - opsFrom;
+      if (worldOps === 0 && !broken('own-throw-load')) { if (e && typeof e === 'object') { try { e.ownThrow = true; } catch { /* a frozen value: a plain load failure */ } } throw e; }
+      env.loadThrew = { error: e, shown: JSON.stringify(render(e)), at: env.loadAt ?? null, worldOps }; // at: the top-level statement it threw in (hs-other); worldOps: the calls into lean's world before the throw
     }
     // (lane w9bm, design/w9bm-world-decided.md) an imported module's state cells (stateCellsOf; never the pair's own two
     // files, whose state lane B reads after the call): read at run time while the program has set none, a cell still
@@ -1830,6 +1885,20 @@ export function pickUnit(exportsObj, spec, env) {
   return { call: (args) => { holdOwn(); handOwn(); return spec.accessor === 'get' ? self[member] : spec.accessor === 'set' ? (self[member] = args[0], undefined) : routeCall(env, Cls, member, args, spec, (a) => method.apply(self, argsFor(spec, a))); }, receiver: self }; // a handler runs through the guards and pipes its listed decorators registered
 }
 
+// (m-hard-ask, design/new-unit-starts.md) the most values one site holds in one call of a new unit's draw, and the key
+// string of a site made once (a loop's passes reuse it, no string built per pass)
+export const SITE_MEET_HOLDS = 16;
+const siteRecords = new Map();
+// (the repair of 23 Nov) the lookup a loop's pass makes: the last file's table kept (a pass reads the same file again),
+// its records in an array by the site's number (a Map for any other key)
+let siteFile = null, siteAt = null;
+function siteOf(file, k) {
+  let at;
+  if (file === siteFile) at = siteAt; else { at = siteRecords.get(file); if (!at) siteRecords.set(file, at = { list: [], other: new Map() }); siteFile = file; siteAt = at; }
+  let r = typeof k === 'number' && k >= 0 && (k | 0) === k ? at.list[k] : at.other.get(k);
+  if (r === undefined) { r = { key: `${file}:${k}`, onlyOf: null, only: false, call: null, tries: 0, metCall: null }; if (typeof k === 'number' && k >= 0 && (k | 0) === k) at.list[k] = r; else at.other.set(k, r); }
+  return r;
+}
 // a synchronous call under the vm's watchdog: JavaScript cannot be preempted, so an unbounded loop (an input aliased
 // into the array it grows, a mutant that breaks a bound) is interrupted by the isolate and reported as a timeout
 class CallTimeout extends Error { constructor(ms) { super(`__timeout__`); this.ms = ms; } }
@@ -2138,18 +2207,22 @@ const notKept = (bucket) => { const n = lateKeep[bucket]; lateKeep[bucket] = 0; 
 // drained before the timed load. The record names what it paid (bound.coldLoad: ms, files compiled).
 // LEAN_BREAK=cold-load skips it: input 0 pays the compile inside its bound again.
 const coldLoads = new Map();
+const coldLoadSets = new Map(); // (lane m-merge-lean) the side's first load: every module it loaded, with the own import it came through
 const coldKey = (side) => `${side.file}\u0000${probes ? 'probes' : ''}`;
 export const coldLoadOf = (side) => coldLoads.get(coldKey(side)) ?? null;
-async function warmCompile(side, root) {
+async function warmCompile(side, root, who = null) {
   if (broken('cold-load')) return null;
   const key = coldKey(side);
   if (coldLoads.has(key)) return coldLoads.get(key);
   const t0 = Date.now(), before = siteCompiles.size;
   const env = new Environment(0); env.wholeLoad = true; // (design/load-trace-guard.md) the module unit's load: past the run's count, so the whole graph compiles here
   const box = sandbox(env, root);
+  if (!broken('load-difference')) env.loadSet = { own: path.resolve(side.file), map: new Map(), via: null }; // (lane m-merge-lean) what this first load loads (sandbox req)
   try { box.load(side.file); } catch { /* the timed load reports what the module does; the warm load only compiles */ }
+  if (env.loadSet) { coldLoadSets.set(key, env.loadSet.map); env.loadSet = null; }
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
+  if (who && !broken('realm-phase-guards')) realmGuard(who, 'warm compile', 'warm compile', true); // (the phase guards) the compile's load leaves the realm as it found it
   lateErrors.length = 0; lateKeep.during = 0;
   const paid = { ms: Date.now() - t0, files: siteCompiles.size - before };
   coldLoads.set(key, paid);
@@ -2406,7 +2479,7 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
   const runPath = async (name, labels) => {
     const s = await mount(name);
     openEscapes(s.env); // the path is one observation window: every function its observations show is driven after the unmount (design/callbacks.md)
-    try { return await runPathIn(s, labels, name); } finally { if (s.env.escapes?.window) closeEscapes(s.env); } // a path the harness stopped closes its window
+    try { return await runPathIn(s, labels, name); } finally { if (s.env.escapes?.window) closeEscapes(s.env); if (!broken('realm-phase-guards')) realmGuard(name === 'parent' ? 'parent' : 'candidate', `command sequences (input ${inputIndex})`, `sequences ${inputIndex}`, true); } // a path the harness stopped closes its window; (the phase guards) the path's additions away before the other side's
   };
   const runPathIn = async (s, labels, name) => {
     const obs = [];
@@ -2937,7 +3010,12 @@ export function realmResult(r) {
   const hr = realmEnd(); if (!hr || !r || typeof r !== 'object') return r;
   const bound = { ...(r.bound && typeof r.bound === 'object' ? r.bound : {}), hostRealm: hr.key };
   // a unit already ASK (another rule's word, the witness control's "differs from itself") keeps its words, the key beside
-  return hr.ask && r.verdict !== 'ASK' ? { ...r, verdict: 'ASK', kind: 'host-realm-changed', reason: hr.words, hostRealm: hr.key, bound } : { ...r, hostRealm: hr.key, bound };
+  // (the lead's ruling 2 of 22 Nov) a WITNESS whose sides only ADDED members (nothing replaced, removed or frozen: each
+  // addition taken away at its input's end, so each side ran each input from the true state, its exact replay too: the
+  // same guards) stands: the difference was shown on the same realm state; the key names what each side added. A SAME
+  // answer with additions that differ stays ASK. LEAN_BREAK=realm-witness-stands: ASK, as before the ruling
+  const keep = r.verdict === 'ASK' || (r.verdict === 'WITNESS' && !hr.worst && !broken('realm-witness-stands'));
+  return hr.ask && !keep ? { ...r, verdict: 'ASK', kind: 'host-realm-changed', reason: hr.words, hostRealm: hr.key, bound } : { ...r, hostRealm: hr.key, bound };
 }
 export const realmRefused = (opts) => { const pre = realmStart(); return pre ? { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: `host realm changed before this unit: ${pre} change(s) an earlier unit of this process made to builtins of lean's own realm; no unit runs in a changed realm`, bound: { hostRealm: { changes: [], total: pre, verdict: 'ASK: the realm was changed before the unit' } } } : null; };
 export async function runPairInProcess(opts) { { const refused = realmRefused(opts); if (refused) return refused; } runsInFlight++; let r = null; traceStart(); try { r = realmResult(await runPairInFlight(opts)); if (r && typeof r === 'object' && !RUN_SETTINGS.hostRealmClosed && settingsOn()) { r.hostRealmOpen = true; if (r.bound && typeof r.bound === 'object') r.bound.hostRealmOpen = true; } return r; } /* (m-hard-ask, design/run-settings.md) a unit run where the host realm is open says so */ catch (e) { const hr = realmEnd(); if (hr && hr.ask) return (r = { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: hr.words + "; lean's own code then failed: " + String(e && e.message || e).slice(0, 160), hostRealm: hr.key, bound: { hostRealm: hr.key } }); throw e; } /* (m-hard-ask, design/realm-guard.md) a run that broke lean's own code after its realm was changed says so */ finally { runsInFlight--; unitsRan++; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
@@ -2958,6 +3036,9 @@ async function runPairInFlight(opts) {
   let res;
   try { res = annotateWitness(await withPairNames(opts.parent, opts.candidate, opts.candidateAs, () => runPairOnce({ ...opts, unitRecord })), opts.parent, opts.candidate, opts.unit); }
   finally { finishUnitRecord(unitRecord); }
+  // (lane m-merge-lean, the lead's ruling of 23 Nov) a unit run on what a load that ended under lean's world defined: its
+  // row says so (runPairOnce mountSides: unitRecord.loadEnded), so every such row can be counted
+  if (unitRecord.loadEnded) { const e = Object.values(unitRecord.loadEnded)[0]; res.loadEnded = unitRecord.loadEnded; res.reason = [res.reason, `the module's load ended under lean's world on both sides (${e.error}); the unit ran on what the load defined before it`].filter(Boolean).join('; '); }
   if (networkDenied()) unitRecord.sandbox = res.sandbox ?? sandboxEntry(deniedFrom); // the mode, what holds it, and every connection or lookup it refused, with the side that made it; a unit run in another process (new-unit.mjs) brings that process's entry
   if (opts.sandboxSpawn) res.sandboxSpawned = spawnRefusals().slice(spawnFrom); // the programs this unit's code tried and the list refused; the parent adds them to the list's rows
   res.record = unitRecord; // one home: lane B's result; check.mjs and pr.mjs pass it to the certificate
@@ -3100,8 +3181,8 @@ function classStatics(getters, exportsObj, read) {
   if (exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function')) for (const k of Object.keys(exportsObj).filter((x) => !x.startsWith('__lean')).sort()) if (!Object.hasOwn(out, k)) take(k, () => exportsObj[k]);
   return Object.keys(out).length ? out : null;
 }
-async function observeModule(side, i, seed, ms, root, vary = false) {
-  await warmCompile(side, root); // the import graph compiled once, outside this input's bound
+async function observeModule(side, i, seed, ms, root, vary = false, who = null) {
+  await warmCompile(side, root, who); // the import graph compiled once, outside this input's bound
   const env = new Environment(seed * 7919 + i); env.wholeLoad = true;
   if (vary) { env.replaySalt = 0x2d1f5a5a; env.replayRng = makeRng(((seed * 7919 + i) ^ 0x2d1f5a5a) >>> 0); } // (design/witness-replay.md) the replay's clock and Math.random moved // (design/load-trace-guard.md) the observation is the load: the load's own count guard
   env.loadCoercions = []; // (lane m-tail-proof, design/load-coercions.md) the handles the load coerced, with lean's primitive
@@ -3292,7 +3373,56 @@ function moduleChanged(side, changed) {
   return out;
 }
 const passedOf = (obs) => { const ms = obs.marks ?? [], out = new Set(); ms.forEach((m, k) => { if (k < ms.length - 1 || Object.hasOwn(obs.outcome ?? {}, 'returned')) out.add(m.index); }); return out; };
+// (lane m-merge-lean) the modules one side's first load loaded and the other's did not: one entry each, with the line of
+// the side's own import it came through (null where no such line is found)
+function loadDifference(sides, P, C) {
+  if (!P || !C) return null;
+  P = new Map(P); C = new Map(C); // the warm loads' notes stay as they were (coldLoadSets): this reading takes copies
+  const lineOf = (file, spec) => { try { const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true); for (const st of sf.statements) { const m = (ts.isImportDeclaration(st) || ts.isExportDeclaration(st)) && st.moduleSpecifier && ts.isStringLiteralLike(st.moduleSpecifier) ? st.moduleSpecifier.text : null; if (m === spec || (!m && st.getText(sf).includes(`require(${JSON.stringify(spec)})`) )|| (!m && st.getText(sf).includes(`require('${spec}')`))) return sf.getLineAndCharacterOfPosition(st.getStart(sf)).line + 1; } } catch { /* no line */ } return null; };
+  const name = (k) => k.replace(/^(file|module|asset|unloaded|outside|unresolved):/, '');
+  // (the lead, 23 Nov, case (d)) a file one side could not load (unloaded:) is not a stated difference: lean could not
+  // load one side's file, so the two sides were not compared. Each such file one side alone holds unloaded, beside the
+  // other side loading it as code or not requesting it at all; an unloaded file on both sides is no difference
+  const unloaded = [];
+  for (const [X, Y, side, other] of [[C, P, 'candidate', 'parent'], [P, C, 'parent', 'candidate']]) for (const k of X.keys()) if (k.startsWith('unloaded:') && !Y.has(k)) { const f = k.slice('unloaded:'.length); unloaded.push({ file: f, unloadedOn: side, [other]: Y.has(`file:${f}`) ? 'loads' : 'does not request it' }); X.delete(k); Y.delete(`file:${f}`); }
+  const loaderWords = unloaded.map((u) => { const other = u.unloadedOn === 'candidate' ? 'parent' : 'candidate'; return u[other] === 'loads' ? `${u.file} loads on the ${other} and does not load in lean's world on the ${u.unloadedOn} (answered by a stand-in)` : `${u.file} does not load in lean's world on the ${u.unloadedOn} (answered by a stand-in), and the ${other} does not request it`; });
+  const loader = unloaded.length ? { entries: unloaded, words: `module unit: ${loaderWords.join('; ')}: the two sides were not compared` } : null;
+  // (the lead, 23 Nov) only a module lean's WORLD answers (a stand-in package, a builtin's model: `module:`) is a stated
+  // difference: lean cannot see into its load. A file of the tree loaded as code (`file:`) runs its own load under lean's
+  // world on each side, so its effects are in the draws: one side's alone go to the record (codeAlone), no row
+  const where = [], codeAlone = { parent: [], candidate: [] };
+  for (const [k, via] of C) if (!P.has(k)) { if (k.startsWith('file:')) codeAlone.candidate.push(name(k)); else where.push({ field: 'load', line: lineOf(sides.candidate.file, via), module: name(k), loadedBy: { parent: false, candidate: true } }); }
+  for (const [k, via] of P) if (!C.has(k)) { if (k.startsWith('file:')) codeAlone.parent.push(name(k)); else where.push({ field: 'load', line: lineOf(sides.parent.file, via), module: name(k), loadedBy: { parent: true, candidate: false } }); }
+  const alone = codeAlone.parent.length || codeAlone.candidate.length ? { parent: codeAlone.parent.sort(), candidate: codeAlone.candidate.sort() } : null;
+  if (!where.length) return alone || loader ? { where: null, codeAlone: alone, loader } : null;
+  where.sort((a, b) => Number(b.loadedBy.candidate) - Number(a.loadedBy.candidate) || a.module.localeCompare(b.module));
+  const words = where.map((w) => w.loadedBy.candidate ? `the candidate loads ${w.module}, which the parent does not` : `the parent loads ${w.module}, which the candidate does not`).join('; ');
+  return { where, words: `module unit: ${words}`, codeAlone: alone, loader };
+}
+// (lane m-merge-lean, the lead's rulings of 23 Nov) the stated load difference. After each side's first load (the warm
+// load) the two sides' load sets are known: every file and module the sandbox required at any depth, read from lean's
+// emitted JavaScript (an import the compiler erases requires nothing). The draws run as before. Then: a same of any
+// class (PASS-*, WIDENED) whose sides differ by a module lean's WORLD answers (a stand-in package, a builtin's model, a
+// relative request the world answers) is the false same this rule exists for: it becomes verdict ASK (the checker in use
+// reads it as open), kind load-difference, bound.statedDifference { kind, where }, its words the load, never an effect.
+// Any other result stands word for word; the world-answered entries ride as a note (bound.loadedWorldAlone). Files of
+// the tree one side alone loaded as code: bound.loadedAlone, no verdict changed. LEAN_BREAK=load-difference: as before
 async function runModuleUnit(opts) {
+  const r = await runModuleUnitDrawn(opts);
+  if (broken('load-difference') || broken('cold-load') || !r || opts.replay || !opts.parent || !opts.candidate || !fs.existsSync(opts.parent) || !fs.existsSync(opts.candidate)) return r;
+  const sides = { parent: { file: path.resolve(opts.parent) }, candidate: { file: path.resolve(opts.candidate) } };
+  const ld = loadDifference(sides, coldLoadSets.get(coldKey(sides.parent)), coldLoadSets.get(coldKey(sides.candidate)));
+  if (!ld) return r;
+  const bound = { ...(r.bound ?? {}), ...(ld.codeAlone ? { loadedAlone: ld.codeAlone } : {}) };
+  // (case (d)) a file one side could not load: a same becomes the open loader result (failed:loader), no stated
+  // difference; any other result stands, the files noted (bound.unloadedOneSide)
+  if (ld.loader) { bound.unloadedOneSide = ld.loader.entries; if (/^PASS-/.test(r.verdict) || r.verdict === 'WIDENED') return { verdict: 'ASK', kind: 'load', unit: r.unit ?? MODULE_UNIT, reason: ld.loader.words, bound: { ...bound, ...(ld.where ? { loadedWorldAlone: ld.where } : {}) } }; }
+  if (!ld.where) return { ...r, bound };
+  if (ld.loader) return { ...r, bound: { ...bound, loadedWorldAlone: ld.where } };
+  if (/^PASS-/.test(r.verdict) || r.verdict === 'WIDENED') return { verdict: 'ASK', kind: 'load-difference', unit: r.unit ?? MODULE_UNIT, reason: ld.words, bound: { ...bound, statedDifference: { kind: 'load-difference', where: ld.where } } };
+  return { ...r, bound: { ...bound, loadedWorldAlone: ld.where } };
+}
+async function runModuleUnitDrawn(opts) {
   resetUnreadable(); // (lane m-merge-lean-render-total) the kinds this unit's run meets that the render cannot show
   const { parent, candidate, n = 200, seed = 1, ms = 2000 } = opts, unit = MODULE_UNIT;
   if (!candidate || !fs.existsSync(candidate)) return { verdict: 'ASK', unit, reason: 'module unit: the candidate file is absent; a file the head deleted has its module unit as a removed row' };
@@ -3322,8 +3452,8 @@ async function runModuleUnit(opts) {
   for (let i = 0; i < n; i++) {
     if (extra.over(diffs)) break;
     step('module', i);
-    const oP = injectedCut('parent', i) ?? await observeModule(sides.parent, i, seed, ms, roots.parent); realmGuard('parent', `module evaluation (input ${i})`); // (m-hard-ask, design/realm-guard.md)
-    const oC = injectedCut('candidate', i) ?? await observeModule(sides.candidate, i, seed, ms, roots.candidate); realmGuard('candidate', `module evaluation (input ${i})`); // (m-hard-ask, clock-cuts on module units) the tests' injected cut first
+    const oP = injectedCut('parent', i) ?? await observeModule(sides.parent, i, seed, ms, roots.parent, false, 'parent'); realmGuard('parent', `module evaluation (input ${i})`, i, true); // (m-hard-ask, design/realm-guard.md)
+    const oC = injectedCut('candidate', i) ?? await observeModule(sides.candidate, i, seed, ms, roots.candidate, false, 'candidate'); realmGuard('candidate', `module evaluation (input ${i})`, i, true); // (m-hard-ask, clock-cuts on module units) the tests' injected cut first
     ranModule++;
     if (oP.harness === 'timeout' || oC.harness === 'timeout') moduleCuts.push({ input: i, parent: oP.harness === 'timeout' ? oP.cutBy ?? 'unknown' : null, candidate: oC.harness === 'timeout' ? oC.cutBy ?? 'unknown' : null });
     if (!oP.harness && !oC.harness) { completedModule++; for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x); }
@@ -3364,7 +3494,7 @@ async function runModuleUnit(opts) {
   if (diffs.length) return { verdict: 'WITNESS', unit, witnesses: diffs, bound: { ...bound, sites: extra.summary(diffs, n, stopped) } };
   if (skipped.length) bound.skipped = { inputs: skipped.length, reason: 'both sides timed out on that input' };
   if (skipped.length >= n) return { verdict: 'ASK', unit, reason: `every input timed out (${skipped.length} of ${n})`, bound };
-  { const ask = broken('one-argument') ? null : oneArgumentAsk(modArg, false, 'world'); if (ask) return { ...ask, unit, bound }; }
+  { const ask = broken('one-argument') ? null : (realmChangedNow() && !broken('one-argument-after-realm') ? null : oneArgumentAsk(modArg, false, 'world', !broken('one-argument-guard'))); /* (design/one-argument.md) the realm detector's answer first */ if (ask) return { ...ask, unit, bound }; }
   // (lane m-merge-lean-import-bind, out/import-bind/import-bind.md) a changed import is reached only when what it binds is
   // shown the same on both sides: a function value is compared as a numbered handle and no function is called, so a
   // name now bound to another function reads the same here. Else the module unit asks and names the units that use it.
@@ -3819,6 +3949,7 @@ async function runPairOnce(opts) {
   const mountSides = async (i, recipe = null, world = null, files = [['parent', parent], ['candidate', candidate]], aside = false) => { // files, aside (design/w9cw-hunk-witnesses.md): a side mounted aside (the candidate with one hunk reverted) records no fact // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
     const sides = {}, recipesOf = {};
     const j = drawnIndex(i); // (lane w9cz) the drawn index; an observed input (j < 0) is seeded past the drawn ones
+    let ownThrows = null; // (lane m-merge-lean) the sides whose own module threw at load with no call into lean's world (loadInner)
     for (const [name, file] of files) {
       const env = new Environment(seed * 7919 + (j >= 0 ? j : n + seedOf(i)));
       env.shapes = spec;
@@ -3833,7 +3964,7 @@ async function runPairOnce(opts) {
       if (runFree.size) env.freeGlobals = new Set(runFree);
       let exportsObj;
       mountedEnvs[name] = env; // (lane w9cp) the bound names what each side's loader took from the repository
-      try { exportsObj = sandbox(env, roots[name]).load(file); realmGuard(name, `load (input ${i})`); } catch (e) { realmGuard(name, `load (input ${i})`); harnessAsk = `${name}: load failed: ${String(e && e.message).slice(0, 200)}`; if (!aside) console.error(`lean: ${name}: load failed (input ${i}): ${String(e && e.stack || e).split('\n').slice(0, 6).join(' | ').slice(0, 900)}`); break; } // (lane w9g34) the stack's head on stderr, where the record keeps its tail: a load that failed once in six runs of one tree (typescript-go#4030~h1, `Unexpected token '.'`) left only its message
+      try { exportsObj = sandbox(env, roots[name]).load(file); realmGuard(name, `load (input ${i})`, i); } catch (e) { realmGuard(name, `load (input ${i})`, i); if (e && e.ownThrow && files.length > 1) { (ownThrows ??= []).push([name, String(e.message).slice(0, 200)]); continue; } harnessAsk = `${name}: load failed: ${String(e && e.message).slice(0, 200)}`; if (!aside) console.error(`lean: ${name}: load failed (input ${i}): ${String(e && e.stack || e).split('\n').slice(0, 6).join(' | ').slice(0, 900)}`); break; } // (lane w9g34) the stack's head on stderr, where the record keeps its tail: a load that failed once in six runs of one tree (typescript-go#4030~h1, `Unexpected token '.'`) left only its message
       env.receiverDraw = j; // (lane m-hard-ask-public-state) the draw a constructed receiver's open fields follow
       let u = pickUnit(exportsObj, spec, env);
       if (!u) { harnessAsk = env.callbackRefusal ?? `${name}: unit ${unit} not exported`; break; }
@@ -3878,8 +4009,12 @@ async function runPairOnce(opts) {
       env.factLog = aside ? {} : factSides[name]; // from here the side's call sites are recorded (callee-trace.mjs): the unit's run, never its load or its draw
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake); // handles the unit was handed: a generated key or member may be one of them
       if ((measuring() || !broken('one-argument')) && !aside) recipesOf[name] = sideRecipe(env, inputs, { tests: j >= 0 && instanceInput(j) ? env.measureTests : [], kinds, parentDrawn });
-      sides[name] = { ...(parentDrawn ? { parentDrawn } : {}), env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs), ...(j < 0 ? { observed: observedTag(i) } : { nextInputs: () => inputsFor(spec, seed, j + 1, env, 'next') }) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments); (lane w9cz) an observed input names its test; (lane w9du) nextInputs: the arguments of the draw after this one, a hook's next render (rerenderHook)
+      const realmHeld = broken('realm-phase-guards') ? null : realmGuard(name === 'parent' ? 'parent' : 'candidate', `mount (input ${i})`, i, true); // (the phase guards of 22 Nov) the side's load-time additions: away until its own input runs, so the other side mounts from the true state
+      sides[name] = { ...(parentDrawn ? { parentDrawn } : {}), realmHeld, env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs), ...(j < 0 ? { observed: observedTag(i) } : { nextInputs: () => inputsFor(spec, seed, j + 1, env, 'next') }) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments); (lane w9cz) an observed input names its test; (lane w9du) nextInputs: the arguments of the draw after this one, a hook's next render (rerenderHook)
     }
+    // (lane m-merge-lean, the lead's ruling of 23 Nov) a side whose own module threw with no call into lean's world: the
+    // load failed; on every side alike, named so: the module never loads on either side and its function is never called
+    if (ownThrows) { const m = ownThrows[0][1]; harnessAsk = ownThrows.length === files.length && ownThrows.every(([, x]) => x === m) ? `load failed on both sides: ${m}` : `${ownThrows[0][0]}: load failed: ${m}`; }
     // (lane w9ep) a load that threw (loadInner keepThrow) is the load's outcome: the unit runs when every side's load ended
     // the same (both threw the same rendered error); a side whose load threw alone, or threw otherwise, is the load's failure
     if (!harnessAsk && !broken('hs-other-load-init')) { const inits = files.map(([nm]) => [nm, JSON.stringify(mountedEnvs[nm]?.loadInits ?? [])]); const odd = inits.find(([, x]) => x !== inits[0][1]); if (odd) { const [nm] = (mountedEnvs[odd[0]]?.loadInits ?? []).length ? odd : inits[0]; const t = mountedEnvs[nm].loadInits[0]; harnessAsk = `${nm}: load failed: the initialiser of ${t.name} threw ${t.shown.slice(0, 160)}`; } } // (lane hs-other) the sides' initialisers threw otherwise: the load failed, as a throw that ended it would
@@ -3889,6 +4024,10 @@ async function runPairOnce(opts) {
       // and only a difference of its own runs is a witness; with none, the load's failure is the verdict, as before.
       // LEAN_BREAK=hs-other-load-differs: the load fails at once
       if (!broken('hs-other-load-differs') && t.at !== null && threw.every(([, x]) => x && x.at === t.at)) loadDiffers ??= why; else harnessAsk = why; } }
+    // (lane m-merge-lean, the lead's ruling of 23 Nov) every side's load threw the same after at least one call into lean's
+    // world: w9ep rule 6 runs the unit on what the load defined, and the unit's record names each side's load end
+    // (record.loadEnded: the error, the count of world operations before it); runPair's reason says so
+    if (!harnessAsk && !loadDiffers && files.length > 1 && unitRecord) { const threw = files.map(([nm]) => [nm, mountedEnvs[nm]?.loadThrew ?? null]); if (threw.every(([, t]) => t)) unitRecord.loadEnded ??= Object.fromEntries(threw.map(([nm, t]) => [nm, { error: String(t.error && t.error.message).slice(0, 200), worldOps: t.worldOps ?? null }])); }
     if (measuring() && recipesOf.parent && recipesOf.candidate) compareRecipes({ parentFile: parent, unit, i, j, recipe: !!recipe, observed: j < 0 }, recipesOf.parent, recipesOf.candidate);
     // (design/one-argument.md) an input whose two recipes differ is dropped on both sides: never run as two arguments
     if (!broken('one-argument') && !harnessAsk && recipesOf.parent && recipesOf.candidate) {
@@ -3903,11 +4042,11 @@ async function runPairOnce(opts) {
   // sides draw their own copies from one seed, so their drawn renderings are equal; one that differs is named beside it
   const drawnOf = (sides) => (measuring() && witnessLine({ parentFile: parent, unit, input: crumb.input }), { ...(sides.parent.parentDrawn ? { parentArgs: sides.parent.parentDrawn } : {}), record: witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: crumb.input, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } }), args: sides.parent.drawn, ...(JSON.stringify(sides.parent.drawn) !== JSON.stringify(sides.candidate.drawn) ? { drawnCandidate: sides.candidate.drawn } : {}), ...(sides.parent.observed ? { observed: sides.parent.observed } : {}) }); // (lane w9cz) a witness on an observed input names the test that made the call
   const observeSide = async (sides, name) => { crumb.side = name; tellCrumb(); captureActive(sides[name].env, true); try { // (m-hard-ask, design/realm-guard.md) the guard after each side's input: in the finally below
-    const inj = crumb.phase === 'lane B' ? injectedCut(name, crumb.input) : null; if (inj) return inj; return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); realmGuard(name, `input ${crumb.input}`); } }; // the side being observed joins the breadcrumb
+    const inj = crumb.phase === 'lane B' ? injectedCut(name, crumb.input) : null; if (inj) return inj; realmGive(sides[name].realmHeld); sides[name].realmHeld = null; return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); realmGuard(name, `input ${crumb.input}`, crumb.input, true); } }; // the side being observed joins the breadcrumb
   const observeBoth = (sides, record) => (record ? recording(records, async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')]) : (async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')])());
   // (design/witness-replay.md) one recorded drawn input on both versions, once: no draw, no search, no record
   if (opts.replay && Array.isArray(opts.replay.program)) { // (design/witness-replay.md) one recorded program, both versions, once
-    let pr; try { const { runPrograms } = await import("./programs.mjs"); pr = await runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference }, replay: { program: opts.replay.program, vary: !!opts.replay.vary } }); } catch (e) { return { verdict: 'REPLAY', unit, replay: { harness: `the program's replay threw: ${String(e?.message ?? e).slice(0, 200)}` } }; }
+    let pr; try { const { runPrograms } = await import("./programs.mjs"); pr = await runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference, realmGuard, realmGive }, replay: { program: opts.replay.program, vary: !!opts.replay.vary } }); } catch (e) { return { verdict: 'REPLAY', unit, replay: { harness: `the program's replay threw: ${String(e?.message ?? e).slice(0, 200)}` } }; }
     const x = pr?.replayed; if (!x) return { verdict: 'REPLAY', unit, replay: { harness: 'the unit runs no program (no class, or no method on both sides)' } };
     if (x.harness) return { verdict: 'REPLAY', unit, replay: { harness: String(x.harness).slice(0, 300) } };
     const args = (x.steps ?? []).map((c) => c.args);
@@ -3932,7 +4071,7 @@ async function runPairOnce(opts) {
   let programRun = null;
   if (spec.isMethod && !spec.isStatic && !spec.accessor && spec.unit.split('.')[1] !== 'constructor') {
     const { runPrograms } = await import('./programs.mjs'); step('programs');
-    try { programRun = await recording(records, () => runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference }, maxCpuMs: broken('programs-share') ? Infinity : (opts.boundSeconds ?? unitSecondsValue(opts.unitSeconds)) * 1000 / 4 })); } catch (e) { if (e instanceof BudgetError) programRun = { verdict: 'ASK', reason: `budget: ${e.message}`, programs: 0, commands: 0 }; else throw e; }
+    try { programRun = await recording(records, () => runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference, realmGuard, realmGive }, maxCpuMs: broken('programs-share') ? Infinity : (opts.boundSeconds ?? unitSecondsValue(opts.unitSeconds)) * 1000 / 4 })); } catch (e) { if (e instanceof BudgetError) programRun = { verdict: 'ASK', reason: `budget: ${e.message}`, programs: 0, commands: 0 }; else throw e; }
   }
   const unitMsAll = unitSecondsValue(opts.unitSeconds) * 1000; let drawCpu = 0, drawCount = 0, drawMax = 0; const drawCost = new Map(); // (lane w9fd) a draw's measured CPU: the searches past a witness start only with two draws' worth left
   const extra = extraDraws(opts, () => boundNow() > unitMsAll * REACH_CEILING); // (lane w9fd2) the ceiling in the worker's own CPU, as the harness's bound counts it: lean's reading of the project before the unit began is inside it
@@ -4393,7 +4532,7 @@ async function runPairOnce(opts) {
   if (skipped.length) bound.skipped = { inputs: skipped.length, oneSided: oneSided.length, reason: 'a side timed out on that input (an unbounded loop), both sides exhausted the call stack, or both stopped at the environment\'s count (budgetSkipped); the input proves nothing', ...(timeoutAt ? { at: timeoutAt } : {}) };
   const where = timeoutAt ? `; first: ${timeoutAt}` : ''; // the statement it ran or awaited at and the world call before it (lane w9ab)
   if (!diffs.length && oneSided.length) return { verdict: 'ASK', reason: `one side timed out on ${oneSided.length} input(s) (first: input ${oneSided[0].input}, ${oneSided[0].side})${where}; the other inputs showed no difference`, unit, bound, ran: n - skipped.length };
-  { const ask = broken('one-argument') ? null : oneArgumentAsk(sameArg, diffs.length > 0); if (ask) return { ...ask, unit, bound }; }
+  { const ask = broken('one-argument') ? null : (realmChangedNow() && !broken('one-argument-after-realm') ? null : oneArgumentAsk(sameArg, diffs.length > 0, 'argument', !broken('one-argument-guard'))); /* (design/one-argument.md) the realm detector's answer first */ if (ask) return { ...ask, unit, bound }; }
   if (skipped.length && skipped.length >= n + k + (additive ? lateInputs.ran : 0) - (harnessAsk ? 1 : 0) && !diffs.length) return { verdict: 'ASK', reason: `every input timed out (${skipped.length} of ${n + k + (additive ? lateInputs.ran : 0)})${where}`, unit, bound };
   const handlerRun = sawJsx ? { models: { parent: descriptorsOf(parent, unit, { project }), candidate: descriptorsOf(candidate, unit, { project }) }, stats: newHandlerStats() } : null; // the descriptors of the unit's handlers, read once per side, applied at every fire of the sequences and the finite lane
   if (sawJsx) bound.frontEnd = { ...FRONT_END_OBSERVATION, components: componentsText(deepMode.depth), notObserved: 'committed DOM, computed styles, layout, pixels, accessibility tree, re-renders after a state change' }; // a rendered unit: the layer this verdict holds at, and the layers it says nothing about
@@ -4485,7 +4624,7 @@ async function runPairOnce(opts) {
   if (!spec.isMethod && !sawJsx && !harnessAsk && !diffs.length) { // environment programs with retained handles (program.mjs): what the environment may do later with what the unit handed it
     const { runEnvironmentPrograms } = await import('./program.mjs'); step('environment programs');
     let r = null;
-    try { r = await recording(records, () => runEnvironmentPrograms({ files: { parent, candidate }, roots, spec, seed, ms, rt: sideRt({ sandbox, pickUnit, guardedCall, awaitUnit, runTimers, driveWindow, onDiffer: withdrawDraws }) })); } catch (e) { if (e instanceof BudgetError) r = { verdict: 'ASK', reason: `budget: ${e.message}` }; else throw e; }
+    try { r = await recording(records, () => runEnvironmentPrograms({ files: { parent, candidate }, roots, spec, seed, ms, rt: sideRt({ sandbox, pickUnit, guardedCall, awaitUnit, runTimers, driveWindow, realmGuard, realmGive, onDiffer: withdrawDraws }) })); } catch (e) { if (e instanceof BudgetError) r = { verdict: 'ASK', reason: `budget: ${e.message}` }; else throw e; }
     if (r) {
       bound.environmentPrograms = { runs: r.runs ?? 0, maxCommands: r.maxCommands ?? 6, seed: r.seed ?? seed, commands: 'call, invoke, fire, tick, settle, next, throw, return', observation: 'the outcome, the requests since the previous command, the pending count; never the graph' };
       if (r.verdict === 'ASK') bound.environmentPrograms.ask = r.reason;

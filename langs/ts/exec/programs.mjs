@@ -66,7 +66,7 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
       if (!inst) return { harness: `${name}: the constructor built no instance` };
       await new Promise((r) => setImmediate(r));
       env.trace.length = 0; env.pending.length = 0; env.calls.clear(); // what the constructor did is the program's starting state, not a command
-      sides[name] = { env, Cls, inst, args: constructorArgs, commands: [] };
+      sides[name] = { env, Cls, inst, args: constructorArgs, commands: [], realmHeld: rt.realmGuard && !broken('realm-phase-guards') ? rt.realmGuard(name, 'class programs', 'class programs', true) : null }; // (the phase guards of 22 Nov) the side's additions away until its next command
     }
     // the instances as built, before any command: a construction that differs (a field initializer, an inherited or a
     // base constructor, which the text test above does not see) makes every program diverge for the constructor's
@@ -85,7 +85,9 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
         const side = { env: s.env, unit: { call: (a) => keep(method.apply(s.inst, argsFor(specs[c.method], a))), receiver: { __own: () => ({ ...s.inst }) } } };
         obs[`${name}Args`] = renderDrawn(args); // the command's arguments as drawn, before the call writes them
         s.commands.push({ method: c.method, args: snapshot(s.env, args) });
-        obs[name] = await rt.observe(side, specs[c.method], args, ms); seen[name].push(obs[name]);
+        if (rt.realmGive && s.realmHeld) { rt.realmGive(s.realmHeld); s.realmHeld = null; } // (the phase guards) its own additions back for its command
+        try { obs[name] = await rt.observe(side, specs[c.method], args, ms); } finally { if (rt.realmGuard && !broken('realm-phase-guards')) s.realmHeld = rt.realmGuard(name, 'class programs', 'class programs', true); }
+        seen[name].push(obs[name]);
       }
       if (obs.parent.harness || obs.candidate.harness) return { harness: `command ${k} (${c.method}): ${obs.parent.harness ? 'parent ' + obs.parent.harness : 'candidate ' + obs.candidate.harness}` };
       steps.push({ method: c.method, args: obs.parentArgs });

@@ -249,7 +249,7 @@ const checks = [
   }],
   ['new-reach', 'the record lists the lines of the statements it counted, so a reader knows which lines the test runs', (m) => {
     const t = proposed(run('bucket', calc, m)); const s = t?.statements ?? {}; const ls = s.lines;
-    const ok = !!t && Array.isArray(ls) && ls.length === s.listed && ls.every(Number.isInteger) && ls.every((l, i) => i === 0 || l >= ls[i - 1]);
+    const ok = !!t && Array.isArray(ls) && ls.length > 0 && s.listed > 0 && ls.length === s.listed && ls.every(Number.isInteger) && ls.every((l, i) => i === 0 || l >= ls[i - 1]); // (22 Nov) an empty list passed every other clause
     return { ok, detail: t ? `lines ${JSON.stringify(ls)}, listed ${s.listed}` : `no record: ${coverageTest(run('bucket', calc, m))?.reason ?? ''}` };
   }],
   ['new-test-cases', 'every closed call is a case', (m) => {
@@ -324,10 +324,15 @@ const checks = [
     const ok = !!t && t.check?.passed === t.cases && t.check.world === 0 && !/cannot follow/.test(reachReason(r));
     return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}` : reachReason(r) || 'no record' };
   }],
-  ['reach-builtins', 'a Node builtin read without Node\'s declarations is a world surface lean answers (`isIP` of node:net, called): the unit gets a test', (m) => {
+  ['reach-builtins,hs-newunit-world2-modelled', 'a Node builtin read without Node\'s declarations is a world surface lean answers (`isIP` of node:net, called): the unit gets a test (two mechanisms give it: the import read as a builtin surface, and a modelled builtin\'s in-memory member linked as Node\'s own; the break form turns off both)', (m) => {
     const r = inApp('hostKind', m); const t = proposed(r);
     const ok = !!t && t.check?.passed === t.cases && t.check.world === 0 && !/cannot follow/.test(reachReason(r));
     return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}` : reachReason(r) || 'no record' };
+  }],
+  [null, 'reach-builtins: either mechanism alone keeps hostKind\'s test and its reach (reach-builtins off, then hs-newunit-world2-modelled off)', () => {
+    const one = (m) => { const r = inApp('hostKind', m); const t = proposed(r); return { m, ok: !!t && t.check?.passed === t.cases && t.check.world === 0 && !/cannot follow/.test(reachReason(r)), why: t ? `cases ${t.cases}` : reachReason(r) || 'no record' }; };
+    const rs = ['reach-builtins', 'hs-newunit-world2-modelled'].map(one);
+    return { ok: rs.every((x) => x.ok), detail: rs.map((x) => `${x.m} off: ${x.ok ? 'green' : 'RED ' + x.why}`).join('; ') };
   }],
   ['reach-reason', 'an import still not followed names why (`@/meta/version`: the tsconfig path names no file)', (m) => {
     const r = inApp('bannerText', m); const why = reachReason(r);
@@ -696,15 +701,25 @@ const checks = [
     return { ok, detail: t ? `cases ${t.cases}, statements ${t.statements.reached}/${t.statements.listed}, killed ${t.mutants?.killed}/${t.mutants?.planted}, surfaces ${JSON.stringify(t.world.surfaces)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
   // (lane w9dj, design/w9dj-link-reads.md) the linker's reads and the environment's requests are no request of the program
-  ['w9dj-link-reads', 'two files import the same builtin binding: the second link read is the linker\'s, the unit reading a let set at load gets a test with no load stub (labels.ts labelFor)', (m) => {
+  ['w9dj-link-reads,m-world-load-closed', 'two files import the same builtin binding: the second link read is the linker\'s, the unit reading a let set at load gets a test with no load stub (labels.ts labelFor; two mechanisms give it: the linker\'s reads told apart, and a module constant made from the program\'s own values holding no world value; the break form turns off both)', (m) => {
     const r = run('labelFor', path.join(linkPair, 'labels.ts'), m, 24, path.join(linkPair, 'tsconfig.json')); const t = proposed(r);
     const ok = !!t && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0 && !/vi\.mock\(/.test(t.text) && !(t.world?.loads?.length);
     return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}, loads ${JSON.stringify(t.world?.loads ?? [])}, mock ${/vi\.mock\(/.test(t.text)}` : coverageTest(r)?.reason ?? reachReason(r) ?? 'no record' };
   }],
-  ['w9dj-environment-trace', 'a vitest setup that calls a package and registers a hook: its requests are the runner\'s, the unit reading a let set at load gets a test (format.ts pad)', (m) => {
+  [null, 'w9dj-link-reads: either mechanism alone keeps labelFor\'s test with no load stub (w9dj-link-reads off, then m-world-load-closed off)', () => {
+    const one = (m) => { const r = run('labelFor', path.join(linkPair, 'labels.ts'), m, 24, path.join(linkPair, 'tsconfig.json')); const t = proposed(r); return { m, ok: !!t && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0 && !/vi\.mock\(/.test(t.text) && !(t.world?.loads?.length), why: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? reachReason(r) ?? 'no record' }; };
+    const rs = ['w9dj-link-reads', 'm-world-load-closed'].map(one);
+    return { ok: rs.every((x) => x.ok), detail: rs.map((x) => `${x.m} off: ${x.ok ? 'green' : 'RED ' + x.why}`).join('; ') };
+  }],
+  ['w9dj-environment-trace,m-world-load-closed', 'a vitest setup that calls a package and registers a hook: its requests are the runner\'s, the unit reading a let set at load gets a test (format.ts pad; two mechanisms give it: the setup\'s requests cut from the module\'s trace, and a module constant made from the program\'s own values holding no world value; the break form turns off both)', (m) => {
     const r = run('pad', path.join(setupPair, 'format.ts'), m, 24, path.join(setupPair, 'tsconfig.json')); const t = proposed(r);
     const ok = !!t && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0 && !/vitest\.beforeEach|vi\.mock\("vitest"|vi\.mock\("store-kit"/.test(t.text);
     return { ok, detail: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}, loads ${JSON.stringify(t.world?.loads ?? [])}` : coverageTest(r)?.reason ?? reachReason(r) ?? 'no record' };
+  }],
+  [null, 'w9dj-environment-trace: either mechanism alone keeps pad\'s test (w9dj-environment-trace off, then m-world-load-closed off)', () => {
+    const one = (m) => { const r = run('pad', path.join(setupPair, 'format.ts'), m, 24, path.join(setupPair, 'tsconfig.json')); const t = proposed(r); return { m, ok: !!t && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0 && !/vitest\.beforeEach|vi\.mock\("vitest"|vi\.mock\("store-kit"/.test(t.text), why: t ? `cases ${t.cases}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? reachReason(r) ?? 'no record' }; };
+    const rs = ['w9dj-environment-trace', 'm-world-load-closed'].map(one);
+    return { ok: rs.every((x) => x.ok), detail: rs.map((x) => `${x.m} off: ${x.ok ? 'green' : 'RED ' + x.why}`).join('; ') };
   }],
   // (lane w9do, design/w9do-load-answers.md) a behavioural model's answer at load, restated; the requests that closed the load stubs, named
   ['w9do-load-answers', 'module constants process.env set at load, beside a package enum member read at load: each variable is set as lean answered it before a dynamic import in the first hook, the test passes (endpoint.ts endpoint)', (m) => {

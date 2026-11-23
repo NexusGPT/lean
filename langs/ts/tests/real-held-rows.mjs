@@ -17,10 +17,14 @@ const said = JSON.stringify({ verdict: g?.verdict ?? null, coverage: g?.coverage
 console.log(`held unit after the worker died: ${said}`);
 const stderr = fs.readFileSync(path.join(root, 'crash.stderr'), 'utf8');
 ok(/worker: crash|exit 73|crash/.test(stderr), `the worker died in the second phase (${stderr.split('\n').filter((l) => /crash|exit/.test(l)).slice(0, 2).join(' | ').slice(0, 200)})`);
-const { realAttempt, ...gFirst } = g ?? {};
-const same = !!g && JSON.stringify(strip(gFirst)) === JSON.stringify(strip(rowOf(off, 'guard.ts', 'guardOk')));
+// (the lead's word of 22 Nov, with bef0d3a86d) the rows are compared without the run's mark (settingsMark), and the row of
+// the run made under the injected fault is checked apart to carry the mark with that name: it never passes as a normal row
+const { realAttempt, settingsMark, ...gFirst } = g ?? {};
+const { settingsMark: offMark, ...offFirst } = rowOf(off, 'guard.ts', 'guardOk') ?? {};
+ok((settingsMark?.testOnly ?? []).includes('LEAN_LEDGER_TEST_FAULT') && !offMark, `the row made under the injected fault carries the mark with its name, the other none (${JSON.stringify(settingsMark ?? null)}, ${JSON.stringify(offMark ?? null)})`);
+const same = !!g && JSON.stringify(strip(gFirst)) === JSON.stringify(strip(offFirst));
 ok(same && /worker ended before the second attempt/.test(String(realAttempt?.stop ?? '')), `the held unit's row is its first attempt's row (the same as with the mechanism off), naming the second attempt the worker did not end, never a failed task (equal ${same}; ${said})`);
 ok(f?.verdict === 'NEW' && proposedOf(f)?.check?.passed > 0 && p?.verdict === 'NEW' && proposedOf(p)?.check?.passed > 0, `the decided units keep their rows (${JSON.stringify([f?.verdict, f?.coverage, p?.verdict, p?.coverage])})`);
 if (process.env.REAL_KEEP) console.log(`kept ${root}`); else fs.rmSync(root, { recursive: true, force: true });
 if (failed) { console.log(`real-held-rows: ${failed} check(s) failed`); process.exit(1); }
-console.log('real-held-rows: 3 checks pass');
+console.log('real-held-rows: 4 checks pass');

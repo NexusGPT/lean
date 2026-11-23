@@ -41,9 +41,13 @@ const run = (extra) => {
   spawnSync('node', [path.join(here, '..', 'check.mjs'), '--parent', path.join(dir, 'parent.js'), '--candidate', path.join(dir, 'candidate.js'), '--unit', 'flush', '--n', '30', '--seed', '1', '--dafny-seconds', '5', '--no-project', '--out', out], { env, encoding: 'utf8', timeout: 240000 });
   try { return JSON.parse(fs.readFileSync(out, 'utf8')); } catch { return null; }
 };
-const on = run(BREAK ? 'deref-unblock' : null);
+// (22 Nov) since 972cb29117 (candidate 39, a module cell takes each value its module's own code writes) a second mechanism
+// reaches the return: the break turns both off; each alone off keeps the result (below)
+const BOTH = 'deref-unblock,cell-writes';
+const on = run(BREAK ? BOTH : null);
 ok(on && on.verdict === 'WITNESS', `the dereferenced null cell becomes a handle, the pair is told apart (verdict ${on?.verdict}: ${String(on?.reason ?? '').slice(0, 160)})`);
-const off = run('deref-unblock');
-ok(off && off.verdict !== 'WITNESS', `with the mechanism off the return is not reached (verdict ${off?.verdict})`);
+const off = run(BOTH);
+ok(off && off.verdict !== 'WITNESS', `with both mechanisms off (${BOTH}) the return is not reached (verdict ${off?.verdict})`);
+if (!BREAK) for (const one of BOTH.split(',')) { const r = run(one); ok(r && r.verdict === 'WITNESS', `with ${one} alone off the pair is still told apart (verdict ${r?.verdict})`); }
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`deref-unblock: ${checks} checks pass`);

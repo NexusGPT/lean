@@ -22,6 +22,33 @@ No record said so. Until the program's names are the context's own classes (the 
   - after each side's module evaluation (module units);
   - at the unit's end (runPairInProcess; the new-file child's units).
   A change is attributed to the side and phase whose guard first sees it.
+- EACH SIDE FROM THE TRUE STATE (the repair of 22 Nov): the guard at the end of a side's input (its run, or a module
+  unit's evaluation) takes away every member the side ADDED to a host holder (Reflect.deleteProperty, taken at load). The
+  other side and the next input then start from the true state, and each side's additions are its own: they are compared
+  INPUT BY INPUT, parent against candidate. Before, a member the parent added stayed for the candidate: the candidate's
+  identical addition was no new sighting, and the two sides read as adding differently. Pairs heap_3 (rename, clear,
+  markRead) and heap_shapes (retitle): a drawn key `constructor` or `__proto__` reached Object or Object.prototype through
+  a record lean handed, and both sides wrote the same member on the same input.
+- A member that cannot be taken away (not configurable) is a change the run keeps: ASK. A replaced or removed member, or
+  a frozen, sealed or non-extensible holder, is not taken back: ASK, as before.
+- Each input's module is loaded afresh (mountSides), so a load-time addition is in place for its own input's run.
+- EVERY PHASE (the phase guards of 22 and 23 Nov): a side's additions are taken away, and charged to the phase that made
+  them, wherever a side runs, not only at its input's end:
+  - lane B's mount (mountSides): a side's load-time additions are taken away when it is mounted and given back when its
+    own input runs (observeSide), so the other side mounts from the true state;
+  - the command sequences (runSequences): each side's path ends with its additions taken away;
+  - the warm compile of a module unit: its load leaves the realm as it found it;
+  - the environment programs (exec/program.mjs) and the class programs (exec/programs.mjs), where both sides stay alive
+    and their steps interleave: a SWAP, each side's additions taken away after its step and given back before its next
+    (realmGuard with end returns what it took; realmGive puts it back), so a side's own later steps still find them and
+    the other side never does. A plain end guard there would remove a side's own polyfill under its later steps.
+  The stack trap of 22 Nov (out/gp/trap2.log) found the additions the per-input guards missed in the environment
+  programs' setup mounts and in the search's mounts. LEAN_BREAK=realm-phase-guards: the per-input guards only.
+  Ruling 2 (below) lands with these guards: a phase left unguarded could make an "additions only" WITNESS false.
+- A FOUND DIFFERENCE STANDS (the lead's ruling 2 of 22 Nov): a WITNESS whose sides only ADDED members (nothing replaced,
+  removed or frozen) was shown with each side run from the true state, its exact replay through the same guards: it
+  stands, the key naming what each side added. A SAME answer whose additions differ stays ASK. An addition seen only at
+  the unit's end (made outside the per-input guards) is unattributed and reads ASK. LEAN_BREAK=realm-witness-stands: ASK.
 - The verdict:
   - a member replaced or removed, its attributes changed, or a holder frozen, sealed or made non-extensible, by either
     side or an unattributed phase: ASK, kind host-realm-changed, its words naming the path;
@@ -45,8 +72,8 @@ No record said so. Until the program's names are the context's own classes (the 
 - LEAN_BREAK=host-realm-guard: no fingerprint, no guard, no key.
 
 ## Limits
-- Both sides adding the same polyfill CONDITIONALLY (`if (!X.prototype.m) ...`) reads ASK: in one realm the second side
-  finds the member and adds nothing, which the detector cannot tell from a side that never adds it.
+- (closed by the repair of 22 Nov) both sides adding the same polyfill conditionally: each side now runs from the true
+  state, so both add it, alike.
 - A replaced Promise.prototype.then can end the worker before its end guard. The run then says it ended inside a unit
   (check.mjs: "the run ended before a verdict").
 
