@@ -2624,6 +2624,30 @@ async function replayCase(virtual, c, { spec, seed, ms, load, handedParams = nul
   return null;
 }
 
+// ----- (m-hard-ask, design/module-reader.md) a unit that writes its module's state, seen through a reader -----
+// One run on a fresh load of `file` (the candidate or a mutant's text): the case's own draw called (unless `alone`), then
+// the module's export `reader` called with no argument. Its outcome rendered, and whether its call asked the world (a
+// request on the trace: a clock read, a file, a fake): a reader that asks is never taken (no stub restates it here).
+async function readerRun(file, c, reader, { spec, seed, ms, load, handedParams = null, alone = false }) {
+  const draw = c.draw ?? c.i, env = Environment.writer(seed, draw); env.shapes = spec;
+  let loaded; try { loaded = await load(file, env, {}); } catch (e) { return { load: String(e?.message ?? e).slice(0, 120) }; }
+  const fn = loaded.exports?.[reader]; if (typeof fn !== 'function') return { load: 'no reader' };
+  await new Promise((r) => setImmediate(r)); env.trace.length = 0; env.pending.length = 0; pastLoad(env);
+  if (!alone) {
+    const picked = pickUnit(loaded.exports, spec, env); if (!picked) return { load: 'unit not callable' };
+    const drawn = inputsFor(spec, seed, draw, env); const inputs = c.recipe ? freshInput(c.step ? edgeInput(drawn, c.step) : drawn) : c.step ? edgeInput(drawn, c.step) : drawn;
+    if (c.recipe && !applyRecipe(inputs, c.recipe)) return { load: 'the searched input could not be made again' };
+    env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
+    env.callAnswers = new Map(); handedDraws(env, handedParams, { standIns: true });
+    let o; try { o = await observe({ env, unit: picked }, spec, inputs, ms); } catch (e) { return { load: `the run failed: ${String(e?.message ?? e).slice(0, 80)}` }; }
+    if (o.harness) return { load: 'out of its bound' };
+  }
+  const before = env.trace.length;
+  let out; try { const v = await fn(); out = { returned: render(v) }; } catch (e) { out = { threw: render(e) }; }
+  return { out, asked: env.trace.length > before };
+}
+const readerPlain = (v) => { try { const t = JSON.stringify(v); return t !== undefined && !/"\$[a-zA-Z]/.test(t); } catch { return false; } };
+
 // ----- (lane hs-literal-redraw, design/hs-literal-redraw.md) a value of a case, by the route its assertion states -----
 export const REDRAWS = 6; // the rounds a case is re-drawn on its literals at most (design/hs-literal-redraw.md)
 const formOf = (d, kind, j) => (kind === 'first' ? d : d?.[kind]?.[j]);
@@ -4108,6 +4132,45 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       if (droppedCases.length) record.droppedCases = droppedCases;
     }
     if (dropped.length) Object.assign(record, { dropped, unprintable }); // (lane hs-writer-partial) the kept cases no source prints, each with its reason; the usable ones it refused
+    // (m-hard-ask, design/module-reader.md) M3: a unit that returns nothing, called directly, whose kept cases leave planted
+    // changes alive: an export of its own module that takes no argument is its READER where a draw shows the reader's
+    // outcome after the unit's call differs from its outcome on a fresh load without the call; the reader never asks the
+    // world and gives the same outcome twice. Each such case is written as its own fresh load (vi.resetModules, the import
+    // again), the unit called with the case's own printed inputs, then the reader's outcome asserted; the planted changes
+    // are tried through the same two calls, and one the reader cannot see stays a survivor. The whole text is checked again
+    // under lean's runner model; a check that does not pass every case leaves the record as it was.
+    // LEAN_BREAK=module-reader: no reader is sought, as before
+    if (!broken('module-reader') && checking && dialect === 'vitest' && !own && !scripted && !through && !built.callers && record.check?.passed === record.check?.selected && kept.length && kept.every((c) => !c.via && !c.receiver && !c.script && Object.hasOwn(c.outcome ?? {}, 'returned') && (c.outcome.returned === undefined || JSON.stringify(c.outcome.returned) === '{"$undefined":true}')) && (kills?.planted ?? []).some((m) => m.killer === null && m.virtual)) {
+      const opts = { spec, seed, ms, load, handedParams };
+      let names = []; try { const env0 = Environment.writer(seed, 0); const l0 = await load(candidate, env0, {}); names = Object.keys(l0.exports ?? {}).filter((k) => k !== binding && k !== unit && typeof l0.exports[k] === 'function' && l0.exports[k].length === 0).sort(); } catch { names = []; }
+      const tries = [];
+      for (const reader of names.slice(0, 4)) {
+        const rows = [];
+        for (const c of kept.slice(0, 3)) {
+          const args = (c.args ?? []).map((x) => x); if (!readerPlain(args)) continue;
+          const a1 = await readerRun(candidate, c, reader, opts), a2 = await readerRun(candidate, c, reader, opts), b = await readerRun(candidate, c, reader, { ...opts, alone: true });
+          if (a1.load || a2.load || b.load || a1.asked || a2.asked || b.asked) { rows.length = 0; tries.push({ reader, not: a1.asked || b.asked ? 'it asks the world' : a1.load || b.load || a2.load }); break; }
+          if (JSON.stringify(a1.out) !== JSON.stringify(a2.out) || !Object.hasOwn(a1.out, 'returned') || !readerPlain(a1.out.returned)) continue; // twice alike, a value the test can state
+          if (JSON.stringify(a1.out) !== JSON.stringify(b.out)) rows.push({ c, args, after: a1.out.returned });
+        }
+        if (!rows.length) { if (!tries.some((x) => x.reader === reader)) tries.push({ reader, not: 'its outcome does not follow the write' }); continue; }
+        const told = [];
+        for (const m of kills.planted) {
+          if (m.killer !== null || !m.virtual) continue;
+          for (const r of rows) { const x = await readerRun(m.virtual, r.c, reader, opts); if (x.load || JSON.stringify(x.out) !== JSON.stringify({ returned: r.after })) { told.push(m); break; } }
+        }
+        const head = /import \{([^}]*)\} from ['"]vitest['"];/.exec(record.text);
+        let text = head && !/\bvi\b/.test(head[1]) ? record.text.replace(head[0], head[0].replace('{', '{ vi,')) : record.text;
+        text += ['', `describe(${JSON.stringify(`${unit} through ${reader}`)}, () => {`, ...rows.map((r, k) => [`  it(${JSON.stringify(`${unit}(${r.args.map((x) => JSON.stringify(x)).join(', ')}) then ${reader}() #${k + 1}`)}, async () => {`, '    vi.resetModules();', `    const m = await import('${place.importFrom}');`, `    await m.${binding}(${r.args.map((x) => JSON.stringify(x)).join(', ')});`, `    expect(await m.${reader}()).toEqual(${JSON.stringify(r.after)});`, '  });'].join('\n')), '});', ''].join('\n');
+        const r2 = await checkOf({ ...built, text });
+        if (r2.s.selected !== kept.length + rows.length || r2.s.passed !== r2.s.selected || r2.s.world) { tries.push({ reader, not: `the text through it does not pass lean's runner model (selected ${r2.s.selected}, passed ${r2.s.passed})` }); continue; }
+        record.text = text; record.check = r2.s; record.cases = (record.cases ?? kept.length) + rows.length;
+        record.throughReader = { reader, cases: rows.length, killed: told.length, claim: `the module's state the unit writes, asserted through ${reader}` };
+        if (record.mutants) record.mutants = { ...record.mutants, killed: (record.mutants.killed ?? 0) + told.length };
+        break;
+      }
+      if (!record.throughReader && tries.length) record.throughReader = { reader: null, tried: tries.slice(0, 4) };
+    }
     return record;
   }
 }
