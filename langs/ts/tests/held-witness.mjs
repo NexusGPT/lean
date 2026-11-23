@@ -24,7 +24,13 @@ ok(h?.certificate?.lanes?.B?.verdict === 'WITNESS' && /^spin-bound: lane B passe
 const costly = (k) => `export function f(x: number, s: string): number {\n  let r = 0;\n  if (x > 1000) { for (let i = 0; i < 3e5; i++) r ^= i; r = ${k}; }\n  const n = s.length * 1;\n  return r + n;\n}\n`;
 const g = run('gate', costly(1), costly(2), 'f', 15, brk('gate-costliest'));
 const wc = g?.certificate?.lanes?.B?.bound?.witnessControl ?? null;
-ok(g?.verdict === 'WITNESS' && (wc?.inconclusive ?? []).some((x) => /no time for two replays/.test(String(x.why))), `a costly witness input near the end of the unit: its control is named inconclusive, not run past the bound (${g?.verdict}; ${JSON.stringify(wc?.inconclusive ?? null).slice(0, 140)})`);
+// (the lead's word of 23 Nov, design/held-witness-first.md) the first witness's control runs at once, while time is left:
+// WITNESS, no inconclusive control; with LEAN_BREAK=held-witness-first the old outcome: the control at the end, named
+// inconclusive for want of time
+ok(g?.verdict === 'WITNESS' && !(wc?.inconclusive ?? []).length, `a costly witness input: its control runs at once, while time is left: WITNESS, none inconclusive (${g?.verdict}; ${JSON.stringify(wc?.inconclusive ?? null).slice(0, 140)})`);
+const go = run('gateold', costly(1), costly(2), 'f', 15, { ...brk('gate-costliest'), LEAN_BREAK: [brk('gate-costliest').LEAN_BREAK, 'held-witness-first'].filter(Boolean).join(',') });
+const wco = go?.certificate?.lanes?.B?.bound?.witnessControl ?? null;
+ok(go?.verdict === 'WITNESS' && (wco?.inconclusive ?? []).some((x) => /no time for two replays/.test(String(x.why))), `held-witness-first off, the old outcome: a costly witness input near the end of the unit: its control is named inconclusive, not run past the bound (${go?.verdict}; ${JSON.stringify(wco?.inconclusive ?? null).slice(0, 140)})`);
 fs.rmSync(dir, { recursive: true, force: true });
 if (failed) { console.log(`held-witness: ${failed} of ${checks} check(s) failed`); process.exit(1); }
 console.log(`held-witness: ${checks} checks pass`);

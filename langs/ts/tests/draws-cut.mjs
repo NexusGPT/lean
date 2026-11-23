@@ -4,10 +4,12 @@
 //   same@25:  two versions the same on every input, cut at input 25: the row keeps drawsCut { completed 25, drawn 30 }
 //             and its reason says "25 of 30 inputs completed on both sides before the cut"
 //   same@10:  the same, cut at input 10: completed 10
-//   differs:  a difference on every input, cut at input 25: ASK as today (held-witness holds a WITNESS only at its stages
-//             past the draws), never the same verdict, no count
+//   differs:  a difference on every input, cut at input 25: WITNESS, no count (the first witness is controlled at once,
+//             design/held-witness-first.md; changed by the lead's word of 23 Nov); with LEAN_BREAK=held-witness-first the
+//             old outcome: ASK, no count
 //   later:    two numbers, the change when a === b, first drawn at input 12 (seed 1; no literal in either text, a literal
-//             is drawn at input 0): counts handed for inputs 0 to 11, cut at 25: the count withdrawn, ASK, no count
+//             is drawn at input 0): counts handed for inputs 0 to 11, cut at 25: the count withdrawn, WITNESS, no count (the lead's
+//             word of 23 Nov); with LEAN_BREAK=held-witness-first the old outcome: ASK, no count
 //   aftercut: the change when a === b * b, first drawn at input 21, cut at 21: the same-on-inputs verdict says 21 of 30
 //             (the rule's known cost, design/draws-cut.md); the same pair uncut: WITNESS (the change is real)
 //   nocut:    no cut: the row as before (no drawsCut)
@@ -36,11 +38,13 @@ if (process.argv.includes('--break')) {
 const checks = [];
 const check = (name, ok, detail) => { checks.push(!!ok); console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? `: ${detail}` : ''}`); };
 const s25 = run('s25', SAME_P, SAME_C, 'stop-at:lane B@25'), s10 = run('s10', SAME_P, SAME_C, 'stop-at:lane B@10');
-const d25 = run('d25', SAME_P, DIFF_C, 'stop-at:lane B@25'), l25 = run('l25', TWO_P, LATER_C, 'stop-at:lane B@25'), none = run('none', SAME_P, SAME_C, ''), a21 = run('a21', TWO_P, AFTER_C, 'stop-at:lane B@21'), aAll = run('aAll', TWO_P, AFTER_C, '');
+const d25 = run('d25', SAME_P, DIFF_C, 'stop-at:lane B@25'), l25 = run('l25', TWO_P, LATER_C, 'stop-at:lane B@25'), d25o = run('d25o', SAME_P, DIFF_C, 'stop-at:lane B@25', 'held-witness-first'), l25o = run('l25o', TWO_P, LATER_C, 'stop-at:lane B@25', 'held-witness-first'), none = run('none', SAME_P, SAME_C, ''), a21 = run('a21', TWO_P, AFTER_C, 'stop-at:lane B@21'), aAll = run('aAll', TWO_P, AFTER_C, '');
 check('same@25: the row keeps 25 of 30 completed; at the floor (20) or above it reads the same-on-inputs verdict, its words the count', s25.cut?.completed === 25 && s25.cut?.drawn === 30 && s25.cut?.phase === 'lane B' && s25.verdict === 'PASS-bounded' && (s25.reason ?? '').startsWith('compared on 25 of 30 inputs; the rest cut by'), j(s25));
 check('same@10: under the floor: ASK, naming 10 of 30 and the floor', s10.cut?.completed === 10 && s10.cut?.drawn === 30 && s10.verdict === 'ASK' && (s10.reason ?? '').includes('10 of 30 inputs completed on both sides before the cut, none differing (under the floor of 20)'), j(s10));
-check('differs: a difference on every input, cut during the draws: ASK as today, no count', d25.verdict === 'ASK' && !d25.cut, j(d25));
-check('later: a difference at input 12 after counts were handed: the count withdrawn, ASK, no count', l25.verdict === 'ASK' && !l25.cut, j(l25));
+check('differs: a difference on every input, cut during the draws: WITNESS (controlled at once), no count', d25.verdict === 'WITNESS' && !d25.cut, j(d25));
+check('later: a difference at input 12 after counts were handed: the count withdrawn, WITNESS, no count', l25.verdict === 'WITNESS' && !l25.cut, j(l25));
+check('differs, held-witness-first off: the old outcome, ASK, no count', d25o.verdict === 'ASK' && !d25o.cut, j(d25o));
+check('later, held-witness-first off: the old outcome, the count withdrawn, ASK, no count', l25o.verdict === 'ASK' && !l25o.cut, j(l25o));
 check('nocut: the row as before, no count', none.verdict === 'PASS-bounded' && !none.cut, j(none));
 check('aftercut: a change only after the cut: the verdict says 21 of 30 (the known cost)', a21.verdict === 'PASS-bounded' && (a21.reason ?? '').startsWith('compared on 21 of 30 inputs') && a21.cut?.completed === 21, j(a21));
 check('aftercut, uncut: the same change is a WITNESS', aAll.verdict === 'WITNESS', j(aAll));
