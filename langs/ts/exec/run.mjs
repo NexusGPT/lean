@@ -1751,7 +1751,7 @@ export function sandbox(env, root) {
 
 // the unit's own function value (a free function, a method on its class's prototype or the class itself, a static), for
 // what its text tests (instances.mjs); null for a unit no such value holds
-function unitFunctionOf(exportsObj, spec) {
+export function unitFunctionOf(exportsObj, spec) {
   try {
     const units = exportsObj?.__lean_units ?? {};
     if (!spec.isMethod) { const f = units[spec.unit] ?? exportsObj?.[spec.unit]; return typeof f === 'function' ? f : null; }

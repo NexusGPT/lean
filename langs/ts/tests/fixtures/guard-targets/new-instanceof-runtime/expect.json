@@ -1,0 +1,27 @@
+{
+ "pr": {
+  "rows": [
+   {
+    "file": "u.ts",
+    "unit": "waitLabel",
+    "verdict": "ASK",
+    "reason": "AbortSignal: runtime table), and the written test holds no case of them"
+   }
+  ],
+  "project": "tsconfig.json"
+ },
+ "made": [
+  {
+   "file": "u.ts",
+   "unit": "waitLabel",
+   "made": 1,
+   "returned": 1,
+   "instances": [
+    {
+     "cls": "AbortSignal",
+     "how": "runtime table"
+    }
+   ]
+  }
+ ]
+}

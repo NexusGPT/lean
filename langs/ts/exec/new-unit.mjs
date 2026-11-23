@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom, fileClassFieldsDefine } from '../common.mjs';
-import { realOfSide, sandbox, pickUnit, observe as observeRun, injectedCut, clockCutsRecord, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf, askedAtLoad, runnerProfile } from './run.mjs';
+import { realOfSide, sandbox, pickUnit, unitFunctionOf, observe as observeRun, injectedCut, clockCutsRecord, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf, askedAtLoad, runnerProfile } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { Environment, BudgetError, render, ownLook, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline, quietCoreReads, quietCoreKinds, resetQuietCoreReads, quietCoreUsed, provisionalReads } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
@@ -29,7 +29,8 @@ import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeI
 export { freshInput };
 import { runTests, TEST_MODULES, ofRunner, runnerBlock, collectedBy, runnerGlobalsFor, collectedByEntry } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the writer
 import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
-import { inputsFor } from './gen.mjs';
+import { inputsFor, changedTurn } from './gen.mjs';
+import { classOperands, giveInstances, instanceTestsOf, instanceInput, standIns } from './instances.mjs'; // (design/guard-targets.md) the pair path's instance draws, on the new path too
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
 import { takeAfterRunErrors, setProbes, unitSecondsValue, HOLDS_MARK, literalMethodsAt, literalMethodCapture } from './run.mjs'; // (lane r3-outside) literal methods captured as run.mjs captures them
 import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lean's clock readings start from (load-clock)
@@ -867,7 +868,12 @@ function compileText(abs, src, options, lookup = null) {
   // decorators are observed but cannot replace the code being checked
   js = js.replace(/var __decorate = \(this && this\.__decorate\) \|\| function \(decorators, target, key, desc\) \{[\s\S]*?\n\};/,
     'var __decorate = function (decorators, target, key, desc) { var c = arguments.length, r = c < 3 ? target : desc === null ? Object.getOwnPropertyDescriptor(target, key) : desc; for (var i = decorators.length - 1; i >= 0; i--) { var d = decorators[i]; if (d) { if (d.__isFake === true && typeof __lean_decorated === "function") __lean_decorated(d.__fakePath); try { c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key); } catch (e) { if (!(e && e.__isFake)) throw e; } } } return r; };');
-  const compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, ...(cb ? { callbacks: { name: cb.name, units: cb.units } } : {}), sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName, ranKeys } } : {}) };
+  // (design/guard-targets.md) the class operands of the file's `instanceof` tests, read back after its evaluation (an
+  // import's binding, a local class, a global) as the pair path's shim reads them. LEAN_BREAK=guard-instances: none
+  const classSlot = `${unitSlot}_classes`, operands = broken('guard-instances') ? [] : classOperands(src);
+  if (operands.length) js += commonjs ? `\nexports.${classSlot} = function () { const o = {}; ${operands.map((n) => `try { o[${JSON.stringify(n)}] = ${n}; } catch (e) {}`).join(' ')} return o; };\n`
+    : `\nexport function ${classSlot}() { const o = {}; ${operands.map((n) => `try { o[${JSON.stringify(n)}] = ${n}; } catch (e) {}`).join(' ')} return o; }\n`;
+  const compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, ...(operands.length ? { classSlot } : {}), ...(cb ? { callbacks: { name: cb.name, units: cb.units } } : {}), sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName, ranKeys } } : {}) };
   Object.defineProperty(compiled, 'graph', { value: { key: graphKey, facade, sf }, enumerable: false }); // (lane m-speed) the parent's walk reads the key, the format and the parse
   if (tKey && !facade && testFresh.length < TEST_GRAPH) testFresh.push([tKey, graphEntry(compiled)]); // (lane m-merge-lean) handed back to the parent
   return compiled;
@@ -1604,7 +1610,7 @@ async function runNewInner(opts) {
   let spec, reading, decl, nullable = false, exactOptional = false;
   try {
     reading = typeof opts.loaded === 'function' ? opts.loaded() : opts.loaded ?? loadProgram(candidate, { project });
-    spec = attachFixtures(specOf(candidate, unit, { project, loaded: reading, packageValues: 'stand-in' }), fixtureModules, unit, { project });
+    spec = attachFixtures(specOf(candidate, unit, { project, loaded: reading, packageValues: 'stand-in', guardTargets: true }), fixtureModules, unit, { project }); // (design/guard-targets.md)
   } catch (e) { return { ...base, verdict: 'ASK', reason: `spec: ${e.message}`, loaded: true, inputs: 0, bound, records: [coverage('spec', `the declaration could not be read: ${e.message}`)] }; }
   try {
     decl = declaration(reading.sf, unit, reading.checker);
@@ -1617,6 +1623,7 @@ async function runNewInner(opts) {
   const plan = declared ? edgePlan(declared) : [];
   const edges = Math.min(plan.length, Math.floor(n / 2)); // the edge inputs come first, at most half the inputs: the generator's draws keep the rest
   let faults = 0;
+  const madeInputs = new Set(), instancesSeen = new Map(); let madeReturned = 0; // (design/guard-targets.md) the inputs made from the unit's guards, and those that returned
   const shapes = new Map(), fakes = new Set(), faultExamples = [];
   const throwsSeen = []; // (lane m-hard-ask-first-throw) each draw's throw, read for new:draws firstThrow
   const book = recordBook();
@@ -1665,6 +1672,14 @@ async function runNewInner(opts) {
     const step = i < edges ? plan[i] : null;
     const drawn = inputsFor(spec, seed, i, env);
     const inputs = step ? edgeInput(drawn, step) : drawn;
+    // (design/guard-targets.md) the pair path's instance draws on the odd inputs: a parameter the unit tests with
+    // `instanceof` is handed an instance of the class (the runtime table, its own constructor, else its prototype)
+    let instanced = false;
+    if (!broken('guard-instances') && instanceInput(i)) { try { const fn = unitFunctionOf(loaded.exports, spec); const tests = fn ? instanceTestsOf(fn) : []; if (tests.length) { const slot = Object.keys(loaded.exports ?? {}).find((k) => k.endsWith('_classes') && typeof loaded.exports[k] === 'function'); env.instanceClasses = slot ? loaded.exports[slot]() : {}; env.ctxGlobal ??= env.ctx ? vm.runInContext('globalThis', env.ctx) : undefined; instanced = giveInstances(env, inputs, tests, (t, f) => `instance#arg${t.param}.${[...t.path, f].join('.')}`); } } catch { instanced = false; } }
+    // (design/guard-targets.md) an input made from the unit's guards: a turn of the guard-target tier, or an instance given
+    const madeTurn = !broken('guard-targets') && changedTurn(spec, i) !== null;
+    if (madeTurn || instanced) madeInputs.add(i);
+    for (const m of env.instancesMade ?? []) instancesSeen.set(`${m.cls}|${m.how}`, m); env.instancesMade = [];
     env.argPool = inputs.filter(x => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
     const shown = inputs.map((x) => render(x)); // the input as the record names it, before the call may write into it
     if (newProbes) env.siteState.hits = callHits(env); // the statements the call completes, not the load
@@ -1691,6 +1706,7 @@ async function runNewInner(opts) {
     if (stopBy && observation.harness === 'timeout') observation.harness = stopBy.bound === 'call' ? `timeout (the call's CPU bound of ${stopBy.ms} ms: ${stopBy.cpuMs} ms of CPU)` : `timeout (the await's wall bound of ${stopBy.wallMs} ms${stopBy.unsettled ? ' with nothing armed to settle it' : ''}, the machine's load factor ${stopBy.loadFactor})`;
     if (observation.harness) { addInput(record, inputEntry(record, { i, family: step ? 'edge' : 'seeded', step, args: shown, admitted: 'unknown', observation, hits: env.siteState?.hits ?? null, asked: true })); return stop({ inputs: i, reason: `input ${i}: ${observation.harness}` }); }
     const threw = Object.hasOwn(observation.outcome, 'threw');
+    if (!threw && madeInputs.has(i)) madeReturned++;
     if (threw) { faults++; if (faultExamples.length < 3) faultExamples.push({ input: i, error: observation.outcome.threw }); if (!broken('first-throw') && throwsSeen.length < 64) { try { throwsSeen.push(throwOf(observation.raw?.threw, abs, opts.testsRoot ?? path.dirname(abs))); } catch { /* a throw that refuses to be read */ } } }
     for (const [key, value] of env.cache) if (value && value.__isFake) fakes.add(key);
     // (lane hs-load-closers-2, design/hs-load-closers-2-call-links.md) a package the loader linked by name while the call ran
@@ -1871,7 +1887,12 @@ async function runNewInner(opts) {
   // the draws, and the cases the writer's search kept that reached the body say how their input was made
   const written = broken('written-reach') ? null : book.list().find((x) => x?.kind === 'new:proposed-test' && x.written)?.written ?? null; // the written test's record, as the book holds it
   const writtenSaid = written?.reachedBody ? `; the written test reached the body in ${written.reachedBody} of its ${written.cases} case(s) (${Object.entries(written.reachedBy).filter(([, v]) => v).map(([k, v]) => `${v} ${k}`).join(', ')})` : '';
-  if (!broken('hs-new-draws')) book.add({ kind: 'new:draws', drawn: n, refused: refused.length, faults, returned: returnedDraws, ...(firstThrow ? { firstThrow } : {}), ...(written ? { written } : {}), claim: `of ${n} drawn inputs, ${refused.length} skipped (the module's evaluation refused their world), ${faults} threw, the rest returned${writtenSaid}` }, 'draws');
+  // (design/guard-targets.md) the inputs made from the unit's guards: how many, how many returned, the guards' lines, and
+  // how each instance was built (the runtime table, its own constructor, a real builtin, an object of its prototype: a fake)
+  const guardLines = [...new Set((spec?.changed ?? []).flatMap((t) => t.lines ?? []))].sort((a, b) => a - b);
+  const madeFromGuard = madeInputs.size && !broken('guard-targets') ? { made: madeInputs.size, returned: madeReturned, ...(guardLines.length ? { lines: guardLines } : {}), ...(instancesSeen.size ? { instances: [...instancesSeen.values()] } : {}) } : null;
+  const madeSaid = madeFromGuard ? `; ${madeFromGuard.made} input(s) made from the guard${guardLines.length ? (guardLines.length > 1 ? 's at lines ' : ' at line ') + guardLines.join(', ') : 's'}, ${madeFromGuard.returned} returned` : '';
+  if (!broken('hs-new-draws')) book.add({ kind: 'new:draws', drawn: n, refused: refused.length, faults, returned: returnedDraws, ...(firstThrow ? { firstThrow } : {}), ...(written ? { written } : {}), ...(madeFromGuard ? { madeFromGuard } : {}), claim: `of ${n} drawn inputs, ${refused.length} skipped (the module's evaluation refused their world), ${faults} threw, the rest returned${madeSaid}${writtenSaid}` }, 'draws');
   if (harnessStops) { bound.harnessStops = { inputs: harnessStops, first: harnessFirst }; book.add(coverage('draw', `${harnessStops} of ${n} inputs stopped by the harness's wall guard (the machine kept the call from a core, under its CPU bound): no observation (first, ${harnessFirst})`)); }
   if (refused.length) { bound.refusedWorlds = { inputs: refused.length, first: refused[0], reason: refusedReason }; book.add(coverage('load', `${refused.length} of ${n} inputs skipped: the module's evaluation refused their drawn world (first, input ${refused[0]}: ${refusedReason})`)); }
   { const rows = mergeWorldRows(worldAll); if (rows) book.add({ kind: 'new:world', rows: rows.sort((a, b) => b.n - a.n).slice(0, 48), claim: 'the world values this unit\'s inputs met, by provenance kind, name, when (load, run) and what lean answered; no claim about the unit' }, 'world'); } // (lane w9cs, design/w9cs-world-model.md rule 5)
@@ -1880,7 +1901,12 @@ async function runNewInner(opts) {
   // (design/written-reach.md, the lead's rule) a written test whose only cases past the guards rest on a state lean wrote
   // from outside (a field set on the receiver, a member of the world) proves nothing the program can do: ASK, said
   const stateOnly = !!written && returnedDraws === 0 && written.reachedBody > 0 && written.reachedBody === written.reachedBy.stateWritten;
-  return { ...base, verdict: stateOnly ? 'ASK' : 'NEW', ...(stateOnly ? { reason: `reached only by a state written directly: ${(written.stateMembers ?? []).join(', ') || 'a member'}` } : {}), loaded: true, inputs: n, seed, fakes: [...fakes].sort(), faults, faultExamples, traceShape: [...shapes.values()], bound, records: book.list(), declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}), ...(tests ? { tests: tests.summary } : {}), ...(networkDenied() ? { sandbox: sandboxEntry() } : {}), ...(opts.sandboxSpawn ? { sandboxSpawned: spawnRefusals() } : {}) };
+  // (design/guard-targets.md, the wrong-decision rule) the only draws past the guards were made from them, and the written
+  // test holds no case of them: it walks the refused path alone, so the row asks, naming the guard and the count
+  const madeUnwritten = !stateOnly && !!madeFromGuard && madeFromGuard.returned > 0 && returnedDraws === madeFromGuard.returned && !(written?.reachedBy?.madeFromGuard > 0);
+  const askWhy = stateOnly ? `reached only by a state written directly: ${(written.stateMembers ?? []).join(', ') || 'a member'}`
+    : madeUnwritten ? `${madeFromGuard.returned} input(s) made from the guard${guardLines.length ? (guardLines.length > 1 ? 's at lines ' : ' at line ') + guardLines.join(', ') : 's'} returned${madeFromGuard.instances ? ' (' + madeFromGuard.instances.map((m) => m.cls + ': ' + m.how).join('; ') + ')' : ''}, and the written test holds no case of them: it asserts the refused path alone` : null;
+  return { ...base, verdict: askWhy ? 'ASK' : 'NEW', ...(askWhy ? { reason: askWhy } : {}), loaded: true, inputs: n, seed, fakes: [...fakes].sort(), faults, faultExamples, traceShape: [...shapes.values()], bound, records: book.list(), declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}), ...(tests ? { tests: tests.summary } : {}), ...(networkDenied() ? { sandbox: sandboxEntry() } : {}), ...(opts.sandboxSpawn ? { sandboxSpawned: spawnRefusals() } : {}) };
 }
 
 // a call as a test restates it (new-test.mjs): its input, its outcome, the statements of the probed unit it completed; the

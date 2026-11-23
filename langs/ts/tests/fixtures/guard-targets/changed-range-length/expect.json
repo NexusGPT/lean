@@ -1,0 +1,12 @@
+{
+ "pr": {
+  "rows": [
+   {
+    "file": "u.ts",
+    "unit": "portLabel",
+    "verdict": "WITNESS"
+   }
+  ]
+ },
+ "made": []
+}

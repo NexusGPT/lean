@@ -19,7 +19,7 @@ import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-glo
 import { runTests, ofRunner, TEST_MODULES } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the loader's readers
 import { environmentOf, ownRun, namingRun, siblingRun, readsAs, aliasTarget } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration; (lane hs-runner-manifest) the repository's run of a file
 import { ownMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) a builtin's member lean linked as Node's own
-import { inputsFor, WORLD } from './gen.mjs';
+import { inputsFor, WORLD, changedTurn } from './gen.mjs';
 import { edgeInput, member } from './declared.mjs';
 import { HANDED_CALL } from './spec.mjs';
 import { pickUnit, observe, treeOf, registerSide } from './run.mjs'; // (lane w9g11) registerSide: a mutant's or a sibling's copy stands for the candidate
@@ -3015,13 +3015,13 @@ const caseKey = (c) => JSON.stringify([c.args, c.outcome, c.reached, c.taken, c.
 // leaves), `members` (the receiver built by the class's own constructor), `stateWritten` (a field of the receiver or a
 // world member lean set from outside: an object receiver's drawn fields, a search change of `this.<member>`). A case
 // reached the body when it returned (a throw at a guard is no reach). LEAN_BREAK=written-reach: no record
-export function writtenReach(kept) {
-  const by = { drawn: 0, search: 0, members: 0, stateWritten: 0 }, reachedBy = { drawn: 0, search: 0, members: 0, stateWritten: 0 }, state = new Set();
+export function writtenReach(kept, made = () => false) {
+  const by = { drawn: 0, madeFromGuard: 0, search: 0, members: 0, stateWritten: 0 }, reachedBy = { drawn: 0, madeFromGuard: 0, search: 0, members: 0, stateWritten: 0 }, state = new Set();
   for (const c of kept) {
     const texts = Array.isArray(c.search) ? c.search : [];
     const wrote = texts.map((x) => /^world this\.([\w$]+)/.exec(String(x))?.[1]).filter(Boolean);
     const fields = c.receiver?.kind === 'object' ? c.receiver.fields ?? [] : [];
-    const how = wrote.length || fields.length ? 'stateWritten' : c.recipe ? 'search' : c.receiver?.kind === 'constructed' ? 'members' : 'drawn';
+    const how = wrote.length || fields.length ? 'stateWritten' : c.recipe ? 'search' : c.receiver?.kind === 'constructed' ? 'members' : typeof (c.draw ?? c.i) === 'number' && made(c.draw ?? c.i) ? 'madeFromGuard' : 'drawn';
     if (how === 'stateWritten') for (const m of [...wrote, ...fields]) state.add(m);
     by[how]++;
     if (c.outcome && Object.hasOwn(c.outcome, 'returned')) reachedBy[how]++;
@@ -4101,7 +4101,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       continue;
     }
     const { text, stubs, callers, location, valueKinds } = built;
-    const record = withAbsent(candidate, { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, ...(broken('written-reach') ? {} : { written: writtenReach(kept) }), mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
+    const record = withAbsent(candidate, { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, ...(broken('written-reach') ? {} : { written: writtenReach(kept, (i) => !broken('guard-targets') && changedTurn(spec, i) !== null) }), mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
       world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
       ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
       ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
