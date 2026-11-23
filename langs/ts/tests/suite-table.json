@@ -46,10 +46,6 @@
    "finding": "the repair decides nothing: outside the declared type its move is refused (no word in the record), inside it the draws reach the line alone (out/sw/r1/finding-row1.txt)",
    "since": "d4d23765b9"
   },
-  "tests/verdict-first.mjs": {
-   "finding": "a new unit with a long loop: its first call runs past the per-call CPU bound (2000 ms) since its draws record their meets; the unit loses its verdict",
-   "since": "58f925b71f"
-  },
   "tests/w9ab-world-calls.mjs": {
    "finding": "a module that throws its own error when an environment value is absent, drawn absent under one seed: asked at module evaluation",
    "since": "64289bfa12"
