@@ -1,0 +1,20 @@
+{
+ "pr": {
+  "rows": [
+   {
+    "file": "u.ts",
+    "unit": "shortSha",
+    "verdict": "NEW"
+   }
+  ]
+ },
+ "written": [
+  {
+   "file": "u.ts",
+   "unit": "shortSha",
+   "reachedBy": {
+    "drawn": 1
+   }
+  }
+ ]
+}

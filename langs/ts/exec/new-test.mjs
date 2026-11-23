@@ -3010,6 +3010,26 @@ export const SEARCH_INDEX = 900000; // a searched case's index: past every draw'
 // replay must ask the same requests and take the same answers (caseKey holds the world)
 const callAsks = (c) => !!c.world?.pending?.length;
 const caseKey = (c) => JSON.stringify([c.args, c.outcome, c.reached, c.taken, c.drives ?? null, c.callbacks ?? null, c.world ?? null]);
+// (m-merge-lean, design/written-reach.md, the lead's ruling of 23 Nov) what the written test reached and how each case's
+// input was made: `drawn` (one of the unit's draws as drawn), `search` (the writer's search changed a drawn input's own
+// leaves), `members` (the receiver built by the class's own constructor), `stateWritten` (a field of the receiver or a
+// world member lean set from outside: an object receiver's drawn fields, a search change of `this.<member>`). A case
+// reached the body when it returned (a throw at a guard is no reach). LEAN_BREAK=written-reach: no record
+export function writtenReach(kept) {
+  const by = { drawn: 0, search: 0, members: 0, stateWritten: 0 }, reachedBy = { drawn: 0, search: 0, members: 0, stateWritten: 0 }, state = new Set();
+  for (const c of kept) {
+    const texts = Array.isArray(c.search) ? c.search : [];
+    const wrote = texts.map((x) => /^world this\.([\w$]+)/.exec(String(x))?.[1]).filter(Boolean);
+    const fields = c.receiver?.kind === 'object' ? c.receiver.fields ?? [] : [];
+    const how = wrote.length || fields.length ? 'stateWritten' : c.recipe ? 'search' : c.receiver?.kind === 'constructed' ? 'members' : 'drawn';
+    if (how === 'stateWritten') for (const m of [...wrote, ...fields]) state.add(m);
+    by[how]++;
+    if (c.outcome && Object.hasOwn(c.outcome, 'returned')) reachedBy[how]++;
+  }
+  const reachedBody = Object.values(reachedBy).reduce((a, b) => a + b, 0);
+  return { cases: kept.length, reachedBody, by, reachedBy, ...(state.size ? { stateMembers: [...state].sort() } : {}) };
+}
+
 async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
   const done = new Set(usable.flatMap((c) => c.reached ?? []));
   const missed = listed.filter((t) => !done.has(t));
@@ -4081,7 +4101,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       continue;
     }
     const { text, stubs, callers, location, valueKinds } = built;
-    const record = withAbsent(candidate, { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
+    const record = withAbsent(candidate, { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, ...(broken('written-reach') ? {} : { written: writtenReach(kept) }), mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
       world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
       ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
       ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
