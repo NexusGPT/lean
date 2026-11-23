@@ -25,7 +25,7 @@
 // Lane B draws its values first on every unit; the report names the file and its hash, each certificate carries the
 // hash, and the cache keys on it. Without a root file, each unit reads the nearest `.lean/values.json` above its file.
 import { startClosed, closedFlags } from './exec/closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
-import { RUN_SETTINGS, settingsMark, settingsOn } from './exec/run-settings.mjs'; // (m-hard-ask, design/run-settings.md)
+import { RUN_SETTINGS, settingsMark, settingsOn, verdictSettings } from './exec/run-settings.mjs'; // (m-hard-ask, design/run-settings.md)
 import { isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { closedSpawn, ownRepoSpawn } from './exec/closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
 import fs from 'node:fs';
@@ -1812,7 +1812,7 @@ async function prWorker(opts) {
             calleeSummaries: { parent: parent.callees, candidate: candidate.callees },
             fileContext: { parent: parent.fileContext, candidate: candidate.fileContext },
             imports: { parent: parent.imports, candidate: candidate.imports }, tsconfig: { parent: parent.tsconfig, candidate: candidate.tsconfig },
-            flags: { n, seed, dafnySeconds, project, deep, scope: scope.has(u.name) || scope.has(`${rel}:${u.name}`), adapters, values: valuesHash(headFile ?? baseFile),
+            flags: { ...((vs) => (vs ? { settings: vs } : {}))(verdictSettings()), unitSeconds: unitSecondsValue(), timeBudget: timeBudget ?? null, n, seed, dafnySeconds, project, deep, scope: scope.has(u.name) || scope.has(`${rel}:${u.name}`), adapters, values: valuesHash(headFile ?? baseFile),
               file: rel, unit: u.name, caller: !!caller, ...(prTests.length ? { prTests: testsKey } : {}) } });
           cacheFile = path.join(cacheDir, key + '.json');
         }); } catch (e) { console.error('Cache key unavailable: ' + (e.code ?? e.name)); }

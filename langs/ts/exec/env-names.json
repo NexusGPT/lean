@@ -1,6 +1,6 @@
 {
  "version": 1,
- "what": "every environment name lean's code reads (exec/, the entries, ci/, solve/, translate/ and the rest of langs/ts; tests, fixtures, vendor, design and node_modules left out), each with its class: switch (a mechanism's word), testOnly (a test's injection or a debugging aid), operator (a setting of the run); changesVerdict: it can change a verdict or a row's words (the reading of 22 Nov, out/env/env-table.tsv). exec/run-settings.mjs records every switch and testOnly name present and every operator name with changesVerdict; tests/env-names.mjs checks this file against the code.",
+ "what": "every environment name lean's code reads (exec/, the entries, ci/, solve/, translate/ and the rest of langs/ts; tests, fixtures, vendor, design and node_modules left out), each with its class: switch (a mechanism's word), testOnly (a test's injection or a debugging aid), operator (a setting of the run); changesVerdict: it can change a verdict or a row's words (the reading of 22 Nov, out/env/env-table.tsv). exec/run-settings.mjs records every switch and testOnly name present and every operator name with changesVerdict; tests/env-names.mjs checks this file against the code. notKeyed: a changesVerdict name the cache keys leave out, with the reason (every other changesVerdict name enters the key of every cached result by its value: tests/stepcache.mjs and pr.mjs unitKey; tests/env-names.mjs check 5).",
  "names": {
   "LEAN_ADDED_SOURCES": {
    "class": "switch",
@@ -40,7 +40,8 @@
   },
   "LEAN_CPU_BASELINE": {
    "class": "operator",
-   "changesVerdict": true
+   "changesVerdict": true,
+   "notKeyed": "measured once per suite run (the CPU rate): keyed, no entry would be read again; a result that hit a bound is not stored"
   },
   "LEAN_DECORATOR_FIXTURES": {
    "class": "testOnly",
@@ -260,7 +261,8 @@
   },
   "PATH": {
    "class": "operator",
-   "changesVerdict": true
+   "changesVerdict": true,
+   "notKeyed": "where tools are found: the tools a cached result rests on are keyed by their versions (dafny's in pr.mjs's context; Z3's and node's in the step cache) and LEAN_Z3 by its value"
   },
   "TZ": {
    "class": "operator",

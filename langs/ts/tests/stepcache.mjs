@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { z3Binary } from '../solve/z3.mjs';
 import { broken } from '../break.mjs'; // step-cache-sweep's switch
+import { VERDICT_KEY_NAMES } from '../exec/run-settings.mjs'; // (lane m-merge-lean-key-names) the names file's keyed names
 import { dafnyWallCapMs } from './pool.mjs'; // `dafny --version` runs no solver: spawnSync's own timeout kills all it started
 
 export const CACHE_DIR = process.env.LEAN_STEP_CACHE_DIR || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'lean', 'steps');
@@ -144,7 +145,10 @@ export const NOT_ROW_SETTINGS = {
 // process's own; a node change can change rows. Under LEAN_STEP_CACHE_SETTINGS=off: not keyed, as before
 let pathNode = null;
 const nodeVersionOf = (cmd) => (process.env.LEAN_STEP_CACHE_SETTINGS === 'off' ? null : cmd === process.execPath ? process.version : cmd === 'node' ? (pathNode ??= (spawnSync('node', ['--version'], { encoding: 'utf8', timeout: 20000 }).stdout ?? '').trim() || 'node version unknown') : null);
-const settingsKeyed = () => (process.env.LEAN_STEP_CACHE_SETTINGS === 'off' ? {} : Object.fromEntries(ROW_SETTINGS.filter((k) => !PRODUCER_SWITCHES.includes(k) && process.env[k] !== undefined && process.env[k] !== '').sort().map((k) => [k, process.env[k]])));
+// (lane m-merge-lean-key-names, the lead's ruling of 23 Nov) the names ROW_SETTINGS lists and every keyed name of
+// exec/env-names.json (VERDICT_KEY_NAMES), once each: a changesVerdict name never stays out because no list names it
+export const KEYED_SETTINGS = () => [...new Set([...ROW_SETTINGS, ...(broken('key-names') ? [] : VERDICT_KEY_NAMES)])];
+const settingsKeyed = () => (process.env.LEAN_STEP_CACHE_SETTINGS === 'off' ? {} : Object.fromEntries(KEYED_SETTINGS().filter((k) => !PRODUCER_SWITCHES.includes(k) && process.env[k] !== undefined && process.env[k] !== '').sort().map((k) => [k, process.env[k]])));
 const answerEnv = () => Object.fromEntries(ANSWER_ENV.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
 function lookup(cmd, args, { root, files = [], outs = [], env = null, normalise = [] }) {
   const norm = (s) => normalise.reduce((t, [from, to]) => (from ? t.split(from).join(to) : t), String(s));

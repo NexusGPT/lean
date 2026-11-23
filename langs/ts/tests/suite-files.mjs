@@ -124,6 +124,7 @@ export const JOINED = [
   'tests/interface-return-witness.mjs',
   'tests/joined-places.mjs',
   'tests/js-class-fields.mjs',
+  'tests/key-names.mjs',
   'tests/keyed-reads.mjs',
   'tests/kind-climb-once.mjs',
   'tests/korat-slots.mjs',
