@@ -1,0 +1,8 @@
+{
+ "why": "lane m-merge-lean (exec/run.mjs mountSides; the lead's ruling of 23 Nov, case 1). Both sides' top level throw the same on a literal (JSON.parse of a text the program writes) with no call into lean's world before the throw: the program's own throw, as in reality, so the module is not loaded and its function is never called: ASK, load failed on both sides. Under w9ep rule 6 (38483cda1b) the unit ran and its change was a WITNESS. LEAN_BREAK=own-throw-load: WITNESS, as before.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "scaled": "ASK" },
+ "break": [{ "mechanism": "own-throw-load", "b": { "scaled": "WITNESS" } }]
+}

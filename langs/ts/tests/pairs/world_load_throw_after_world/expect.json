@@ -1,0 +1,8 @@
+{
+ "why": "lane m-merge-lean (exec/run.mjs mountSides; the lead's ruling of 23 Nov, case 2). The twin of world_load_throw_own: a process-model operation (process.cwd) comes before the same throw, so the load ended after a call into lean's world: rule 6 of w9ep stays, the unit runs on what the load defined and its change is a WITNESS, whose record names each side's load end (the error, the count of world operations before it) and whose reason says the load ended under lean's world. LEAN_BREAK=w9ep-load-throw: ASK.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "scaled": "WITNESS" },
+ "break": [{ "mechanism": "w9ep-load-throw", "b": { "scaled": "ASK" } }]
+}

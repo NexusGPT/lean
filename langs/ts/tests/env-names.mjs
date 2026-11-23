@@ -12,6 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url)), ts = path.resolve(her
 const BREAK = process.argv.includes('--break');
 const file = JSON.parse(fs.readFileSync(path.join(ts, 'exec', 'env-names.json'), 'utf8')).names;
 if (BREAK) delete file[Object.keys(file).sort().at(-1)];
+if (process.argv.includes('--break-key')) delete file.PATH.notKeyed; // (lane m-merge-lean-key-names) check 5's red: a changesVerdict name in no key and with no reason
 const SKIP = new Set(['tests', 'conformance', 'fixtures', 'vendor', 'design', 'node_modules', '.git']);
 const DOT = /process\.env\.([A-Z][A-Z0-9_]+)/g, BR = /process\.env\[\s*['"]([A-Z][A-Z0-9_]+)['"]\s*\]/g, IDX = /\b(?:process\.)?env\[\s*([A-Za-z_][A-Za-z0-9_]*)\s*\]/g, ENVOBJ = /\benv\.(LEAN_[A-Z0-9_]+)/g;
 const CONST = /(?:export\s+)?const\s+([A-Z_][A-Z0-9_]*)\s*=\s*['"]([A-Z][A-Z0-9_]+)['"]/g;
@@ -34,5 +35,12 @@ check(badClass.length === 0, `3. a class and changesVerdict on each: ${badClass.
 const rs = await import('../exec/run-settings.mjs');
 const want = (cls, vo) => Object.keys(file).filter((k) => file[k].class === cls && (!vo || file[k].changesVerdict)).sort().join(',');
 check(rs.SWITCH_NAMES.join(',') === want('switch') && rs.TEST_ONLY_NAMES.join(',') === want('testOnly') && rs.OPERATOR_NAMES.join(',') === want('operator', true), `4. run-settings lists from the file: switch ${rs.SWITCH_NAMES.length}, testOnly ${rs.TEST_ONLY_NAMES.length}, operator ${rs.OPERATOR_NAMES.length}`);
+// 5. (lane m-merge-lean-key-names, the lead's ruling of 23 Nov) every changesVerdict name is keyed by both caches (the
+// step cache's KEYED_SETTINGS and pr.mjs unitKey's settings, both from VERDICT_KEY_NAMES) or the file says why not
+{ const sc = await import('./stepcache.mjs'), keyed = new Set(sc.KEYED_SETTINGS()), prText = fs.readFileSync(path.join(ts, 'pr.mjs'), 'utf8');
+  const cv = Object.keys(file).filter((k) => file[k].changesVerdict).sort();
+  const out = cv.filter((k) => !(typeof file[k].notKeyed === 'string' && file[k].notKeyed.length > 10) && !(rs.VERDICT_KEY_NAMES.includes(k) && keyed.has(k)));
+  const prKeys = /flags: \{ \.\.\.\(\(vs\) => \(vs \? \{ settings: vs \} : \{\}\)\)\(verdictSettings\(\)\), unitSeconds: unitSecondsValue\(\), timeBudget/.test(prText);
+  check(out.length === 0 && prKeys, `5. changesVerdict names: ${cv.length}; keyed by neither cache and with no reason: ${out.length}${out.length ? ' (' + out.join(', ') + ')' : ''}; pr.mjs unitKey holds them: ${prKeys}`); }
 console.log(bad ? `env-names: ${bad} of ${n} check(s) failed` : `env-names: ${n} checks pass`);
 process.exit(bad ? 1 : 0);

@@ -15,6 +15,12 @@ import { readFileSync } from 'node:fs';
 export const ENV_NAMES = JSON.parse(readFileSync(new URL('./env-names.json', import.meta.url), 'utf8')).names;
 const ofClass = (cls, verdictOnly = false) => Object.keys(ENV_NAMES).filter((k) => ENV_NAMES[k].class === cls && (!verdictOnly || ENV_NAMES[k].changesVerdict)).sort();
 export const SWITCH_NAMES = ofClass('switch'), TEST_ONLY_NAMES = ofClass('testOnly'), OPERATOR_NAMES = ofClass('operator', true);
+// (lane m-merge-lean-key-names, the lead's ruling of 23 Nov) every name that can change a verdict or a row's words enters
+// the key of every cached result by its value (a folder by its path: the checker's store path holds its identity), unset
+// as unset; a name the file marks notKeyed (with its reason) is left out. Read at the moment the key is made.
+// LEAN_BREAK=key-names: none (the keys as before)
+export const VERDICT_KEY_NAMES = Object.keys(ENV_NAMES).filter((k) => ENV_NAMES[k].changesVerdict && !ENV_NAMES[k].notKeyed).sort();
+export const verdictSettings = () => (broken('key-names') ? null : Object.fromEntries(VERDICT_KEY_NAMES.filter((k) => process.env[k] !== undefined && process.env[k] !== '').map((k) => [k, process.env[k]])));
 const present = (names) => Object.fromEntries(names.filter((k) => Object.hasOwn(process.env, k) && process.env[k] !== '').map((k) => [k, process.env[k]])); // an empty value is no setting (lean's readers take '' as unset)
 export const RUN_SETTINGS = Object.freeze({ readAt: 'the process start (exec/run-settings.mjs loaded)', hostRealmClosed: hostRealmClosed(), switches: Object.freeze(present(SWITCH_NAMES)), testOnly: Object.freeze(present(TEST_ONLY_NAMES.filter((k) => ENV_NAMES[k].changesVerdict))), operator: Object.freeze(present(OPERATOR_NAMES)) });
 export const settingsOn = () => !broken('run-settings');

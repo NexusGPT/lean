@@ -35,10 +35,6 @@
   "tests/w9ee-installed-spin.mjs": "time-measure"
  },
  "expected": {
-  "tests/ci/refusals.test.mjs": {
-   "finding": "a difference reported on a module that throws at load on both sides (loader.ts: lane B runs the unit, the records hold no load failure), since 6 Nov, between aa92aad2ad and 38483cda1b (out/sw/ref3/finding-loader.txt)",
-   "since": "38483cda1b"
-  },
   "tests/observed-two-form.mjs": {
    "finding": "the no-real-act rule counts any builtin call lean answered with a stand-in at load as an act: a debug-log call takes the observed test away",
    "since": "5403dfb244"
