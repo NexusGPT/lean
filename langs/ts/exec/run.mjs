@@ -2718,6 +2718,11 @@ const cpuNow = () => (typeof process.threadCpuUsage === 'function' ? process.thr
 const cpuSpentMs = (u0) => { const u = cpuNow(); return (u.user - u0.user + u.system - u0.system) / 1000; };
 let unitSecondsDefault = UNIT_SECONDS;
 export const setUnitSeconds = (s) => { unitSecondsDefault = unitSecondsValue(s); }; // pr.mjs: the run's per-unit bound
+// (m-hard-ask, design/unit-share.md) the first pass's share of the unit about to run (pr.mjs, when the run's budget holds
+// fewer units than are left at the floor): lane B's run ends at it only at an input boundary, after at least one input
+// completed on both sides; null: no first pass. LEAN_BREAK=unit-share: never set
+let firstPassSeconds = null;
+export const setFirstPassSeconds = (s) => { firstPassSeconds = s === null || s === undefined || broken('unit-share') ? null : Math.max(0, Number(s)); };
 export function unitSecondsValue(s) {
   if (s === undefined || s === null) return unitSecondsDefault;
   const n = Number(s);
@@ -2959,21 +2964,36 @@ export async function runPair(opts) {
     const readingSeconds = () => (broken('w9ee-reading-bound') ? 0 : reading);
     const allowance = () => seconds * contention + timedOut * callMs / 1000 + readingSeconds(); // the bound for an idle core, stretched by the unit's measured CPU slowdown, plus the budget of every call that hit its own, plus lean's own reading of the types
     let held = null; // (lane m-speed, design/held-witness.md) the result the worker handed before an optional stage
+    // (m-hard-ask, design/unit-share.md) the first pass's share: the unit ends at it once a hold says an input boundary
+    // was passed with at least one input complete on both sides (or a witness held); before that, only its own bound
+    const firstPass = firstPassSeconds !== null && firstPassSeconds < seconds && !broken('unit-share') ? firstPassSeconds : null;
+    const shareTest = /^first-cut:(.+)$/.exec(process.env.LEAN_SHARE_TEST ?? '');
+    const FIRST_WHY = 'first-pass share';
+    const boundaryHeld = () => !!held && (held.drawsOnly || (held.partial && held.completed >= 1) || (!held.drawsOnly && !held.partial));
+    const tryFirst = () => { if (firstPass === null || done || !boundaryHeld()) return; if (shareTest ? new RegExp(shareTest[1]).test(String(opts.unit)) : cpuSeen >= firstPass) killAt(FIRST_WHY); };
     const testStop = process.env.LEAN_PHASE_KEEPS_TEST ?? ''; // (m-hard-ask) tests/phase-keeps.mjs's injected stop, off unless set
     const killAt = (why) => {
       if (testStop === 'no-bound') return; // (m-hard-ask, tests/phase-keeps.mjs) the test's run with no bound: only the worker's own fits decide
       try { child.kill('SIGKILL'); } catch { /* already gone */ }
+      if (why === FIRST_WHY && held) { // (m-hard-ask, design/unit-share.md) the first pass's end: a held witness stands; a same asks
+        const fp = { seconds: Math.round(firstPass * 10) / 10, phase: last?.phase ?? null, input: last?.input ?? null, cpuSeconds: Math.round(cpuSeen) };
+        if (!held.drawsOnly && !held.partial) { end({ ...held, bound: { ...(held.bound ?? {}), firstPass: { ...fp, witness: true } } }); return; }
+        const K = held.partial ? held.completed : (held.bound?.budgetSkipped?.compared ?? held.bound?.states?.length ?? null), N = held.partial ? held.drawn : (held.bound?.budgetSkipped?.drawn ?? held.bound?.n ?? null);
+        const floor = N === null ? null : comparedFloorOf(N), under = K !== null && floor !== null && K < floor;
+        end({ verdict: 'ASK', kind: 'first-pass', unit: opts.unit, reason: `compared on ${K ?? '?'} of ${N ?? '?'} inputs in the first pass${under ? `, under the floor of ${floor}` : ''}; the search was not run: time (the first pass's share of ${fp.seconds} s of lane B per unit; ${held.partial ? 'the draws were cut at an input boundary' : 'the draws were complete'})`, bound: { ...(held.bound ?? {}), firstPass: { ...fp, completed: K, drawn: N, floor, draws: held.partial ? 'cut' : 'complete' } } });
+        return;
+      }
       const ask = ({ verdict: 'ASK', kind: 'spin-bound', unit: opts.unit, reason: `spin-bound: lane B passed its ${why} bound of ${seconds} s per unit (--unit-seconds${contention > 1 ? `, stretched ${contention.toFixed(2)} times by the measured CPU slowdown of a shared core` : ''}${timedOut ? `, plus ${timedOut} call(s) at their own ${callMs} ms bound` : ''}${readingSeconds() >= 0.5 ? `, plus ${Math.round(readingSeconds())} s of lean's own reading of the project's types` : ''}) after ${Math.round((Date.now() - started) / 1000)} s of wall time and ${Math.round(cpuSeen)} s of CPU time; the worker was killed at ${crumbOf(last)}`, bound: { unitSeconds: seconds, cpuSeconds: Math.round(cpuSeen), wallSeconds: Math.round((Date.now() - started) / 1000), killedAt: last, n: opts.n ?? 200, seed: opts.seed ?? 1, ms: opts.ms ?? 2000 } }); if (!broken('clock-cuts') && !broken('clock-cuts-all')) ask.bound.clockCuts = { killed: { bound: why, phase: last?.phase ?? null, input: last?.input ?? null, side: last?.side ?? null } }; // (m-hard-ask, design/clock-cuts.md) the kill at the unit's bound, the clock that ended the run
       if (held && held.drawsOnly && !broken('phase-keeps')) { const cut = { phase: last?.phase ?? null, input: last?.input ?? null, bound: why, unitSeconds: seconds, cpuSeconds: Math.round(cpuSeen), wallSeconds: Math.round((Date.now() - started) / 1000), words: ask.reason }; end({ ...held, reason: `draws only: the later phase ${cut.phase ?? 'past the draws'} did not finish (lane B's ${why} bound of ${seconds} s per unit, after ${cut.cpuSeconds} s of CPU time)${held.reason ? `; ${held.reason}` : ''}`, bound: { ...(held.bound ?? {}), laterPhaseCut: cut, ...(ask.bound.clockCuts ? { clockCuts: ask.bound.clockCuts } : {}) } }); return; } if (held && held.partial && !broken('draws-cut')) { const floor = comparedFloorOf(held.drawn), cut = { completed: held.completed, drawn: held.drawn, floor, phase: last?.phase ?? null, input: last?.input ?? null, bound: why }; if (cut.completed >= floor && !broken('draws-cut-verdict')) { end({ verdict: 'PASS-bounded', unit: opts.unit, reason: `compared on ${cut.completed} of ${cut.drawn} inputs; the rest cut by lane B's ${why} bound of ${seconds} s per unit (at ${crumbOf(last)})`, bound: { ...ask.bound, drawsCut: cut, held: { drawsCut: true } } }); return; } end({ ...ask, reason: `${ask.reason}; ${cut.completed} of ${cut.drawn} inputs completed on both sides before the cut, none differing${broken('draws-cut-verdict') ? '' : ` (under the floor of ${floor})`}`, bound: { ...ask.bound, drawsCut: cut } }); return; } if (held && !held.drawsOnly && !held.partial && !broken('held-witness')) { end({ ...held, bound: { ...(held.bound ?? {}), stoppedPastWitness: ask.reason } }); return; } end(ask);
     };
     const wallGuard = () => setTimeout(() => killAt(psUnavailable ? 'wall-clock' : `far wall-clock guard (${FAR_GUARD} times the CPU-time)`), Math.max(0, allowance() * 1000 * (psUnavailable ? 1 : FAR_GUARD) - (Date.now() - started)));
     let timer = wallGuard();
-    const cpuWatch = watchCpu(child.pid, seconds, { onSample: (cpu) => { cpuSeen = cpu; }, onBound: (cpu) => { cpuSeen = cpu; killAt('CPU-time'); },
+    const cpuWatch = watchCpu(child.pid, seconds, { onSample: (cpu) => { cpuSeen = cpu; tryFirst(); }, onBound: (cpu) => { cpuSeen = cpu; killAt('CPU-time'); },
       onUnavailable: () => { clearTimeout(timer); timer = setTimeout(() => killAt('wall-clock'), Math.max(0, allowance() * 1000 - (Date.now() - started))); } });
     child.on('message', (m) => {
       if (done) return; // (lane da-speed) a message read after the end re-armed the wall guard and held the process open
       if (m && m.testGraph) { keepTestGraph(m); return; } // (lane m-merge-lean) the tests' graph the worker compiled, never part of the verdict
-      if (m && m.held) { held = m.held.withdrawn ? null : m.held; return; } // (m-hard-ask, design/phase-keeps.md) a hold a later phase withdrew (it saw the sides differ) leaves nothing held // (lane m-speed, design/held-witness.md) the result the worker holds before an optional stage
+      if (m && m.held) { held = m.held.withdrawn ? null : m.held; tryFirst(); return; } // (m-hard-ask, design/phase-keeps.md) a hold a later phase withdrew (it saw the sides differ) leaves nothing held // (lane m-speed, design/held-witness.md) the result the worker holds before an optional stage
       // (m-hard-ask, tests/phase-keeps.mjs) the test's injected stop: the worker is ended as lane B's bound ends it (killAt),
       // at the first crumb of a named phase (stop-at:<phase>) or once a later phase saw the two sides differ
       // (stop-after-difference), so the phase of the kill is a fact of the run, never a number of seconds that fit

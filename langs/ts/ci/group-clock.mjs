@@ -118,7 +118,8 @@ export function spentWords(what, { cpu, wall, budget, load, cores }) {
 // greens by these counts, whatever the machine's speed or load. The typed child reads the same P (no turn has begun when
 // it runs). Unset: the clock as before. The supervisor's deadline (ci/supervise.mjs) stays the real one
 let testTurns = 0;
-export function noteTurn() { testTurns++; }
+// (m-hard-ask, design/unit-share.md) a turn of the first pass costs its share: seconds / turn, at most one turn
+export function noteTurn(seconds = null) { const c = testClockOf(); testTurns += c && seconds !== null && seconds !== undefined ? Math.min(1, Math.max(0, seconds) / c.turn) : 1; }
 export function testClockOf(env = process.env) {
   const m = /^before:(\d+),turn:(\d+)$/.exec(env.LEAN_TEST_CLOCK ?? '');
   return m ? { before: Number(m[1]), turn: Number(m[2]) } : null;
