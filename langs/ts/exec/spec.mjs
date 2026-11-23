@@ -770,6 +770,9 @@ export function specOf(file, unitName, opts = {}) {
   // reads the route again, as before
   const handedAnswers = new Map();
   const handedParams = (route, hint = null) => {
+    // (m-hard-ask, design/handed-out.md) HANDED_OWN: the parameters the function declares itself, read at the unit's one
+    // expression of it (a function stored by the program, reached by no route of the returned value); none or two: null
+    if (route === HANDED_OWN) { if (broken('handed-out-drive') || typeof hint !== 'function') return null; const key = functionKey(hint); const all = []; const w = (n) => { if ((ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && n.parameters) all.push({ node: n, wrapped: true, key: paramsKey(n.parameters.map((q) => ({ name: q.name.getText(sf), rest: !!q.dotDotDotToken }))) }); ts.forEachChild(n, w); }; if (u.fn?.body) ts.forEachChild(u.fn.body, w); const hit = all.filter((x) => x.key === key); return new Set(hit.map((x) => x.node)).size === 1 ? declarationOf(hit[0]) : null; }
     if (broken('hs-drive-handed-once')) return handedRead(route, hint);
     const key = JSON.stringify(route.map((x) => (x === HANDED_CALL ? { call: true } : x))) + '|' + (typeof hint === 'function' ? functionKey(hint) : typeof hint === 'string' ? hint : '');
     if (!handedAnswers.has(key)) handedAnswers.set(key, handedRead(route, hint));
@@ -832,6 +835,7 @@ export function specOf(file, unitName, opts = {}) {
   return Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), ...(paths ? { paths: { keys: paths.keys, params: jsThis ? paths.params.map((i) => i + 1) : paths.params, strings: PATH_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}), ...(constructed ? { constructed } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }), 'meets', { value: meets }), 'jsonTexts', { value: jsonTextsOf(u) }); // not enumerable: a spec's serialised form (records, caches) is unchanged
 }
 export const HANDED_CALL = Symbol('a call of the handed-out function'); // a step of a handedParams route
+export const HANDED_OWN = Symbol('the handed-out function\'s own declaration'); // (m-hard-ask, design/handed-out.md) handedParams(HANDED_OWN, fn)
 
 // ----- (lane hs-fn-drive, design/hs-fn-drive.md) the function expressions a unit hands out, read by syntax -----
 // From each return expression of the unit's own body (not a nested function's; an arrow's expression body): a function

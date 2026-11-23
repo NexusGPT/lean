@@ -1,0 +1,50 @@
+# handed-out: a function the unit hands out, kept by the program and never called, is driven (m-hard-ask, 23 Nov)
+
+The lead's class 1 of the unreached code (out/ur/table.txt: 33 files). Switch: `LEAN_BREAK=handed-out-drive`. Test:
+`tests/handed-out.mjs`, pairs `handed_out_stored`, `handed_out_subscribe`, `handed_out_returned`, `handed_out_same`,
+`handed_out_guarded`. Branch lane/m-hard-ask-handed-out from the lead's joined head 232b8160c0.
+
+## The probe first: what exists today (232b8160c0; seven stand-ins, the changed line on its own line inside the function)
+
+| form | driven today | by what | verdict today |
+| a. a returned function | yes | the rendered outcome (driveWindow) | WITNESS |
+| b. a callback a call of its own module stores and never calls | NO | nothing renders it | PASS-bounded, "no input completes line 5" |
+| c. a handler of a rendered element | yes | the rendered tree's props | WITNESS |
+| d. a method of a returned object | yes | the rendered outcome | WITNESS |
+| e. a callback handed to a subscribe or register call of a relative module | NO | nothing renders it | PASS-bounded, "no input completes line 4" |
+| f. a function kept in a state the unit builds (this.handler) | yes | the receiver's rendering | WITNESS |
+| g. a callback passed to a call of the world (a fake) | yes | the world's trace | WITNESS |
+
+Each run took about 2 s of wall time (out/ho/f/today2/summary.txt). The CPU of the drives alone is not recorded.
+A first table (out/ho/f/today) put the changed expression on the line of the call that hands the function out. The draws
+"completed" that line, and b and e read PASS-bounded "the records agree on the 30 inputs that complete line 4": a
+difference hidden by the line's reading. The stand-ins were rewritten with the changed line on a line of its own.
+
+## The rule
+- WHEN: the loader (run.mjs compileWithSites) marks, in a file of the pair, every function expression that is nested in
+  another function, holds a changed line of that side (handedOutLines, from the run's plan) and is not called at once by a
+  built-in (drives.mjs calledNow): `<callbacks>.handed(fn)`, which returns fn itself.
+  - A noted function no rendering numbers by the window's close is numbered after the rendered ones and driven with them
+    (fake.mjs noteHanded, closeEscapes; its entry `handedOut`).
+  - A function rendered, or called by the run, keeps today's path.
+  - NOT HELD: the rule asks "no draw completed that line". The drive is made whenever no rendering numbered the function,
+    even when program code called it during the run. Such a drive is one more call; it decides nothing a first call did not.
+- HOW: after the unit's call returned (the window's close), on both sides, the same draws.
+  - Arguments come from the function's OWN declared parameters (spec.mjs handedParams(HANDED_OWN, fn): the unit's one
+    expression of that function).
+  - Bounded by MAX_DRIVES and DRIVE_DEPTH (design/constants.md), inside the unit's own bound and the share.
+  - The order is the window's: a registered callback after the registering call returned. A handler after its mount is
+    today's path (c).
+- THE VERDICT follows today's drives: a difference with its control is a WITNESS, whose drive record says lean made it:
+  `via: 'handed-out'`.
+  - The same on drives that complete the line is PASS-bounded, its words naming the drives: "lean drove N function(s) the
+    unit handed out and the run never called, D drive(s) on the two sides".
+  - No drive completes the line: the row keeps "no input completes line ..." and names the drives the same way.
+- THE WRONG-DECISION CASE: no argument outside the declared type.
+  - A drive typed by its own declaration takes no search change of its arguments (driveEdits). In the stand-in b-guarded
+    the search changed `n: number` to a string, passed `typeof n === 'string'` and made a WITNESS no typed caller can reach
+    (out/ho/f/after3b).
+  - A handed-out function whose declaration the environment cannot read is NOT driven: an environment program's step, or
+    two expressions with one parameter list. Its record says so: `{ $fn, via: 'handed-out', undriven: '...' }`.
+    In b-guarded a program step had driven it on a string (after3c).
+  - Under this rule b-guarded reads PASS-bounded, keeping its unreached words (after3d).

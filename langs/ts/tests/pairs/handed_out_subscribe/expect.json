@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/handed-out.md) form e: a callback setup hands a relative module's on(), which keeps it; the changed line is inside it. On 232b8160c0: PASS-bounded, 'no input completes line 4'. With the rule: WITNESS, its drive via handed-out.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "setup": "WITNESS"
+ }
+}

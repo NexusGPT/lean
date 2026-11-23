@@ -46,7 +46,7 @@ import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-mai
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, unitNamed, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine, literalMethod } from '../common.mjs';
 import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, resetUnreadable, countWeak, renderStepped, noteUnreadable, noteIteratorBound, iteratorBounds, markStepped, unreadableKinds, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout, worldDeadline, FAULT_ENDED, FAULT_RATION } from './fake.mjs';
-import { specOf, findValues, readValues, argsFor, fits } from './spec.mjs';
+import { specOf, findValues, readValues, argsFor, fits, HANDED_OWN } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
 import { standInShape } from './declared.mjs'; // (lane hs-search-depth) a handle change's shape, as gen.mjs draws a service
 import { attachFixtures, guardLiterals, templateInputs, MAX_CALLS as FIXTURE_CALLS } from './fixtures.mjs'; // (lane hs-fixture-inputs) the package's tests' and fixtures' literal values (design/hs-fixture-inputs.md)
@@ -67,7 +67,7 @@ import { measuring, sideRecipe, compareRecipes, witnessLine, takeRecipeLines, mo
 import { recordedOf, recordedSource } from './recorded.mjs'; // (lane r3-replay, design/recorded-replay.md) the calls the repository's runner recorded, handed by the checker
 import { observeCalls, reviveCall, fillReceiver, admittedForm, revive } from './observed.mjs'; // (lane w9cz) observed calls: the repository's tests' calls of the unit as its first inputs (design/w9cz-inputs-from-observation.md)
 const OBSERVED_SHARE = 0.25; // the share of the unit's CPU bound the observation of its tests may take (observed.mjs)
-import { changeInHanded, quietInput } from './drives.mjs'; // (lane w9bf) a change inside a function the unit hands out
+import { changeInHanded, quietInput, calledNow } from './drives.mjs'; import { noteHanded } from './fake.mjs'; // (lane w9bf) a change inside a function the unit hands out
 import { netMode, netFlags, denyNetwork, networkDenied, deniedAttempts, sandboxEntry } from './net-deny.mjs';
 import { currentSandboxList, applyList, guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { factMarks, factHook, notCallableIn } from './callee-trace.mjs'; // the per-callee fact's record: every call site of the pair's files (lane w8e, callee-facts.mjs)
@@ -555,7 +555,8 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
   const fact = factFiles.has(abs); // a file of the pair under check: its call sites are recorded (callee-trace.mjs factMarks)
   noteSource(abs, src); // the members each statement calls (called.mjs): the fake answers a called member a function (fake.mjs answer)
   const old = siteCompiles.get(abs);
-  if (old?.src === src && old.define === define && old.probe === probe && old.fact === fact && old.metaUrl === metaUrl) return old; // metaUrl: the name the file goes by is the paired run's (nameOf)
+  const handedKey = broken('handed-out-drive') ? '' : [...(handedOutLines.get(abs) ?? [])].join(','); // (m-hard-ask, design/handed-out.md) the marks follow the side's changed lines
+  if (old?.src === src && old.define === define && old.probe === probe && old.fact === fact && old.metaUrl === metaUrl && old.handedKey === handedKey) return old; // metaUrl: the name the file goes by is the paired run's (nameOf)
   const meta = metaUrl === null ? [] : [metaMarks(metaUrl)];
   const sites = [];
   let stateName = '__lean_site';
@@ -568,6 +569,17 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
   const methodsAt = literalMethodsAt(callbacks); // (lane r3-outside) the literal methods among them, by their literal
   // Capture an argument at its evaluation point, returning that very function. The callee, receiver, other arguments
   // and their evaluation order are unchanged. The one inventory supplies the name, before other transforms add marks.
+  // (m-hard-ask, design/handed-out.md) a function expression nested in another function, holding a changed line of this
+  // side (handedOutLines, set by runPair) and not called at once by a built-in (drives.mjs calledNow): marked
+  // `<callbacks>.handed(fn)`, which returns fn itself and notes it for the window's drives. LEAN_BREAK=handed-out-drive: none
+  const handedLines = broken('handed-out-drive') ? null : handedOutLines.get(abs) ?? null;
+  const handedAt = new Set();
+  if (handedLines?.size) { const lineOf = (p) => sf.getLineAndCharacterOfPosition(p).line + 1; const walk = (n, inFn) => { if ((ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && inFn && !calledNow(n) && !callbackAt.has(n.pos)) { const a = lineOf(n.getStart(sf)), b = lineOf(n.end); for (const L of handedLines) if (L >= a && L <= b) { handedAt.add(n.pos); break; } } ts.forEachChild(n, (c) => walk(c, inFn || (ts.isFunctionLike(n) && !!n.body))); }; walk(sf, false); }
+  const handedMarks = context => {
+    const f = context.factory;
+    const visit = n => { const value = ts.visitEachChild(n, visit, context); return handedAt.has(n.pos) && (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) ? f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(callbackName), 'handed'), undefined, [value]) : value; };
+    return tree => ts.visitNode(tree, visit);
+  };
   const callbackMarks = context => {
     const f = context.factory;
     const visit = n => {
@@ -603,7 +615,7 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
   let initErrorName = '__lean_init_error';
   while (src.includes(initErrorName)) initErrorName += '_';
   const shadowed = shadowedIntrinsics(sf);
-  const marked = intrinsicPrologue(emit([moduleMarks, callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.reads?.length ? [readMarks(probe.reads, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)]), ...(probes?.has(abs) ? [cellMarks(cellsOf(sf), abs, stateName)] : []), ...meta, ...(broken('hs-jsx-places') ? [] : [jsxPlaces])]), shadowed, globalName);
+  const marked = intrinsicPrologue(emit([moduleMarks, ...(handedAt.size ? [handedMarks] : []), callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.reads?.length ? [readMarks(probe.reads, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)]), ...(probes?.has(abs) ? [cellMarks(cellsOf(sf), abs, stateName)] : []), ...meta, ...(broken('hs-jsx-places') ? [] : [jsxPlaces])]), shadowed, globalName);
   const functions = (text) => {
     const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS), out = [];
     const walk = (n) => { if ((ts.isFunctionLike(n) && n.body) || ts.isClassDeclaration(n) || ts.isClassExpression(n)) out.push(n.getText(sf)); ts.forEachChild(n, walk); };
@@ -612,7 +624,7 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
   const a = functions(original), b = functions(marked);
   if (a.length !== b.length) throw new Error('statement markers changed the function count');
   b.forEach((text, i) => rememberFunctionSource(text, a[i]));
-  const compiled = { src, define, probe, fact, metaUrl, sites, stateName, callbackName, globalName, stateCells: stateCellsOf(sf), staticCells: staticCellsOf(sf), callbacks: callbacks.map(u => ({ name: u.name, inBody: !!u.enclosingUnit })), js: marked + unitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') + classShim(original) + bindingsShim, early: () => (!broken('hs-unit-loader-text') && compiled.earlyText !== undefined ? compiled.earlyText : (loaderCounts.early++, compiled.earlyText = earlyUnitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object'))) };
+  const compiled = { src, define, probe, fact, metaUrl, handedKey, sites, stateName, callbackName, globalName, stateCells: stateCellsOf(sf), staticCells: staticCellsOf(sf), callbacks: callbacks.map(u => ({ name: u.name, inBody: !!u.enclosingUnit })), js: marked + unitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object') + classShim(original) + bindingsShim, early: () => (!broken('hs-unit-loader-text') && compiled.earlyText !== undefined ? compiled.earlyText : (loaderCounts.early++, compiled.earlyText = earlyUnitShim(src, tsName, shadowed.has('Object') ? `${globalName}.Object` : 'Object'))) };
   siteCompiles.set(abs, compiled);
   return compiled;
 }
@@ -1693,6 +1705,7 @@ export function sandbox(env, root) {
     const callbacks = {
       units: new Map(compiled.callbacks.map(u => [u.name, { inBody: u.inBody, instances: [] }])),
       capture(name, fn) { callbacks.units.get(name).instances.push(fn); return fn; },
+      handed(fn) { return noteHanded(fn); }, // (m-hard-ask, design/handed-out.md) a nested function holding a changed line
     };
     let evaluated; const opsFrom = env.worldOpCount ?? 0; // (lane m-merge-lean) the calls into lean's world the evaluation makes before a throw
     try { evaluated = wrapper.call(mod.exports, mod.exports, req, mod, nameOf(abs), path.dirname(nameOf(abs)), env.siteState, callbacks, g); } // g: the global object, which the emit's prologue reads an intrinsic the file shadows from (intrinsicPrologue)
@@ -1958,6 +1971,9 @@ async function withTimeout(p, ms) {
   try { return await Promise.race([p, t]); } catch (e) { if (cpuRule && (isTimeout(e) || e instanceof Unsettled)) worldDeadline.stop ??= { bound: 'await', ms, wallMs: e instanceof Unsettled ? wallAllowance(IDLE_MS) : wallAllowance(ms), ...(e instanceof Unsettled ? { unsettled: true } : {}), loadFactor: Math.round(factor * 100) / 100 }; throw e; } finally { clearTimeout(timer); worldDeadline.at = outer; } // a timeout inside the await (its timer, or the world past its deadline) is the await's stop
 }
 
+// (m-hard-ask, design/handed-out.md) the changed lines of each side's file, by its path, for the loader's handed-out marks
+const handedOutLines = new Map();
+const handedDriven = { drives: 0, fns: new Set() }; // (m-hard-ask) the drives of handed-out functions in this run, both sides
 // ----- escaped functions, driven (design/callbacks.md) -----
 // Every function of the unit first rendered inside an observation window (fake.mjs openEscapes: a request's argument at
 // any depth, a field it set, the value it returned or threw, a prop of its tree, a cleanup, a `.catch` handler) is
@@ -2031,15 +2047,15 @@ function readPlace(env, site, v) {
   if (t && t.op === 'get' && typeof t.path === 'string' && env.cache.has(t.path) && Object.is(env.cache.get(t.path), v) && (v === null || typeof v !== 'object')) return t.path;
   return null;
 }
-async function driveOne(env, fn, k, ms) {
+async function driveOne(env, fn, k, ms, own = false) {
   const mark = env.trace.length, pend = env.pending.length, queued = env.timers.queue, slots = env.hookSlots ? env.hookSlots.slice() : null, dirty = env.stateDirty, clock = env.timers.now;
   env.timers.queue = []; // the drive's own timers only: they fire inside it (below), as the main observation fires the call's
   // (lane w9am) on the candidate-only path a test calls what the unit handed out: its arguments are drawn by the declared
   // parameter types of the function where the unit's value holds it (new-unit.mjs handedDraws); no pair sets the hook
-  const handed = env.handedAt ? env.handedAt(fn) : null, typedParams = handed?.params ?? null;
+  const handed = env.handedAt ? env.handedAt(fn) : null, typedParams = handed?.params ?? (own && env.handedOwn ? env.handedOwn(fn) : null); // (m-hard-ask, design/handed-out.md) a handed-out function no route reaches: its own declaration
   const draw = (p, i) => { const q = typedParams && (typedParams[i] ?? (typedParams.at(-1)?.rest ? typedParams.at(-1) : null)); if (!q) return env.drawn(p); const s = q.rest ? (q.spec.kind === 'array' ? q.spec.of : null) : q.spec; return s ? env.typed(p, s, q.optional) : env.drawn(p); };
   const args = Array.from({ length: DRIVE_ARGS }, (_, i) => draw(`drive#${k}.arg${i}`, i)); // drawn as the world draws (fake.mjs drawn): the same on both sides, other values on other inputs
-  driveEdits(env, `drive#${k}`, args); // (lane hs-proposal-reach) a search change of this drive's arguments
+  if (!(own && typedParams)) driveEdits(env, `drive#${k}`, args); // (lane hs-proposal-reach) a search change of this drive's arguments; (m-hard-ask, design/handed-out.md) none for a handed-out function typed by its own declaration: no argument outside the declared type
   const rec = { $fn: `#${k}`, args: render(args) }; // the driven input, as drawn
   const S0 = env.siteState, outerCall = S0?.driveCall; if (S0) S0.driveCall = `drive#${k}`; // (lane hs-proposal-reach) the drive call a read site runs in (readPlace)
   let omitStart = null;
@@ -2116,8 +2132,10 @@ async function driveQueue(env, ms, queue, out, spent) {
     if (!entry || entry.driven) continue; // driven in an earlier window of this side (a program's earlier command): once per function object
     entry.driven = true;
     if (spent >= MAX_DRIVES || depth >= DRIVE_DEPTH) { out.push({ $fn: `#${k}`, undriven: spent >= MAX_DRIVES ? `drive budget spent (${MAX_DRIVES} drives in one observation)` : `drive depth (a function handed out by ${DRIVE_DEPTH} nested drives)` }); continue; }
+    if (entry.handedOut && !(env.handedOwn && env.handedOwn(entry.fn))) { out.push({ $fn: `#${k}`, via: 'handed-out', undriven: 'a function the unit handed out whose own declared parameters this run does not read (an environment program\'s step, or two expressions with one parameter list): not driven, so no argument outside its declared type' }); continue; } // (m-hard-ask, design/handed-out.md)
     spent++; openEscapes(env);
-    const rec = await driveOne(env, entry.fn, k, ms);
+    const rec = await driveOne(env, entry.fn, k, ms, !!entry.handedOut);
+    if (entry.handedOut) { rec.via = 'handed-out'; handedDriven.drives++; handedDriven.fns.add(String(k)); } // (m-hard-ask, design/handed-out.md) lean drove a function the unit handed out and the run never called
     for (const j of closeEscapes(env)) queue.push({ k: j, depth: depth + 1 });
     out.push(rec);
     // (lane hs-state, design/hs-state-later-steps.md) a handler driven before another one wrote what it reads runs again
@@ -3680,6 +3698,8 @@ async function runPairOnce(opts) {
     catch (e) { if (searchOn) sPlan = { error: String(e && e.message).slice(0, 160) }; }
   }
   if (unitTrace) { const pl = sPlan ?? wPlan; unitTrace.statements = new Set(pl?.statements ?? []); unitTrace.targets = new Set((pl?.targets ?? []).filter((t) => !unitTrace.statements.has(t))); unitTrace.seen = new Set(); unitTrace.shapes = new Set(); tracePhase('plan done'); }
+  // (m-hard-ask, design/handed-out.md) the changed lines of each side for the loader's handed-out marks (set per run)
+  handedOutLines.clear(); handedDriven.drives = 0; handedDriven.fns.clear(); if (!broken('handed-out-drive')) { try { const ch = sPlan?.changedLines ?? changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')); handedOutLines.set(path.resolve(parent), new Set(ch.parent)); handedOutLines.set(path.resolve(candidate), new Set(ch.candidate)); } catch { /* no lines: no marks */ } }
   // (lane w9bf, exec/drives.mjs) a changed line inside a function the unit hands out: the odd inputs run with no seeded fault
   const handedChange = (() => { try { const tP = fs.readFileSync(parent, 'utf8'), tC = fs.readFileSync(candidate, 'utf8'); const ch = sPlan?.changedLines ?? changedLines(tP, tC); const sf = (f, t) => ts.createSourceFile(f, t, ts.ScriptTarget.Latest, true, /x$/.test(f) ? ts.ScriptKind.TSX : ts.ScriptKind.TS); return changeInHanded(sf(parent, tP), unit, ch.parent) || changeInHanded(sf(candidate, tC), unit, ch.candidate); } catch { return false; } })();
   const worldStarts = []; // per input that ran on both sides: its draw, the world answers it consumed, whether the change infected it (the world search's start)
@@ -4004,6 +4024,7 @@ async function runPairOnce(opts) {
       // tool handler given a string for its context threw at its first guard on both sides, every call, and the call the
       // edit dropped below the guards never ran (n8n#42438~h3: ASK, now WITNESS). LEAN_BREAK=hs-pair-typed-drives: untyped
       if (!aside && !broken('hs-pair-typed-drives')) handedDraws(env, spec.handedParams);
+      if (!aside && !broken('handed-out-drive') && spec.handedParams) env.handedOwn = (fn) => { try { return spec.handedParams(HANDED_OWN, fn); } catch { return null; } }; // (m-hard-ask, design/handed-out.md)
       if (quietInput(handedChange, i)) env.quietFaults = true; // (lane w9bf) no seeded fault on this input (drives.mjs)
       if (runFree.size) env.freeGlobals = new Set(runFree);
       let exportsObj;
@@ -4743,7 +4764,8 @@ async function runPairOnce(opts) {
   { const ib = iteratorBounds(); if (ib.length) bound.iterators = { notDone: ib.length, steps: Math.min(...ib.map((x) => x.steps)), where: [...new Set(ib.map((x) => x.where))].sort(), read: 'every step read was equal on both sides; what an iterator yields past its steps is not read, so no same is claimed' }; } // (lane m-hard-ask-driven-iterator) the row keeps the bound
   { const un = broken('render-total') ? [] : unreadableKinds(); if (un.length) return { verdict: 'ASK', unit, reason: `what lane B compares holds ${un.join(', ')}, which lean cannot read without changing it: no same is claimed${bound.iterators ? `; every step read was equal (the first ${bound.iterators.steps} steps of ${bound.iterators.notDone} iterator run(s) not done, ${bound.iterators.where.join(', ')})` : ''}`, unreadable: un, bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }; } // (lane m-merge-lean-render-total) no PASS-bounded while the render met a kind it cannot show
   const agreement = agreementReason(bound.behaviour); // (lane w9ct) the records agree on the inputs that complete the changed statements, or no input completes one and why
-  const sameWords = broken('one-argument') ? null : oneArgumentWords(sameArg), passReason = [agreement, sameWords].filter(Boolean).join('; ') || null; // (design/one-argument.md) the words say the number compared
+  const handedWords = handedDriven.drives && !broken('handed-out-drive') ? `lean drove ${handedDriven.fns.size} function(s) the unit handed out and the run never called, ${handedDriven.drives} drive(s) on the two sides` : null; // (m-hard-ask, design/handed-out.md)
+  const sameWords = broken('one-argument') ? null : oneArgumentWords(sameArg), passReason = [agreement, sameWords, handedWords].filter(Boolean).join('; ') || null; // (design/one-argument.md) the words say the number compared
   return { verdict: 'PASS-bounded', unit, ...(passReason ? { reason: passReason } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
 }
 // the sides differ only in requests to a same-package module whose load failed (sandbox: the alias fallback): with those
