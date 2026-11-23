@@ -1,0 +1,10 @@
+{
+ "why": "lane m-loadfail (lead, 23 Nov, point 3). Control: an await using whose disposal resolves loads on both sides: a WITNESS on the changed function.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "scaled": "WITNESS"
+ },
+ "break": []
+}

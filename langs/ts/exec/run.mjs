@@ -628,17 +628,18 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
 // call of a function named await, which compiles, and the free name `await` was then answered by lean's world, so the module's
 // top-level await was never one. LEAN_BREAK=await-source: the compile's own syntax error decides, as before
 const sourceAwaitsAtTop = (text) => {
+  loaderCounts.awaitParses++;
   try {
     const sf = ts.createSourceFile('m.ts', text, { languageVersion: ts.ScriptTarget.Latest, setExternalModuleIndicator: (file) => { file.externalModuleIndicator = file; } }, true, ts.ScriptKind.TS);
-    const walk = (n) => { if (ts.isFunctionLike(n) || ts.isClassStaticBlockDeclaration(n)) return false; if (ts.isAwaitExpression(n) || (ts.isForOfStatement(n) && n.awaitModifier)) return true; return !!ts.forEachChild(n, (c) => walk(c) || undefined); };
+    const walk = (n) => { if (ts.isFunctionLike(n) || ts.isClassStaticBlockDeclaration(n)) return false; if (ts.isAwaitExpression(n) || (ts.isForOfStatement(n) && n.awaitModifier) || (ts.isVariableDeclarationList(n) && (n.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.AwaitUsing)) return true; return !!ts.forEachChild(n, (c) => walk(c) || undefined); }; // the three node kinds of an await at the top of a module: an await expression, `for await`, and the declaration list `await using` (flags, no AwaitExpression node)
     return !!ts.forEachChild(sf, (c) => walk(c) || undefined);
   } catch { return false; }
 };
 // (lane m-loadfail) the error every side's top-level await rejected with, when each rejected with the same one and no call into lean's world came
 // before it (loadInner lateOwnThrow, read once the loads have settled), else null: the module never loads on any side. Every reader of a pair's
 // two loads (mountSides, the doubles replay in solve/fp.mjs) asks this one function. LEAN_BREAK=own-throw-load-await: always null
-export const lateOwnThrowOf = (envs) => { if (broken('own-throw-load-await') || envs.length < 2 || !envs.every((e) => e?.lateOwnThrow)) return null; const ms = new Set(envs.map((e) => e.lateOwnThrow.message)); return ms.size === 1 ? [...ms][0] : null; };
-export const loaderCounts = { texts: 0, early: 0 }; // the loader texts computed (tests/hs-unit-load.mjs)
+export const lateOwnThrowOf = (envs) => { if (broken('own-throw-load-await') || envs.length < 2 || !envs.every((e) => e?.lateOwnThrow)) return null; const shown = new Set(envs.map((e) => e.lateOwnThrow.shown)); return shown.size === 1 ? envs[0].lateOwnThrow.message : null; }; // compared by what the rejection renders (a value that is no Error has no message: two different ones are two failures)
+export const loaderCounts = { texts: 0, early: 0, awaitParses: 0 }; // the loader texts computed (tests/hs-unit-load.mjs)
 function loaderText(compiled, declaredCode, replaced) {
   const memo = (compiled.loaderTexts ??= new Map());
   if (memo.has(declaredCode) && !broken('hs-unit-loader-text')) return memo.get(declaredCode);
@@ -1683,7 +1684,7 @@ export function sandbox(env, root) {
     const declares = loaderOut.declares;
     let wrapper, awaits = false;
     const params = ['exports', 'require', 'module', declares ? '__lean_filename' : '__filename', declares ? '__lean_dirname' : '__dirname', compiled.stateName, compiled.callbackName, compiled.globalName];
-    const awaitSource = !broken('await-source') && !broken('module-await') && sourceAwaitsAtTop(src2); // the source's own top-level await
+    const awaitSource = !broken('await-source') && !broken('module-await') && (compiled.awaitsTop ??= sourceAwaitsAtTop(src2)); // the source's own top-level await, read once per compile (as compiled.early is), never at every load
     try { if (awaitSource) throw Object.assign(new SyntaxError('await is only valid in async functions and the top level bodies of modules'), { awaitSource: true }); wrapper = vm.compileFunction(js, params, { parsingContext: ctx, filename: abs }); }
     catch (e) {
       // a module whose top level awaits (`if (isMain) await main()`, an ES module's top-level await, which the CommonJS
@@ -1757,7 +1758,7 @@ export function sandbox(env, root) {
       }
     }
     if (awaits && evaluated && typeof evaluated.then === 'function') { const paused = (env.pausedBodies ??= new Set()); paused.add(mod); evaluated.then(() => paused.delete(mod), (e) => { mod.lateError = e; paused.delete(mod); // (lane m-loadfail, design/own-throw-await.md) the unit's own module whose top-level await rejects with no call into lean's world since its evaluation began (env.worldOpCount did not move) is the program's own rejection, as a top-level throw with none is: kept on the environment (lateOwnThrow), which mountSides reads once both sides' loads have settled. LEAN_BREAK=own-throw-load-await: the rejection stays on the module alone, as before
-      if (own && (env.worldOpCount ?? 0) === opsFrom && !broken('own-throw-load-await')) env.lateOwnThrow = { message: String(e && e.message).slice(0, 200), error: e }; }); } // a body still waiting at an await is paused (dropLoadTimers)
+      if (own && (env.worldOpCount ?? 0) === opsFrom && !broken('own-throw-load-await')) { let shown; try { shown = JSON.stringify(render(e)); } catch { shown = String(e); } env.lateOwnThrow = { message: (e && typeof e.message === 'string' ? e.message : String(shown)).slice(0, 200), shown, error: e }; } }); } // a body still waiting at an await is paused (dropLoadTimers)
     (env.callbackUnits ??= new Map()).set(mod.exports, callbacks);
     // (lane w9cz) the classes the loader met, by export name and own name: an observed instance of one is made on its prototype (observed.mjs revive)
     if (mod.exports && (typeof mod.exports === 'object' || typeof mod.exports === 'function')) for (const key of Object.keys(mod.exports)) { let v; try { v = mod.exports[key]; if (typeof v !== 'function' || !v.prototype || !/^class\b/.test(Function.prototype.toString.call(v))) continue; } catch { continue; } const m = (env.loadedClasses ??= new Map()); if (!m.has(key)) m.set(key, v); if (v.name && !m.has(v.name)) m.set(v.name, v); }

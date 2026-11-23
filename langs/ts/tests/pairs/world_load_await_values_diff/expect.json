@@ -1,0 +1,10 @@
+{
+ "why": "lane m-loadfail (lead, 23 Nov, point 2). Two different non-Error rejection values both read undefined as a message; they are two failures, not one: the answer is the other-reason one (a WITNESS on the changed function).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "scaled": "WITNESS"
+ },
+ "break": []
+}

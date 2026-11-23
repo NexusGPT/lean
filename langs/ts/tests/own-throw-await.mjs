@@ -45,6 +45,35 @@ for (const name of ['world_load_await_after_world', 'world_load_await_one_side',
   const r = await run(name);
   ok(r.verdict === 'WITNESS' && (r.witnesses ?? []).length > 0, `${name}: the answer is as before, a WITNESS (got ${shown(r)})`);
 }
+// (lead, 23 Nov, point 2) a rejection that is no Error: two different values are two failures; the same value is one
+{
+  const d = await run('world_load_await_values_diff');
+  ok(d.verdict === 'WITNESS' && (d.witnesses ?? []).length > 0, `two different string rejections: not one load failure, the answer as for another reason (got ${shown(d)})`);
+  const s = await run('world_load_await_values_same');
+  ok(s.verdict === 'ASK' && /^load failed on both sides: .*stand-in value/.test(s.reason ?? '') && !(s.witnesses ?? []).length, `the same plain-object rejection on both sides: ASK, load failed on both sides, the value named (got ${shown(s)})`);
+  const fs = await import('node:fs'), os = await import('node:os');
+  const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'own-throw-await-v-'));
+  const side = (file, k, body) => { fs.writeFileSync(path.join(tmp, file), `export function scaled(n: number): number {\n  return n * ${k};\n}\n\n${body}\n`); return path.join(tmp, file); };
+  for (const [what, p, c] of [['numbers', 'await Promise.reject(1);', 'await Promise.reject(2);'], ['plain objects', 'await Promise.reject({ a: 1 });', 'await Promise.reject({ a: 2 });']]) {
+    const r = await runPair({ parent: side(`p-${what.replace(' ', '-')}.ts`, 2, p), candidate: side(`c-${what.replace(' ', '-')}.ts`, 3, c), unit: 'scaled', n: 5, seed: 1 });
+    ok(r.verdict === 'WITNESS' && !/load failed on both sides/.test(r.reason ?? ''), `two different ${what} rejected: not one load failure (got ${shown(r)})`);
+  }
+}
+// (lead, 23 Nov, point 3) the declaration form of a top-level await: `await using`
+{
+  const u = await run('world_load_await_using_reject');
+  ok(u.verdict === 'ASK' && /^load failed on both sides: stand-in rejected$/.test(u.reason ?? '') && !(u.witnesses ?? []).length, `await using, its disposal rejects on both sides: ASK, load failed on both sides (got ${shown(u)})`);
+  const k = await run('world_load_await_using_ok');
+  ok(k.verdict === 'WITNESS' && (k.witnesses ?? []).length > 0, `await using, its disposal resolves: the module loads, WITNESS (got ${shown(k)})`);
+}
+// (lead, 23 Nov, point 1) the source is read for a top-level await once per compile, not at every load: N loads of one module, one parse
+{
+  const { loaderCounts } = await import('../exec/run.mjs');
+  const before = loaderCounts.awaitParses ?? null;
+  const r = await runPair({ parent: path.join(pairs, 'world_load_await_ok', 'parent.ts'), candidate: path.join(pairs, 'world_load_await_ok', 'candidate.ts'), unit: 'scaled', n: 12, seed: 1, inProcess: true });
+  const parses = loaderCounts.awaitParses === undefined || before === null ? null : loaderCounts.awaitParses - before;
+  ok(r.verdict === 'WITNESS' && parses !== null && parses >= 1 && parses <= 2, `12 inputs mount each side's module many times: the source is parsed once per file, 2 at most (got ${parses === null ? 'no counter' : parses} parses, verdict ${r.verdict})`);
+}
 // the row pr.mjs writes (lane A's doubles reading finds a difference of the number function and replays it: the replay must not
 // run where the module never loads): ASK, coverage failed:loader, no witness. A module that loads keeps its WITNESS
 {

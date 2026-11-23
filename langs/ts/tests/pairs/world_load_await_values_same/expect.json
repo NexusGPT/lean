@@ -1,0 +1,23 @@
+{
+ "why": "lane m-loadfail (lead, 23 Nov, point 2). The same non-Error rejection value on both sides, no call into lean's world first: ASK, load failed on both sides, the value as it renders.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "scaled": "ASK"
+ },
+ "break": [
+  {
+   "mechanism": "own-throw-load-await",
+   "b": {
+    "scaled": "WITNESS"
+   }
+  },
+  {
+   "mechanism": "await-source",
+   "b": {
+    "scaled": "WITNESS"
+   }
+  }
+ ]
+}
