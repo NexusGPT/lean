@@ -51,3 +51,44 @@ the measuring aid on): the per-input recipes and causes of every pair.
 
 **Switch.** `LEAN_BREAK=one-argument`: every input runs as before, no row key. Tests: tests/one-argument.mjs (pairs h,
 real, nothing), tests/same-argument-row.mjs (the row's key), the check above.
+
+**The same step on both sides (lane m-hard-survivors-one-argument-fix, the lead's ruling of 22 Nov).** When the two
+recipes of an input differ, the argument is built once from the union of both sides' recipes and each step is resolved
+on each side by the same name; it is then compared like every other input. Per recipe kind:
+- an instance test (`x instanceof C`): the union of both sides' tests (bothSidesTests); C is resolved on each side by its
+  name: the module's value of that name read back by the class shim (its own instanceof operands and, since this lane,
+  every class the module declares at its top level), its export, or the sandbox global. Cannot be resolved: a class the
+  other side neither declares, imports nor has as a global (the name does not stand in that module).
+- a fill from the reads of an instance test: the union of both sides' reads (bothSidesTests): always resolvable.
+- a meet's class (`proto:<C>`, `cls:<C>`): resolved by name on each side as above (fake.mjs protoAt, classAnswer).
+- the world menu: one menu for both sides by construction.
+Found by the lead's suite on candidate 41: tests/pairs/type_tests subclassTest (`x instanceof Derived` against `false`,
+Derived declared in both modules, not exported) read PASS-bounded on 15 of 30 inputs (the 15 instance inputs dropped);
+with Derived read back on both sides the instance inputs are compared: WITNESS. LEAN_BREAK=one-argument-same-step: as before.
+
+**The guard (the lead's ruling of 22 Nov, replacing "every input was dropped").** An input that still cannot be handed
+alike is dropped on both sides, and a unit with ONE such drop and no difference shown asks: `one argument: D of N inputs
+could not be handed to both sides (<cause>: <inputs>)`. The dropped inputs are not a random part of the draws: they are
+the inputs on which the two sides read their argument differently, where a behaviour difference lives; a same-verdict
+that stands on the rest is a false same. A same-verdict needs zero drops, so the drops leave the floor of inputs really
+compared (COMPARED_FLOOR); the clock cuts stay with it. Counted before the build on this head (rule 1 in): no suite pair
+whose files test a class has a drop (30 pairs, 5,452 inputs measured); tests/one-argument.mjs pair h (a class only the
+parent declares) and tests/one-argument-decision.mjs move to the rule by the lead's word. LEAN_BREAK=one-argument-guard:
+ASK only when every input was dropped, as before.
+
+**After the realm detector (the lead's rule of 22 Nov: not this lane's to change).** A member replaced, removed or frozen
+on a builtin by a side reads ASK host-realm-changed (design/realm-guard.md), whatever difference the inputs show and
+whatever the guard says. The guard's ASK came first on tests/realm-guard.mjs ii-map: the candidate replaces
+Array.prototype.map at load, lean's own comparison then reads through the replaced map (one input's recipes differ, 29
+compared, no difference seen), the guard asked "1 of 30 inputs could not be handed to both sides", realmResult keeps a unit
+already ASK in its own words, and the run's top verdict became another lane's WITNESS. Now the guard says nothing when a
+guard of the detector already saw a change in this unit (realm-guard.mjs realmChangedNow, read only): the detector's ASK is
+the unit's answer. LEAN_BREAK=one-argument-after-realm: the guard first, as before.
+
+**The shape decides (rule 1 on the recipe's own comparison).** An instance test's bookkeeping ("made" on one side, not on
+the other) is no different argument when the handed values' shape (each object's class and own keys) is the same on both
+sides. Found by the lead: tests/pairs/lane_b_reach nullPrototype (`a instanceof Object`, both sides handed `{ x: 1 }`) had
+15 of 73 inputs dropped for that bookkeeping alone (PASS-bounded "compared on 58 of 73" on d8fe83ee2b and 8ed4fdbe07; ASK
+under the guard of 83a4a02b18). A meet's class and the world menu are still compared first (a handle's prototype is no part
+of its shape); then the shape decides; the instance and fill sources only name the cause of a shape that differs.
+LEAN_BREAK=one-argument-shape-decides: the sources first, as before.

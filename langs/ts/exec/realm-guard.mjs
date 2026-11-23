@@ -79,6 +79,9 @@ function changesNow() {
 // the unit's account: the changes each guard first saw, with the side and the phase
 let last = nullObject(), events = [], dirty = false;
 export const realmDirty = () => dirty;
+// (lane m-hard-survivors-one-argument-fix) read only: whether a guard of this unit already saw a change; another rule's
+// answer waits for the detector's (realmResult) when it did
+export const realmChangedNow = () => !OFF && events.length > 0;
 // at a unit's start: a realm changed before it (an earlier unit of this process) is its first fact
 export function realmStart() { events = []; last = nullObject(); const now = changesNow(); for (let i = 0; i < now.length; i++) last[now[i].path] = now[i].token; return now.length; }
 export function realmGuard(side, at) {
