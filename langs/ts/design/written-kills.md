@@ -12,7 +12,7 @@ Four kinds, listed after every site of the other kinds (their indices unchanged)
 |---|---|---|
 | answer-dropped | a returned call on a member of an object (awaited or not) keeps its call and returns undefined: `(<call>, undefined as any)` | the answer is undefined on every input |
 | collaborator-argument | an argument (not a literal: the literal kinds plant those) of a call on a member of an object, of a string, number or boolean type: + "x", + 1, negated | the callee ignores it and nothing reads the call's arguments |
-| dropped-await | `await <call>` becomes `<call>` | not planted where equivalent: a returned await outside a try, an await statement whose value nothing reads |
+| dropped-await | `await <call>` becomes `(<call> as any)`: the promise in place of its value, the types kept | not planted where equivalent: a returned await outside a try, an await statement whose value nothing reads |
 | collection-element | in an array literal: the first element, and the second of a two-element entry, of a string, number or boolean type: + "x", + 1, negated; another first element swapped with the second | no input builds an element (an empty list): a gap of the inputs, not of the change |
 A mutant is not type-checked in the mutant loop (as before), so `undefined as any` stands where the type does not admit it.
 

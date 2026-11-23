@@ -27,7 +27,7 @@
 //   collaborator-argument  an argument of a call on a member of an object, of a string, number or boolean type and no
 //                       literal (the literal kinds plant those): + "x", + 1, negated. Equivalent when the callee ignores it
 //                       and nothing reads the call's arguments
-//   dropped-await       `await <call>` becomes `<call>`, except where it is equivalent: a returned await outside a try
+//   dropped-await       `await <call>` becomes `(<call> as any)` (the promise, typed as before), except where it is equivalent: a returned await outside a try
 //                       block (an async function's return adopts the promise) and an await statement whose value nothing
 //                       reads (dropped-effect plants the statement)
 //   collection-element  in an array literal (a built list or a map's entry), the first element, and the second of a
@@ -200,7 +200,7 @@ export function hardSites(sf, checker, u) {
     if (ts.isAwaitExpression(n) && ts.isCallExpression(ts.skipParentheses(n.expression))) {
       const p = n.parent, returned = ts.isReturnStatement(p) || (ts.isArrowFunction(p) && p.body === n);
       const statement = ts.isExpressionStatement(p);
-      if (!(returned && !inTry(n)) && !statement) putLate('dropped-await', n.getStart(sf), n.expression.getStart(sf), '');
+      if (!(returned && !inTry(n)) && !statement) putLate('dropped-await', n.getStart(sf), n.getEnd(), `(${n.expression.getText(sf)} as any)`);
     }
     if (ts.isArrayLiteralExpression(n) && !inType(n) && n.elements.length) {
       const [a, b] = n.elements;
