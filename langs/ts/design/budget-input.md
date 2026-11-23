@@ -53,3 +53,13 @@ budget` under `--break` and on the commit before).
   says "compared on K of N inputs (S skipped: both sides stopped at lean's budget: <stops>)".
 - A callback the world drives that overflows the stack is also driven later by lean: when that drive overflows too, the unit
   asks by callback-undriven (pair budget_stop_callback): the skip is counted, the verdict is the other rule's.
+- THE FLOOR (the lead's word of 22 Nov): the inputs compared after the budget skips must reach COMPARED_FLOOR (exec/run.mjs,
+  two thirds of the inputs drawn, read through comparedFloorOf: the one floor of "inputs really compared", the cut draws'
+  too). Under it the unit asks: "compared on K of N inputs, under the floor of F: S skipped: both sides stopped at lean's
+  budget: <stops>" (pair budget_stop_awaits: 19 of 30, floor 20). At the floor or above: PASS-bounded with the words above
+  (pair budget_stop_awaits_floor). LEAN_BREAK=budget-skips-floor: PASS-bounded at any count, as before.
+  Both sides have a test: tests/budget-stops.mjs check 2 reads budget_stop_awaits_floor (at the floor: bounded), the pair
+  budget_stop_awaits holds the unit under it (ASK); both by the lead's word of 23 Nov.
+- THE MEASURE OWED: the stored rows keep no words of a budget skip (no bound, no "compared on"), so how many decided files
+  the floor opens cannot be read from them. It is measured on whole pull requests when the branch is in a candidate:
+  every file that moves from bounded to open is read.

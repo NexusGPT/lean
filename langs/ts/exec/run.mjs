@@ -4676,6 +4676,13 @@ async function runPairOnce(opts) {
   const sameWords = broken('one-argument') ? null : oneArgumentWords(sameArg); // (design/one-argument.md) the words say the number compared
   // (m-hard-ask, design/budget-input.md) a same-verdict with inputs skipped at a budget says on how many it compared
   const skippedWords = bound.budgetSkipped?.compared !== undefined ? `compared on ${bound.budgetSkipped.compared} of ${bound.budgetSkipped.drawn} inputs (${bound.budgetSkipped.inputs} skipped: both sides stopped at lean's budget: ${Object.keys(bound.budgetSkipped.byStop).join(', ')})` : null;
+  // (m-hard-ask, design/budget-input.md, the lead's word of 22 Nov) the inputs compared after the budget skips must reach the
+  // floor of the inputs drawn (COMPARED_FLOOR, read by comparedFloorOf: the one floor of "inputs really compared"); under it
+  // the unit asks, naming K. LEAN_BREAK=budget-skips-floor: PASS-bounded at any count, as before
+  if (skippedWords && !broken('budget-skips-floor') && bound.budgetSkipped.compared < comparedFloorOf(bound.budgetSkipped.drawn)) {
+    const s = bound.budgetSkipped;
+    return { verdict: 'ASK', unit, reason: `compared on ${s.compared} of ${s.drawn} inputs, under the floor of ${comparedFloorOf(s.drawn)}: ${s.inputs} skipped: both sides stopped at lean's budget: ${Object.keys(s.byStop).join(', ')}`, bound };
+  }
   const passReason = [agreement, sameWords, skippedWords].filter(Boolean).join('; ') || null;
   return { verdict: 'PASS-bounded', unit, ...(passReason ? { reason: passReason } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
 }

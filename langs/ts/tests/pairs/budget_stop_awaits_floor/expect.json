@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/budget-input.md) the twin of budget_stop_awaits at the floor or above: both sides stop at lean's timer budget on the inputs above 1000 only, so at least two thirds of the 30 drawn (exec/run.mjs COMPARED_FLOOR) are compared: PASS-bounded, its words 'compared on K of 30 inputs'.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "g": "PASS-bounded"
+ }
+}
