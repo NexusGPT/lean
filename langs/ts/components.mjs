@@ -359,10 +359,10 @@ function vueStyles(c, root, rel, text, read) {
 //   process, as before (it fails under the closed host: component style ASK).
 // LEAN_STYLE_TEST_FAULT=spin (a test's injection): the child spins and the bound is STYLE_TEST_CPU_MS of processor time.
 export const STYLE_CPU_MS = 20000, STYLE_TEST_CPU_MS = 300, STYLE_OUTPUT_MAX = 8 * 1024 * 1024, STYLE_ROUNDS = 64, STYLE_POLL_MS = 20, STYLE_FAR_GUARD = 10;
-const STYLE_CHILD = fileURLToPath(new URL('./exec/style-child.mjs', import.meta.url)), LEAN_TS = path.dirname(fileURLToPath(import.meta.url));
+const STYLE_CHILD = fileURLToPath(new URL('./exec/style-child.mjs', import.meta.url)), leanTree = path.dirname(fileURLToPath(import.meta.url));
 // the folders the child may read: lean's own tree, the compiler folder and the real folders its packages link to
 function styleReads(modules) {
-  const out = [LEAN_TS, path.resolve(modules)];
+  const out = [leanTree, path.resolve(modules)];
   try { out.push(fs.realpathSync(modules)); } catch { /* as named */ }
   try {
     const real = fs.realpathSync(path.join(modules, 'sass')), at = real.indexOf(`${path.sep}.pnpm${path.sep}`);
