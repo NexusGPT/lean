@@ -3442,7 +3442,9 @@ function moduleChanged(side, changed) {
   }
   return out;
 }
-const passedOf = (obs) => { const ms = obs.marks ?? [], out = new Set(); ms.forEach((m, k) => { if (k < ms.length - 1 || Object.hasOwn(obs.outcome ?? {}, 'returned')) out.add(m.index); }); return out; };
+// (the lead's ruling of 23 Nov) a load that ended in the program's own failure (a top-level throw, a rejected top-level await, no call into lean's world
+// first) ran the statement it failed in as far as it can run: that statement is reached, as the ones before it. LEAN_BREAK=module-load-failure-reach: not
+const passedOf = (obs) => { const ms = obs.marks ?? [], out = new Set(), upToFailure = obs.ownFailure && !broken('module-load-failure-reach'); ms.forEach((m, k) => { if (k < ms.length - 1 || Object.hasOwn(obs.outcome ?? {}, 'returned') || upToFailure) out.add(m.index); }); return out; };
 // (lane m-merge-lean) the modules one side's first load loaded and the other's did not: one entry each, with the line of
 // the side's own import it came through (null where no such line is found)
 function loadDifference(sides, P, C) {

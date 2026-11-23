@@ -88,15 +88,21 @@ for (const form of ['throw', 'await']) {
 {
   const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
   const { prReport } = await import('../pr.mjs');
-  const rowOf = async (name) => {
+  const rowOf = async (name, unit = 'scaled') => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'own-throw-await-'));
     const git = (...a) => { const r = spawnSync('git', ['-C', tmp, ...a], { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@localhost', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@localhost' } }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
     git('init', '-q');
     fs.copyFileSync(path.join(pairs, name, 'parent.ts'), path.join(tmp, 'mod.ts')); git('add', '-A'); git('commit', '-qm', 'base'); const base = git('rev-parse', 'HEAD');
     fs.copyFileSync(path.join(pairs, name, 'candidate.ts'), path.join(tmp, 'mod.ts')); git('add', '-A'); git('commit', '-qm', 'head'); const head = git('rev-parse', 'HEAD');
-    try { const rows = await prReport({ repo: tmp, base, head, project: false, n: 5, dafnySeconds: 1, fresh: true, runsDir: path.join(tmp, '.runs'), cacheDir: path.join(tmp, '.cache') }); return rows.find((x) => x.file === 'mod.ts' && x.unit === 'scaled'); }
+    try { const rows = await prReport({ repo: tmp, base, head, project: false, n: 5, dafnySeconds: 1, fresh: true, runsDir: path.join(tmp, '.runs'), cacheDir: path.join(tmp, '.cache') }); return rows.find((x) => x.file === 'mod.ts' && x.unit === unit); }
     finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   };
+  // the module unit's row (the lead's ruling of 23 Nov): the statement both sides fail in is reached; a change after it is not
+  for (const form of ['throw', 'await']) {
+    const is = await rowOf(`world_load_module_${form}_is`, '(module)'), after = await rowOf(`world_load_module_${form}_after`, '(module)');
+    ok(is && /^PASS/.test(is.verdict), `pr.mjs's module row, ${form}, the change IS the failing statement on both sides: the pass stands (got ${JSON.stringify(is ? { verdict: is.verdict, coverage: is.coverage, reason: String(is.reason).slice(0, 140) } : null)})`);
+    ok(after && after.verdict === 'ASK' && /not reached/.test(after.reason ?? ''), `pr.mjs's module row, ${form}, the change after the failing statement: ASK, not reached (got ${JSON.stringify(after ? { verdict: after.verdict, coverage: after.coverage, reason: String(after.reason).slice(0, 140) } : null)})`);
+  }
   const a = await rowOf('world_load_await_reject');
   ok(a && a.verdict === 'ASK' && a.coverage === 'failed:loader' && !a.witness && /^load failed on both sides: stand-in rejected$/.test(a.reason ?? ''), `pr.mjs's row of a rejected top-level await on both sides: ASK, failed:loader, no witness (got ${JSON.stringify(a ? { verdict: a.verdict, coverage: a.coverage, witness: !!a.witness, laneA: a.laneA ?? null, reason: String(a.reason).slice(0, 160) } : null)})`);
   const b = await rowOf('world_load_await_ok');
