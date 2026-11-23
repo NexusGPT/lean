@@ -4,6 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { ts } from '../common.mjs';
 import { broken } from '../break.mjs';
+import { resolveRelative } from './import-bind.mjs'; // the one resolver of a relative specifier (its extension table)
 export const NEAR_IMPORT_HOPS = 2, NEAR_IMPORT_FILES = 8; // (m-merge-lean, design/import-binding.md) a guard's constant followed through its import binding
 // (design/import-binding.md) the value a name of another module holds, read by syntax alone: the module the name's import
 // binding resolves to (a relative specifier: the file, or the file with a source extension, or its folder's index), its
@@ -11,13 +12,6 @@ export const NEAR_IMPORT_HOPS = 2, NEAR_IMPORT_FILES = 8; // (m-merge-lean, desi
 // (`export { N } from './m'`, `export { M as N } from './m'`) followed on, NEAR_IMPORT_HOPS modules deep. The initializer
 // gives a value: a regular-expression literal, `new RegExp('<text>')`, a string, a number, or a list of them. Anything
 // else gives none. -> [{ kind: 'regex' | 'string' | 'number', value, flags? }]
-const SOURCE_EXTS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '.jsx'];
-function resolveRelative(from, spec) {
-  if (!spec.startsWith('.')) return null;
-  const base = path.resolve(path.dirname(from), spec), tries = [base, ...SOURCE_EXTS.map((e) => base.replace(/\.[cm]?js$/, '') + e), ...SOURCE_EXTS.map((e) => path.join(base, 'index' + e))];
-  for (const f of tries) { try { if (fs.statSync(f).isFile()) return f; } catch { /* not this one */ } }
-  return null;
-}
 const parsed = new Map();
 const parseFile = (f) => { if (parsed.has(f)) return parsed.get(f); let sf = null; try { sf = ts.createSourceFile(f, fs.readFileSync(f, 'utf8'), ts.ScriptTarget.Latest, true); } catch { sf = null; } if (parsed.size > 256) parsed.clear(); parsed.set(f, sf); return sf; };
 function valuesOfInit(e) {
