@@ -67,8 +67,10 @@ export const COMMAND_WRAPPERS = [
 ];
 // the environment a runner's command takes from the words before it (ws[0..at)): its own assignments, and the assignments
 // before each wrapper read through (the nearest wins). `unread`: a word that stands between an assignment and the runner
-// and is neither an assignment, a wrapper nor a wrapper's option: what was set before it is not read as the runner's
-function commandEnv(ws, at) {
+// and is neither an assignment, a wrapper nor a wrapper's option, where an assignment before it holds in its value the flag
+// the runner's row reads for the module kind (runner-table esmFlag): a setting lean knows decides the form, and cannot tell
+// whether it reaches the runner. Any other unknown word leaves the command read as before (the lead's word, 23 Nov)
+function commandEnv(ws, at, runner) {
   const env = {}; let k = at - 1;
   for (; k >= 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[k]); k--) { const [n, ...v] = ws[k].split('='); env[n] ??= v.join('='); }
   if (broken('command-wrappers') || k < 0 || !ws.slice(0, k + 1).some((w) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w))) return { env };
@@ -82,7 +84,7 @@ function commandEnv(ws, at) {
     i++;
     while (i <= k && String(ws[i]).startsWith('-')) { const f = ws[i++]; if (row.valueFlags.includes(f) && !f.includes('=') && i <= k) i++; }
   }
-  if (unread !== null) return { env, unread: { word: unread, names: Object.keys(before) } };
+  if (unread !== null) { const flag = runnerRow(runner)?.esmFlag; return flag && Object.values(before).some((v) => words(v).includes(flag)) ? { env, unread: { word: unread, names: Object.keys(before) } } : { env }; }
   for (const [n, v] of Object.entries(before)) env[n] ??= v;
   return { env, through: ws.slice(0, k + 1).filter((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) && !String(w).startsWith('-')).filter((w) => COMMAND_WRAPPERS.some((x) => x.word === String(w).split('/').pop())) };
 }
@@ -224,7 +226,7 @@ export function commandOf(part) {
     if (!RUNNER_SCRIPT[r].test(part)) continue;
     const at = ws.findIndex((w, i) => RUNNER_WORD[r](w) && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) && (r !== 'node:test' || ws.slice(i + 1).includes('--test')));
     if (at < 0) continue;
-    const { env, unread, through } = commandEnv(ws, at); // (m-hard-ask, design/command-wrappers.md) through a wrapper
+    const { env, unread, through } = commandEnv(ws, at, r); // (m-hard-ask, design/command-wrappers.md) through a wrapper
     const flags = [...words(env.NODE_OPTIONS ?? '')], operands = [];
     for (let i = at + 1; i < ws.length; i++) {
       const w = ws[i];

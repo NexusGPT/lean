@@ -14,8 +14,12 @@ The stored records hold 3 such files in 3 pull requests of one repository (out/f
 - The words before the runner's command word are read forward: an environment assignment is the runner's (the nearest
   wins); a word of the counted table `COMMAND_WRAPPERS` (a wrapper that starts the next command: coverage wrappers, an
   environment setter) is read through with its own options (`valueFlags`: an option whose value is no command word).
-- A word that is neither, standing after an assignment, is not read through: the command carries `unread` (the word and the
-  names set before it), and the assignments directly before the runner are read as before. jestModuleKind then gives
+- A word that is neither, standing after an assignment, is not read through. Only where an assignment before it holds,
+  in its value, the flag the runner's row reads for the module kind (runner-table `esmFlag`) does the command carry
+  `unread` (the word and the names set before it): lean knows a setting that decides the form stands there and cannot
+  tell whether it reaches the runner. Any other assignment before an unknown word (a time zone, an environment name, a
+  memory option) leaves the command read as before this change, word for word (the lead's word of 23 Nov: the first
+  form gave `unread` for every such script and lost tests that pass). jestModuleKind then gives
   `unread` (unless the runner's own words already carry the flag), jestTestForm no form, and the writer writes no jest test
   in a guessed form: the reason names the word ("the script <name> sets <names> before '<word>', a command lean does not
   read through, ..."), in the writer's refusal, the module test's coverage record and the observed test's refusal.

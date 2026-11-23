@@ -12,7 +12,12 @@
 //   6. the assignment directly before the runner end to end: the ES form, as before
 //   7. an unknown wrapper end to end: no test, the reason names the word
 //   8. a package with no such script: the written text is byte for byte the text under LEAN_BREAK=command-wrappers
+//   9. an assignment of another name before an unknown word, then the runner: not unread; the text byte for byte as before
+//  10. the module setting's own name with a value that does not hold the runner's module flag, before an unknown word: the
+//      same, byte for byte as before
+//  (7 stays: the module flag in the value before an unknown word: no test, the word named)
 // `node tests/command-wrappers.mjs` passes; `--break` (LEAN_BREAK=command-wrappers) must fail at 1, 2, 3, 5 and 7.
+// (9, 10 and 8 compare with the switch off, so they hold under --break too.)
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url)), ts = path.resolve(here, '..');
 const BREAK = process.argv.includes('--break');
@@ -51,6 +56,8 @@ const esmForm = (t) => !!t && t.text.includes('jest.unstable_mockModule(') && t.
 { const p = proposal(pkg('direct', `NODE_OPTIONS=${VM} jest --runInBand`, 'module')); check(esmForm(p.test), `6. directly before the runner: the ES form, as before`); }
 { const p = proposal(pkg('unknown-wrapper', `NODE_OPTIONS=${VM} mywrap jest --runInBand`, 'module')); check(!p.test && /'mywrap', a command lean does not read through/.test(p.coverage), `7. an unknown wrapper: no test, the word named: ${p.test ? 'a test was written' : p.coverage.slice(0, 200)}`); }
 { const d = pkg('no-wrapper', 'jest', null); const a = proposal(d), b = proposal(d, 'command-wrappers'); check(!!a.test && !!b.test && a.test.text === b.test.text, `8. no such script: the text byte for byte as before (${a.test ? a.test.text.length : 'no'} / ${b.test ? b.test.text.length : 'no'} characters)`); }
+{ const c = commandOf(`TZ=UTC mywrap jest --runInBand`); const d = pkg('other-name', 'TZ=UTC mywrap jest --runInBand', 'module'); const a = proposal(d), b = proposal(d, 'command-wrappers'); check(!c?.unread && !!a.test && !!b.test && a.test.text === b.test.text, `9. another name before an unknown word: as before (unread ${JSON.stringify(c?.unread ?? null)}; ${a.test ? a.test.text.length : 'no test: ' + a.coverage.slice(0, 120)} / ${b.test ? b.test.text.length : 'no'} characters)`); }
+{ const c = commandOf(`NODE_OPTIONS=--max-old-space-size=4096 mywrap jest --runInBand`); const d = pkg('setting-no-flag', 'NODE_OPTIONS=--max-old-space-size=4096 mywrap jest --runInBand', 'module'); const a = proposal(d), b = proposal(d, 'command-wrappers'); check(!c?.unread && !!a.test && !!b.test && a.test.text === b.test.text, `10. the setting's name without the module flag before an unknown word: as before (unread ${JSON.stringify(c?.unread ?? null)}; ${a.test ? a.test.text.length : 'no test: ' + a.coverage.slice(0, 120)} / ${b.test ? b.test.text.length : 'no'} characters)`); }
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(bad ? `command-wrappers: ${bad} of ${n} check(s) failed` : `command-wrappers: ${n} checks pass`);
 process.exit(bad ? 1 : 0);
