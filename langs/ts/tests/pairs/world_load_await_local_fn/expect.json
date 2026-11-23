@@ -1,0 +1,23 @@
+{
+ "why": "lane m-loadfail. The same rule through an async function of the module itself (`await boom()`), whose rejection is the program's own. LEAN_BREAK=own-throw-load-await or await-source: WITNESS, as before (the emitted `await (...)` is a call of a function named await in a script; await-source reads the source).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "scaled": "ASK"
+ },
+ "break": [
+  {
+   "mechanism": "own-throw-load-await",
+   "b": {
+    "scaled": "WITNESS"
+   }
+  },
+  {
+   "mechanism": "await-source",
+   "b": {
+    "scaled": "WITNESS"
+   }
+  }
+ ]
+}
