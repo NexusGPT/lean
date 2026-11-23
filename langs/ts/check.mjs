@@ -48,6 +48,7 @@
 // beside the dafny executable, else the `z3` on PATH, else null with the reason). That one Z3 is the one Dafny is given
 // (--solver-path) and the one the doubles reading runs, so the record names the binary that ran.
 import { startClosed } from './exec/closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
+import { bothCpu, round, phaseSecondsOn } from './exec/phase-cpu.mjs'; // (lane m-hard-survivors-unit-bound) the accounting
 import { RUN_SETTINGS, settingsMark, settingsOn } from './exec/run-settings.mjs'; // (m-hard-ask, design/run-settings.md)
 import { isEntry } from './exec/file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
@@ -89,7 +90,7 @@ export const canonPartsOf = (keys, f) => keys.filter((k) => k.startsWith(`EqualC
 function z3Record() { const z = z3Binary(); return { z3: z.version, z3Path: z.path, z3Source: z.source }; }
 // the seconds a lane took, added to certificate.timing under its key (a lane run twice, as a translation the core
 // agreement repeats, sums): only around a lane that runs, so a lane that did not run is an absent key, never a zero
-const timer = (timing) => (key, go) => { const t0 = performance.now(); const add = () => { timing[key] = (timing[key] ?? 0) + (performance.now() - t0) / 1000; }; let out; try { out = go(); } catch (e) { add(); throw e; } if (out instanceof Promise) return out.finally(add); add(); return out; };
+const timer = (timing, cpu = null) => (key, go) => { const t0 = performance.now(), c0 = cpu ? bothCpu() : 0; let sync = true; const add = () => { timing[key] = (timing[key] ?? 0) + (performance.now() - t0) / 1000; if (cpu && sync) cpu[key] = round((cpu[key] ?? 0) + bothCpu() - c0); }; /* (design/unit-bound.md) a key awaited while other units run is not timed by CPU: its window holds their children too */ let out; try { out = go(); } catch (e) { add(); throw e; } if (out instanceof Promise) { sync = false; return out.finally(add); } add(); return out; };
 const run = (cmd, args, timeoutMs) => { const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: timeoutMs }); return { status: r.status, out: (r.stdout || '') + (r.stderr || ''), timedOut: !!r.error && r.error.code === 'ETIMEDOUT' }; };
 
 // (lane m-speed, design/warm-translator.md) lane A's translations of one process go to one translator process that
@@ -249,11 +250,13 @@ async function checkUnit(opts, made) {
   const declared = { ...(() => { try { return commentAdapters(candidate); } catch { return {}; } })(), ...(adapters ?? {}), ...(scopeFile?.adapters ?? {}) };
   const adapter = declared[dafnyName(unit)] ? { name: dafnyName(unit), ...declared[dafnyName(unit)], door: declared[dafnyName(unit)].door ?? 'scope' } : null;
   const cert = { tool: 'lean-ts v3', ...(opts.identity === undefined ? {} : { identity: opts.identity }), unit, parent: { file: parent, sha256: sha(parent) }, candidate: { file: candidate, sha256: sha(candidate) }, lanes: {}, tools: { node: process.version }, timing: {} };
-  const timed = timer(cert.timing); // seconds per lane: B, correspondence, doubles, translate, theorem, dafny
+  if (phaseSecondsOn()) cert.cpuSeconds = {}; // (design/unit-bound.md) each lane's own and waited children's CPU
+  const timed = timer(cert.timing, cert.cpuSeconds ?? null); // seconds per lane: B, correspondence, doubles, translate, theorem, dafny
   // ---- lane B ----
   const bTiming = {}; // (lane hs-writer-marks-determinism) runPair's timing sink: the seconds that stay out of its record
   const b = await timed('B', () => runPair({ parent, candidate, unit, parentAs: opts.parentAs ?? null, candidateAs: opts.candidateAs ?? null, n, seed, project, deep, timing: bTiming, values: opts.values, unitSeconds: opts.unitSeconds, ...(opts.tests?.length ? { tests: opts.tests, ...(opts.candidateAlias ? { candidateAlias: opts.candidateAlias } : {}), ...(opts.testsRoot ? { testsRoot: opts.testsRoot } : {}) } : {}), ...(opts.sourceName ? { sourceName: opts.sourceName } : {}), ...(opts.shareSeconds != null ? { shareSeconds: opts.shareSeconds } : {}), ...(opts.walkStore ? { walkStore: opts.walkStore } : {}), ...(opts.recordedCalls ? { recordedCalls: opts.recordedCalls } : {}), ...(opts.oldTree ? { oldTree: opts.oldTree } : {}) /* (lane m-hard-survivors-both-unresolved) the old version for the new-unit loader */ })); /* (lane m-speed, design/verdict-first.md) the unit's CPU share */ // (lane w9bg) sourceName: the candidate's repository file name, when it is read from a temporary copy (pr.mjs)
   if (b?.kind === 'host-realm-changed') { cert.lanes.B = { verdict: 'ASK', kind: b.kind, reason: b.reason ?? null, bound: b.bound ?? null }; return finish('ASK', cert, { kind: b.kind, reason: b.reason, hostRealm: b.hostRealm }); } // (m-hard-ask, design/realm-guard.md) no lane decides a unit whose run changed lean's own realm
+  if (cert.cpuSeconds) for (const k of ['laneBPhaseSeconds', 'laneBWorkerCpuSeconds', 'laneBWorkerOwnCpuSeconds', 'laneBUnitSeconds']) if (bTiming[k] !== undefined) cert.cpuSeconds[k] = bTiming[k]; // (design/unit-bound.md) the worker's CPU per step, out of lane B's record
   if (bTiming.readingsB) cert.timing.readingsB = bTiming.readingsB; // (lane w9ee) the lane B worker's reading of the types, outside the unit's bound, with its CPU seconds
   if (b.bound?.values) cert.values = { file: b.bound.values.file, sha256: b.bound.values.sha256, phase: b.bound.values.phase, inputs: b.bound.values.inputs, reachedBody: b.bound.values.reachedBody }; // the values file lane B drew from, by hash
   // (lane m-speed, design/witness-site-lint.md) a witness's advice is the finding with advice that covers its candidate
@@ -276,6 +279,7 @@ async function checkUnit(opts, made) {
   }
   crumb.phase = 'lane A'; crumb.input = null;
   if (b.sandboxList) cert.sandbox = b.sandboxList; // the project's list lane B ran under, and every name it refused (exec/sandbox-list.mjs)
+  if (b?.heldWitness && !broken('held-witness-first')) { cert.lanes.B = { verdict: 'ASK', kind: 'held-witness', reason: b.reason ?? null, bound: b.bound ?? null, witnesses: (b.witnesses ?? []).map((w) => ({ input: w.input, args: w.args, where: w.where })) }; return finish('ASK', cert, { kind: 'held-witness', reason: b.reason ?? null, witness: b.witnesses?.[0] ?? null, heldWitness: b.heldWitness }); } // (design/held-witness-first.md) a witness without its control: ASK, the witness and the key beside it
   cert.lanes.B = { verdict: b.verdict, reason: b.reason ?? null, bound: b.bound ?? null, witnesses: b.witnesses ? b.witnesses.map((w) => ({ input: w.input, args: w.args, where: w.where, ...(w.through ? { through: w.through } : {}) })) : null, ...(b.record ? { record: b.record } : {}) }; // record: the witness-record/v2 unit certificate (exec/record.mjs), additive
   if (opts.witnesses && b.verdict === 'WITNESS' && b.witnesses?.length) laneBWitnesses.set(cert, b.witnesses); // asked for (pr.mjs): every result below carries them
   try { cert.unitTextEqual = b.unitTextEqual ?? unitTextEqual(parent, candidate, unit); } catch { cert.unitTextEqual = null; } // the unit's own text, comments and whitespace dropped, equal on both sides or not: beside the file hashes, it says whether a difference came through this function's text or through what it calls
