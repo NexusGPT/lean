@@ -33,3 +33,12 @@ collection-element kind the non-empty case kills it and is kept: no change of th
   assertion to the message the unit throws and the class lean names. LEAN_BREAK=whole-message: the string, as before.
 - Cost (LEAN_UNIT_TRACE, the confirming runs nest in the test-check stage): 13 to 146 ms of CPU a unit on the nine
   stand-in forms (out/wt/cost.tsv of the lane), bounded by the mutant loop's clock (KILL_MS, or the unit's share).
+
+## 3. Why nothing was killed (record new:proposed-test, mutants.none)
+- `none: "no site"`: no change could be planted in the unit (planted 0, no budget stop);
+- `none: "budget"`: the mutant loop was not run, or stopped before any change (planted 0, `budget` names it);
+- `none: "survived"`: changes were planted and none was killed: by the written text where the confirming runs ran
+  (`confirmed` 0), by lean's count where they did not.
+- No `none` when a change was killed (confirmed where it ran). `confirmed` and the `statements` as today.
+- The row's verdict is as before (NEW); the checker in use reads none of these keys. The bar (the file left open) is
+  the checker's, on the lead's word, from the rows of the lane's out/wt/rows. LEAN_BREAK=written-none: no `none`.

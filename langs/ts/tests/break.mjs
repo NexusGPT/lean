@@ -1156,6 +1156,7 @@ export const MECHANISMS = {
   'clock-cuts': 'exec/run.mjs and pr.mjs: no record of the inputs a clock cut (bound.clockCuts and the row key clockCuts), as at 97c1a9fb3e (design/clock-cuts.md)',
   'witness-recipe-data': 'exec/run.mjs: a search or world witness keeps no recipeData (its recipe as data), as at 43a6834feb (design/witness-replay.md)',
   'written-kills': 'exec/new-test.mjs: the written text is not run against the planted changes; the record keeps lean\'s count alone (lane m-hard-survivors-written-kills; test written-confirm)',
+  'written-none': 'exec/new-test.mjs mutantsOf: no mutants.none on the record (why nothing was killed: no site, budget, survived), as before (lane m-hard-survivors-written-kills; test written-none)',
   'whole-message': 'exec/new-test.mjs thrownMatcher: a thrown message asserted by a string, a part of it, as before (lane m-hard-survivors-written-kills; test written-confirm)',
   'drawn-apart': 'pr.mjs save: a WITNESS or PASS-bounded row whose parent ran on its own draw for a parameter (gen.mjs signatureMap drawn) stands as lane B gave it, and the witness keeps no parentArgs (run.mjs), as at b1a7dea8b7 (design/drawn-apart.md)',
 };

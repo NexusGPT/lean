@@ -2866,7 +2866,10 @@ function mutantsOf(kills, searched = null) {
   if (kills.error) return { error: kills.error };
   const kinds = {};
   for (const m of kills.planted) { const e = (kinds[m.kind] ??= { planted: 0, killed: 0 }); e.planted++; if (m.killer !== null) e.killed++; }
-  return { planted: kills.planted.length, killed: kills.planted.filter((m) => m.killer !== null).length, kinds, typechecked: false, ...(kills.budget ? { budget: kills.budget } : {}), ...(searched ? { searched } : {}), sites: kills.planted.map((m) => ({ kind: m.kind, lines: m.lines, was: m.was, ...(m.killer !== null ? { killer: m.killer, how: m.how } : {}), ...(m.load ? { load: m.load } : {}) })) };
+  const killedN = kills.planted.filter((m) => m.killer !== null).length;
+  // (design/written-kills.md) why nothing was killed: no site, the budget, or every planted change survived. LEAN_BREAK=written-none
+  const none = broken('written-none') ? null : !kills.planted.length ? (kills.budget ? 'budget' : 'no site') : killedN === 0 ? 'survived' : null;
+  return { planted: kills.planted.length, killed: killedN, ...(none ? { none } : {}), kinds, typechecked: false, ...(kills.budget ? { budget: kills.budget } : {}), ...(searched ? { searched } : {}), sites: kills.planted.map((m) => ({ kind: m.kind, lines: m.lines, was: m.was, ...(m.killer !== null ? { killer: m.killer, how: m.how } : {}), ...(m.load ? { load: m.load } : {}) })) };
 }
 
 // (lane w9al) the specifiers the candidate's file imports, each with the names it imports from it (a package mock holds them all)
@@ -4196,7 +4199,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
         if (!r.s.selected) { per.push('the text selected nothing against the change'); continue; }
         const failed = r.s.passed < r.s.selected; if (failed) confirmed++; per.push(failed);
       }
-      record.mutants = { ...record.mutants, confirmed, ...(stop ? { confirmStop: stop } : {}), sites: record.mutants.sites.map((s, i) => ({ ...s, confirmed: per[i] ?? 'not run' })) };
+      const { none: _was, ...kept0 } = record.mutants; // (design/written-kills.md) the text's count decides `none` where it ran: survived when it confirmed none
+      record.mutants = { ...(broken('written-none') ? record.mutants : kept0), confirmed, ...(!broken('written-none') && ran > 0 ? (confirmed === 0 ? { none: 'survived' } : {}) : _was ? { none: _was } : {}), ...(stop ? { confirmStop: stop } : {}), sites: record.mutants.sites.map((s, i) => ({ ...s, confirmed: per[i] ?? 'not run' })) };
     }
     return record;
   }
