@@ -250,6 +250,7 @@ export const JOINED = [
   'tests/step-cache-sweep.mjs',
   'tests/step-cache-witness.mjs',
   'tests/suite-whole.mjs',
+  'tests/survivor-moves.mjs',
   'tests/temp-left.mjs',
   'tests/temp-race.mjs',
   'tests/test-graph.mjs',
