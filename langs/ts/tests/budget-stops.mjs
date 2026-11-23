@@ -9,6 +9,8 @@
 //   3. budget_stop_callback: both sides overflow inside a world-driven callback on the inputs above 40: those inputs are
 //      skipped and counted (byStop "stack overflow in a callback"); the unit asks by another rule (callback-undriven)
 //   4. budget_stop_one_side (the control): only the candidate stops: no input skipped, ASK by the budget words
+//   5. budget_stop_two_stops: the two sides stop at two different stops of the table: the input is skipped, and byStop
+//      names the pair of stops (the lead's repair (a) of 23 Nov; LEAN_BREAK=budget-stop-pair: the parent's stop only)
 // `node tests/budget-stops.mjs` passes; `--break` (LEAN_BREAK=budget-stops) must fail.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url)), ts = path.resolve(here, '..');
@@ -30,6 +32,8 @@ const run = (pair, unit) => { const d = path.join(here, 'pairs', pair), out = pa
   check((s?.byStop?.['stack overflow in a callback'] ?? 0) > 0 && r?.verdict === 'ASK' && /callback-undriven/.test(r.reason ?? ''), `3. callback: ${r?.verdict}; skipped ${JSON.stringify(s?.byStop ?? null)}; words: ${String(r?.reason ?? '').slice(0, 110)}`); }
 { const r = run('budget_stop_one_side', 'g');
   check(r?.verdict === 'ASK' && !r?.bound?.budgetSkipped && /budget/.test(r?.reason ?? ''), `4. one side only: ${r?.verdict}, skipped ${JSON.stringify(r?.bound?.budgetSkipped ?? null)}; words: ${String(r?.reason ?? '').slice(0, 110)}`); }
+{ const r = run('budget_stop_two_stops', 'g'), s = r?.bound?.budgetSkipped;
+  check((s?.byStop?.['timer instants while awaiting / environment operations'] ?? 0) > 0 && !s?.byStop?.['timer instants while awaiting'], `5. two stops: ${r?.verdict}; skipped ${JSON.stringify(s?.byStop ?? null)}; words: ${String(r?.reason ?? '').slice(-110)}`); }
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(bad ? `budget-stops: ${bad} of ${n} check(s) failed` : `budget-stops: ${n} checks pass`);
 process.exit(bad ? 1 : 0);

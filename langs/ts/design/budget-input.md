@@ -102,3 +102,7 @@ WHAT CLOSES IT (not built; for the lead's ruling; the two pairs above are its re
 SAME words, and the world operations recorded up to the stop are the same on both sides, in order and with their
 arguments (the comparison lane B already makes of two completed traces, cut at the stop); any other pair of stops asks
 as one side's stop does today.
+- THE PAIR OF STOPS (the lead's repair (a) of 23 Nov): an input both sides stopped at two DIFFERENT stops is skipped as before
+  (both hold a stop of the table), and byStop counts it under the pair, "<parent's stop> / <candidate's stop>" (pair
+  budget_stop_two_stops: "timer instants while awaiting / environment operations"); the reason's words list the pair too.
+  LEAN_BREAK=budget-stop-pair: the parent's stop alone, as before. tests/budget-stops.mjs check 5.
