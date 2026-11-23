@@ -1626,7 +1626,22 @@ async function prWorker(opts) {
     if (toolVersions) rows.identity = runIdentity({ base: git(repo, ['rev-parse', base]).trim(), head: head === 'WORKTREE' ? head : git(repo, ['rev-parse', head]).trim(),
       unitSet: [...new Map([...selected.map(({ unit }) => ({ file: unit.file, unit: unit.name })), ...order.map(({ entry, u }) => ({ file: entry.file, unit: u.name }))].map((u) => [JSON.stringify(u), u])).values()], ...toolVersions });
     rows.stop = { reason: 'none', reached: 0, total: order.length, ...(recordedHere.recordedError ? { recorded: recordedHere.recordedError } : {}) }; // (lane r3-prrecorded) a calls file that does not parse is named, never read as no calls
-    if (unitSet) rows.stop.budget = unitSet.record; // (lane m-hard-survivors-unit-budget) the budget set before the typed reading, named
+    // (m-hard-ask, design/unit-budget.md, the unit count) the callers that get a row are listed only now, after the budget
+    // was set from the deciding units; the run begins them after the changed units, on the same budget. So the need counts
+    // every unit the run will begin: the budget is raised to (deciding + callers) x the floor, within the ceiling, and the
+    // record names both counts (units: the deciding units, as before; callers). The typed reading's share was of the first
+    // budget (it ran before the callers were listed). LEAN_BREAK=unit-budget-callers: the deciding units alone, as before
+    let unitRecord = unitSet ? unitSet.record : null;
+    if (timeBudget !== null && !opts.preview && callers.length && !broken('unit-budget') && !broken('unit-budget-callers')) {
+      const base = unitSet ? unitSet.record.base : timeBudget;
+      const all = unitBudgetOf({ base, ceiling: opts.timeBudgetMax ?? null, units: decidingUnits + callers.length, cpu: clock?.kind === 'cpu' });
+      if (all) {
+        timeBudget = Math.max(timeBudget, all.budget);
+        unitRecord = { ...all.record, units: decidingUnits, callers: callers.length, ran: timeBudget, holds: Math.floor(timeBudget / all.record.floorSeconds), fits: all.record.need <= timeBudget };
+        console.error(`lean unit-budget: ${decidingUnits} deciding unit(s) and ${callers.length} caller(s), the budget ${timeBudget} s of base ${base} s and ceiling ${all.record.ceiling} s`);
+      }
+    }
+    if (unitRecord) rows.stop.budget = unitRecord; // (lane m-hard-survivors-unit-budget) the budget, named; (m-hard-ask) with the callers once listed
     noteStop();
     // the parent side is read once as well: one program per tsconfig over the materialised base files the run reads
     const baseFiles = [...new Set(order.map(({ entry }) => entry.baseFile).filter(Boolean))];

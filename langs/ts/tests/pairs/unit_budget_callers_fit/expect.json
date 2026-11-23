@@ -1,0 +1,15 @@
+{
+ "why": "(m-hard-ask, design/unit-budget.md, the unit count) two changed units and six unchanged callers that the run begins after them: the need counts all eight (8 x 20 = 160, under the ceiling of 400), so every unit is begun. On 01c6ff80a4 the budget counted the two deciding units (40 s): the run stopped after four turns with callers never begun. tests/unit-budget.mjs reads the stop.",
+ "prOnly": true,
+ "pr": {
+  "args": [
+   "--time-budget",
+   "15",
+   "--time-budget-max",
+   "400",
+   "--unit-jobs",
+   "1"
+  ],
+  "rows": []
+ }
+}

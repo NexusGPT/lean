@@ -8,6 +8,7 @@
 //   unit_budget_small  one unit the base holds: no budget field, the rows and the stop as with the rule removed.
 //   typed_share_many   a types file whose typed reading the base's share does not hold: with the rule it is read.
 //   unit_budget_callers two changed units and forty unchanged callers: never stopped by the supervisor, every unit counted.
+//   unit_budget_callers_fit two changed units and six callers: the need counts all eight, every unit begun (m-hard-ask).
 // Every run is on the counted clock (ci/group-clock.mjs LEAN_TEST_CLOCK=before:2,turn:10): 2 s before the first unit and
 // 10 s a turn, never the machine's seconds, so each red and green below is a count of turns. unit_budget_many: base 15
 // stops before the third turn (2, 12, 22), the rule's 80 gives four (2, 12, 22, 32); typed_share_many: base 1 is spent
@@ -45,9 +46,11 @@ if (process.argv.includes('--breaks')) {
   // the suite's break row: with LEAN_BREAK=unit-budget the pairs the rule decides are red (a run that stops with units
   // unread; a types file its share does not read)
   const many = await run('unit_budget_many', { LEAN_BREAK: 'unit-budget' }), typedB = await run('typed_share_many', { LEAN_BREAK: 'unit-budget' });
-  const red = [counted(many) && many.stop.reached < many.stop.total, counted(typedB) && !typedB.rows.filter((r) => r.file === 'types.ts').some((r) => r.verdict === 'PASS-typed')];
+  // (m-hard-ask, the unit count) LEAN_BREAK=unit-budget-callers: the need counts the deciding units alone, callers never begun
+  const fitB = await run('unit_budget_callers_fit', { LEAN_BREAK: 'unit-budget-callers' });
+  const red = [counted(many) && many.stop.reached < many.stop.total, counted(typedB) && !typedB.rows.filter((r) => r.file === 'types.ts').some((r) => r.verdict === 'PASS-typed'), counted(fitB) && fitB.stop.reached < fitB.stop.total];
   fs.rmSync(tmp, { recursive: true, force: true });
-  console.log(`unit-budget --breaks: unit-budget turns ${red.filter(Boolean).length} of 2 pairs red`);
+  console.log(`unit-budget --breaks: unit-budget and unit-budget-callers turn ${red.filter(Boolean).length} of 3 pairs red`);
   process.exit(red.every(Boolean) ? 0 : 1);
 }
 try {
@@ -87,7 +90,14 @@ try {
   check('callers: on the counted clock', counted(callers), j(callers.stop?.clock));
   check('callers: the run is not stopped by the supervisor (no worker-timeout)', callers.stop && !/^worker-timeout/.test(String(callers.stop.reason)), j(callers.stop));
   check('callers: the stop counts every unit the worker listed (42)', callers.stop?.total === 42 && typeof callers.stop?.reached === 'number', j([callers.stop?.reached, callers.stop?.total]));
-  check('callers: the budget is set from the deciding units (2), once', callers.stop?.budget?.units === 2, j(callers.stop?.budget));
+  check('callers: the budget is set from the deciding units (2), then raised when the callers are listed', callers.stop?.budget?.units === 2, j(callers.stop?.budget));
+  // (m-hard-ask, the unit count) unit_budget_callers_fit: two changed units and six callers the run begins after them. The
+  // need counts every unit the run will begin: (2 + 6) x 20 = 160 under the ceiling of 400, so the run begins all eight.
+  // On 01c6ff80a4 (the deciding units alone: 40) the run stopped after four turns. LEAN_BREAK=unit-budget-callers: as then
+  const fit = await run('unit_budget_callers_fit');
+  check('callers fit: on the counted clock', counted(fit), j(fit.stop?.clock));
+  check('callers fit: every unit the run lists is begun (8 of 8)', fit.stop?.total === 8 && fit.stop?.reached === 8, j(fit.stop));
+  check('callers fit: the budget names the 2 deciding units, the 6 callers and their need', fit.stop?.budget?.units === 2 && fit.stop?.budget?.callers === 6 && fit.stop?.budget?.need === 160 && fit.stop?.budget?.ran === 160 && fit.stop?.budget?.fits === true, j(fit.stop?.budget));
   // a worker its supervisor stops (the injected hang at the first unit) leaves reached, total and the budget in the stop
   const hung = await run('unit_budget_many', { LEAN_LEDGER_TEST_FAULT: 'hang-at:a:60000' });
   check('a stopped worker: the stop keeps reached, total and the budget', /^worker-timeout|timeout/.test(String(hung.stop?.reason)) && hung.stop?.total === 4 && hung.stop?.reached === 1 && hung.stop?.budget?.units === 4, j(hung.stop));
