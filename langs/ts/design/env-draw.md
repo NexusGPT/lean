@@ -47,11 +47,14 @@ lean is claimed for them.
 
 ## The wrong-decision case (for the lead's ruling; nothing decided here)
 
-A drawn value the deployment never holds can show a difference no user sees. The stand-ins `work/wrong/*` (out/wrong-after.log):
+A drawn value the deployment never holds can show a difference no user sees. Four stand-ins (work/wrong, out/wrong-final.log):
 `real.*` (the change is the same under every value the guard admits) and `drawn_only.*` (the change shows only when MODE is
-`alpha`); each with the guard's literals in both orders. The row's words are the same in all four: WITNESS, `drawn by lean:
-MODE=...`. What differs is the witness record, which names the value the witnessed input loaded under; the row's reason names
-the value drawn for the run's inputs.
+`alpha`), each with the guard's literals in both orders, so lean draws `alpha` in one order and `omega` in the other.
+What the rows read: all four are WITNESS and say `drawn by lean: MODE=...`. The input search, which already sets a world value
+to a literal of the program, moved MODE to `alpha` in `drawn_only.omega_first`: the witnessed input loaded under `alpha`
+though lean drew `omega`, and the row now says so (`the witnessed input loaded under MODE="alpha", a value the input search
+set`; pair `env_draw_literal_search`). So a difference that exists only under `alpha` is found whichever literal is drawn
+first; whether `alpha` is a value the deployment holds is what no run of lean reads.
 
 ## Bounds (design/constants.md)
 

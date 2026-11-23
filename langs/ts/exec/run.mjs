@@ -3076,7 +3076,9 @@ async function runPairInFlight(opts) {
   // row says so (runPairOnce mountSides: unitRecord.loadEnded), so every such row can be counted
   if (unitRecord.loadEnded) { const e = Object.values(unitRecord.loadEnded)[0]; res.loadEnded = unitRecord.loadEnded; res.reason = [res.reason, `the module's load ended under lean's world on both sides (${e.error}); the unit ran on what the load defined before it`].filter(Boolean).join('; '); }
   // (lane m-envload, design/env-draw.md) a unit run after lean drew an environment value for a module whose load stopped without it: the row says which value, for which name
-  if (unitRecord.envDrawn) { res.envDrawn = unitRecord.envDrawn; res.reason = [res.reason, drawnWords({ draws: new Map(Object.entries(unitRecord.envDrawn.draws)) })].filter(Boolean).join('; '); }
+  if (unitRecord.envDrawn) {
+    res.envDrawn = unitRecord.envDrawn; res.reason = [res.reason, drawnWords({ draws: new Map(Object.entries(unitRecord.envDrawn.draws)) })].filter(Boolean).join('; ');
+  }
   if (networkDenied()) unitRecord.sandbox = res.sandbox ?? sandboxEntry(deniedFrom); // the mode, what holds it, and every connection or lookup it refused, with the side that made it; a unit run in another process (new-unit.mjs) brings that process's entry
   if (opts.sandboxSpawn) res.sandboxSpawned = spawnRefusals().slice(spawnFrom); // the programs this unit's code tried and the list refused; the parent adds them to the list's rows
   res.record = unitRecord; // one home: lane B's result; check.mjs and pr.mjs pass it to the certificate
@@ -3095,6 +3097,12 @@ async function runPairInFlight(opts) {
   }
   for (const witness of res.witnesses ?? []) observedSides(witness);
   const fe = res?.bound?.frontEnd; if (fe && fe.layers) fe.layers = { ...fe.layers, tree: { verdict: res.verdict, ...fe.layers.tree } }; // the tree layer's verdict is lane B's; the styles layer keeps its own
+  if (unitRecord.envDrawn) { // (lane m-envload) after the witnesses carry their records
+    // the input search may set a drawn variable to another value of its own (a literal of the program): a witness says the value its input loaded under when that is not the drawn one, from the witness record's own load events
+    const under = {}; for (const e of res.witnesses?.[0]?.record?.sides?.parent?.events ?? []) { const key = e.path === 'module:process.env' ? e.args?.v?.[0]?.v : null; if (typeof key === 'string' && e.phase === 'load' && e.op === 'get' && Object.hasOwn(unitRecord.envDrawn.draws, key) && typeof e.outcome?.value?.v === 'string') under[key] = e.outcome.value.v; }
+    const apart = Object.entries(under).filter(([k, v]) => v !== unitRecord.envDrawn.draws[k]);
+    if (apart.length) { res.envDrawn.witnessLoadedUnder = under; res.reason += `; the witnessed input loaded under ${apart.map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ')}, a value the input search set`; }
+  }
   return res;
 }
 // the --values flag: a path, `none` for no values file, absent for the nearest `.lean/values.json` above the candidate

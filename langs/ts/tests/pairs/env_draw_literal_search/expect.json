@@ -1,0 +1,9 @@
+{
+ "why": "lane m-envload (design/env-draw.md, the wrong-decision case). The change shows only when MODE is alpha; the guard lists omega first, so lean draws omega, under which the two sides agree. The input search sets MODE to the program's own literal alpha, and the witnessed input loads under it: the row is a WITNESS that says the drawn value was omega and that the witnessed input loaded under alpha, a value the input search set.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "scaled": "WITNESS"
+ }
+}

@@ -23,6 +23,12 @@ for (const [name, env, value] of [['env_draw_present', 'SECRET_KEY', 'drawn'], [
   ok(new RegExp(`environment value drawn by lean: ${env}=${JSON.stringify(value)}`).test(r.reason ?? ''), `${name}: the reason says lean drew ${env} (got ${shown(r)})`);
   ok(!r.record?.loadEnded, `${name}: the load did not end: both sides loaded again (got ${shown(r)})`);
 }
+// the wrong-decision stand-in: the change shows only when MODE is `alpha`, the guard lists `omega` first, lean draws `omega`; the
+// input search sets `alpha`, and the row says which value the witnessed input loaded under
+{
+  const r = await run('env_draw_literal_search');
+  ok(r.verdict === 'WITNESS' && r.record?.envDrawn?.draws?.MODE === 'omega' && /witnessed input loaded under MODE="alpha", a value the input search set/.test(r.reason ?? ''), `env_draw_literal_search: WITNESS, MODE drawn omega, the witnessed input loaded under alpha (got ${shown(r)})`);
+}
 // a guard no candidate satisfies: nothing is drawn, the row is what it was (the load ended under lean's world, rule 6 of w9ep)
 {
   const r = await run('env_draw_unsatisfied');
