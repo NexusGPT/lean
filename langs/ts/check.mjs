@@ -249,13 +249,13 @@ async function checkUnit(opts, made) {
   const declared = { ...(() => { try { return commentAdapters(candidate); } catch { return {}; } })(), ...(adapters ?? {}), ...(scopeFile?.adapters ?? {}) };
   const adapter = declared[dafnyName(unit)] ? { name: dafnyName(unit), ...declared[dafnyName(unit)], door: declared[dafnyName(unit)].door ?? 'scope' } : null;
   const cert = { tool: 'lean-ts v3', ...(opts.identity === undefined ? {} : { identity: opts.identity }), unit, parent: { file: parent, sha256: sha(parent) }, candidate: { file: candidate, sha256: sha(candidate) }, lanes: {}, tools: { node: process.version }, timing: {} };
-  if (phaseSecondsOn()) cert.cpuSeconds = {}; // (design/unit-bound.md) each lane's own and waited children's CPU
-  const timed = timer(cert.timing, cert.cpuSeconds ?? null); // seconds per lane: B, correspondence, doubles, translate, theorem, dafny
+  const cpuSec = phaseSecondsOn() ? {} : null; if (cpuSec) cpuOf.set(cert, cpuSec); // (design/unit-bound.md) each lane's own and waited children's CPU: beside the certificate, never on it
+  const timed = timer(cert.timing, cpuSec); // seconds per lane: B, correspondence, doubles, translate, theorem, dafny
   // ---- lane B ----
   const bTiming = {}; // (lane hs-writer-marks-determinism) runPair's timing sink: the seconds that stay out of its record
   const b = await timed('B', () => runPair({ parent, candidate, unit, parentAs: opts.parentAs ?? null, candidateAs: opts.candidateAs ?? null, n, seed, project, deep, timing: bTiming, values: opts.values, unitSeconds: opts.unitSeconds, ...(opts.tests?.length ? { tests: opts.tests, ...(opts.candidateAlias ? { candidateAlias: opts.candidateAlias } : {}), ...(opts.testsRoot ? { testsRoot: opts.testsRoot } : {}) } : {}), ...(opts.sourceName ? { sourceName: opts.sourceName } : {}), ...(opts.shareSeconds != null ? { shareSeconds: opts.shareSeconds } : {}), ...(opts.walkStore ? { walkStore: opts.walkStore } : {}), ...(opts.recordedCalls ? { recordedCalls: opts.recordedCalls } : {}), ...(opts.oldTree ? { oldTree: opts.oldTree } : {}) /* (lane m-hard-survivors-both-unresolved) the old version for the new-unit loader */ })); /* (lane m-speed, design/verdict-first.md) the unit's CPU share */ // (lane w9bg) sourceName: the candidate's repository file name, when it is read from a temporary copy (pr.mjs)
   if (b?.kind === 'host-realm-changed') { cert.lanes.B = { verdict: 'ASK', kind: b.kind, reason: b.reason ?? null, bound: b.bound ?? null }; return finish('ASK', cert, { kind: b.kind, reason: b.reason, hostRealm: b.hostRealm }); } // (m-hard-ask, design/realm-guard.md) no lane decides a unit whose run changed lean's own realm
-  if (cert.cpuSeconds) for (const k of ['laneBPhaseSeconds', 'laneBWorkerCpuSeconds', 'laneBWorkerOwnCpuSeconds', 'laneBUnitSeconds']) if (bTiming[k] !== undefined) cert.cpuSeconds[k] = bTiming[k]; // (design/unit-bound.md) the worker's CPU per step, out of lane B's record
+  if (cpuSec) for (const k of ['laneBPhaseSeconds', 'laneBWorkerCpuSeconds', 'laneBWorkerOwnCpuSeconds', 'laneBUnitSeconds']) if (bTiming[k] !== undefined) cpuSec[k] = bTiming[k]; // (design/unit-bound.md) the worker's CPU per step, out of lane B's record
   if (bTiming.readingsB) cert.timing.readingsB = bTiming.readingsB; // (lane w9ee) the lane B worker's reading of the types, outside the unit's bound, with its CPU seconds
   if (b.bound?.values) cert.values = { file: b.bound.values.file, sha256: b.bound.values.sha256, phase: b.bound.values.phase, inputs: b.bound.values.inputs, reachedBody: b.bound.values.reachedBody }; // the values file lane B drew from, by hash
   // (lane m-speed, design/witness-site-lint.md) a witness's advice is the finding with advice that covers its candidate
@@ -545,6 +545,9 @@ export function sameInterface(parent, candidate, unit, project) {
 // keeps one per site, design/w7a-lean-witnesses.md): every result of that check carries them whole beside its
 // certificate, which keeps its own summary; check.mjs's own output is unchanged
 const laneBWitnesses = new WeakMap();
+// (design/unit-bound.md, the lead's ruling of 23 Nov) the processor seconds of a check: the result's own key, not
+// enumerable, so no verdict file, certificate or cached row holds a number that differs between two runs of one input
+const cpuOf = new WeakMap();
 // spec/theorem.py's `interface differs: <part>; <part>; <door>` (sig_difference, ADAPTER_DOOR): true when every part is a
 // parameter's default (`parameter 2 default true became false`); a list theorem.py cut at its 300 characters may hide a part
 function defaultsOnly(line) {
@@ -565,7 +568,7 @@ function mappedParameters(line, sig) {
   if (!m || m[1].length >= 300) return false;
   return m[1].split('; ').every((part) => /^(Dafny )?parameter (count \d+ became \d+$|\d+ )/.test(part)); // a positional type part (`Dafny parameter 2 type int became bool`) is the reorder the map undoes: typesAgree read the written types by name
 }
-function finish(verdict, cert, extra) { return { verdict, ...extra, ...(laneBWitnesses.has(cert) ? { witnesses: laneBWitnesses.get(cert) } : {}), certificate: cert }; }
+function finish(verdict, cert, extra) { const r = { verdict, ...extra, ...(laneBWitnesses.has(cert) ? { witnesses: laneBWitnesses.get(cert) } : {}), certificate: cert }; if (cpuOf.has(cert)) Object.defineProperty(r, 'cpuSeconds', { value: cpuOf.get(cert), enumerable: false }); return r; }
 // lane A's number decision for one unit, as check.mjs takes it (for a reader that runs lane A without lane B, such
 // as harness/proof_hunt.py): a unit with no number operation keeps its lemma's result; a number-bearing unit is proved
 // by the doubles reading (unsat), refuted by it (a replayed counterexample), or, when that reading is unknown, proved
