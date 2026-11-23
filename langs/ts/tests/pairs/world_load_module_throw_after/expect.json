@@ -1,0 +1,10 @@
+{
+ "why": "lane m-loadfail (the lead's ruling of 23 Nov, the module unit of a module that never loads): the candidate adds an export AFTER the statement both sides fail at: the change never ran. The function unit is the load failure on both sides; the module unit is read by tests/own-throw-await.mjs.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "scaled": "ASK"
+ },
+ "break": []
+}

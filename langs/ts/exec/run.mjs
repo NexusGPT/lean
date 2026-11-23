@@ -3242,7 +3242,7 @@ async function observeModule(side, i, seed, ms, root, vary = false, who = null) 
   const box = sandbox(env, root);
   const marks = []; let bindings = null;
   env.siteState.enter = (f, index, b) => { if (f !== side.file) return; marks.push({ index, trace: env.trace.length, pending: env.pending.length }); if (b) bindings = b; };
-  let outcome, exportsObj = null;
+  let outcome, exportsObj = null, ownFailure = false; // ownFailure: the load ended in the program's own failure (a top-level throw or a rejected top-level await with no call into lean's world before it)
   lateErrors.length = 0; lateKeep.during = 0;
   // (lane hs-new-code, design/hs-new-code.md) the load keeps a top-level throw of the unit's own module on the environment
   // (env.loadThrew, lane w9ep keepThrow) and returns the bindings it reached: the evaluation's outcome is that throw.
@@ -3253,14 +3253,14 @@ async function observeModule(side, i, seed, ms, root, vary = false, who = null) 
     if (e instanceof BudgetError) return { harness: `budget: ${e.message}` };
     if (harnessStop(e)) return { harness: String(e && e.message).slice(0, 200) };
     if (e && (e instanceof RangeError || e.name === 'RangeError') && /call stack/i.test(String(e.message))) return { harness: 'stack overflow' };
-    outcome = { threw: render(e) };
+    outcome = { threw: render(e) }; ownFailure = !!(e && e.ownThrow);
   }
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r)); // a load-time continuation settles (or fails) now, inside this side
   // (lane m-loadfail) the module's own top-level await rejected with no call into lean's world before it (loadInner lateOwnThrow): the load's
   // outcome is that rejection and the module defines nothing anyone can read, as after a top-level throw with none. A rejection on one side alone
   // is then a difference of the two outcomes. LEAN_BREAK=own-throw-load-await: the module counted as evaluated
-  if (env.lateOwnThrow && !env.loadThrew && !broken('own-throw-load-await')) { outcome = { threw: render(env.lateOwnThrow.error) }; bindings = null; exportsObj = null; }
+  if (env.lateOwnThrow && !env.loadThrew && !broken('own-throw-load-await')) { outcome = { threw: render(env.lateOwnThrow.error) }; bindings = null; exportsObj = null; ownFailure = true; }
   for (const m of [...lateErrors.splice(0), ...notKept('during')]) env.record('late-error', 'process', [m.slice(0, 200)]);
   const trace = env.trace.slice(), pending = env.pending.map(({ id, ...rest }) => rest); // a timer id is an arm counter, not an observation
   const read = (get) => { try { return render(get()); } catch { return { $uninitialized: true }; } };
@@ -3269,7 +3269,7 @@ async function observeModule(side, i, seed, ms, root, vary = false, who = null) 
   const exported = exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function') ? Object.fromEntries(Object.keys(exportsObj).filter((k) => !k.startsWith('__lean')).sort().map((k) => [k, read(() => exportsObj[k])])) : null;
   const statics = classStatics(getters, exportsObj, read);
   env.trace.length = trace.length; // a getter of an export (a re-export reads the other module) is the harness's read, never the module's request
-  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { recipe: { value: measuring() || !broken('one-argument') ? moduleRecipe(env) : null }, acts: { value: (env.machineActs ?? []).slice() }, marks: { value: marks }, held: { value: heldFrom(env, side.file).filter(([spec]) => askedAtLoad(trace, spec)) }, coerced: { value: env.loadCoercions.slice() } });
+  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { recipe: { value: measuring() || !broken('one-argument') ? moduleRecipe(env) : null }, acts: { value: (env.machineActs ?? []).slice() }, marks: { value: marks }, ownFailure: { value: ownFailure }, held: { value: heldFrom(env, side.file).filter(([spec]) => askedAtLoad(trace, spec)) }, coerced: { value: env.loadCoercions.slice() } });
 }
 // the statement of a side for the k-th record of a list the marks count (trace, pending): the last statement entered before it
 const markedStatement = (side, obs, list, k) => { let at = null; for (const m of obs.marks ?? []) if (m[list] <= k) at = m.index; else break; return side.statements.find((s) => s.index === at) ?? null; };
@@ -3501,6 +3501,7 @@ async function runModuleUnitDrawn(opts) {
   const modArg = { drawn: 0, compared: 0, dropped: 0, byCause: {}, drawnApart: 0 }; if (!broken('one-argument')) bound.sameArgument = modArg; // (design/one-argument.md) the row key
   let changedOf = null; if (!broken('hs-reach-honest')) try { const ch = changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')); changedOf = { parent: moduleChanged(sides.parent, ch.parent), candidate: moduleChanged(sides.candidate, ch.candidate) }; } catch { changedOf = null; }
   const passed = { parent: new Set(), candidate: new Set() };
+  const ownFail = { inputs: 0, error: null, last: { parent: -1, candidate: -1 } }; // (the lead's ruling of 23 Nov) the inputs both sides' loads ended in the same own failure: the statement each load was in when it failed
   // (m-hard-ask, design/clock-cuts.md) a module unit's inputs a clock cut, as the drawn path keeps them (bound.clockCuts):
   // each input one side or both timed out on, by side and bound; the inputs run and the inputs completed on both sides.
   // LEAN_BREAK=clock-cuts: no record, as before
@@ -3513,7 +3514,7 @@ async function runModuleUnitDrawn(opts) {
     const oC = injectedCut('candidate', i) ?? await observeModule(sides.candidate, i, seed, ms, roots.candidate, false, 'candidate'); realmGuard('candidate', `module evaluation (input ${i})`, i, true); // (m-hard-ask, clock-cuts on module units) the tests' injected cut first
     ranModule++;
     if (oP.harness === 'timeout' || oC.harness === 'timeout') moduleCuts.push({ input: i, parent: oP.harness === 'timeout' ? oP.cutBy ?? 'unknown' : null, candidate: oC.harness === 'timeout' ? oC.cutBy ?? 'unknown' : null });
-    if (!oP.harness && !oC.harness) { completedModule++; for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x); }
+    if (!oP.harness && !oC.harness) { completedModule++; for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x); if (oP.ownFailure && oC.ownFailure) { const at = (o) => (o.marks?.length ? o.marks[o.marks.length - 1].index : -1), w = oP.outcome?.threw; ownFail.inputs++; ownFail.error ??= typeof w === 'string' ? w : (w && typeof w.message === 'string' ? w.message : JSON.stringify(w)); ownFail.last = { parent: at(oP), candidate: at(oC) }; } }
     if (i === 0) bound.coldLoad = { parent: coldLoadOf(sides.parent), candidate: coldLoadOf(sides.candidate) }; // what the warm loads paid (ms, files), outside the bound
     if (oP.recipe && oC.recipe && !oP.harness && !oC.harness) { // (design/one-argument.md) the module's input is the world: two sides answered otherwise on a path both read are dropped on both
       const d = measuring() ? compareModule({ parentFile: parent, unit, i, j: i, recipe: false, observed: false }, oP.recipe, oC.recipe) : moduleCause(oP.recipe, oC.recipe);
@@ -3564,6 +3565,17 @@ async function runModuleUnitDrawn(opts) {
   if (skipped.length) bound.skipped = { inputs: skipped.length, reason: 'both sides timed out on that input' };
   if (skipped.length >= n) return { verdict: 'ASK', unit, reason: `every input timed out (${skipped.length} of ${n})`, bound };
   { const ask = broken('one-argument') ? null : (realmChangedNow() && !broken('one-argument-after-realm') ? null : oneArgumentAsk(modArg, false, 'world', !broken('one-argument-guard'))); /* (design/one-argument.md) the realm detector's answer first */ if (ask) return { ...ask, unit, bound }; }
+  // (the lead's ruling of 23 Nov) both sides' loads ended in the same own failure on every input compared: a bounded pass only when every
+  // changed statement ran before the failure, or is the statement it failed in, on the side that holds it; a changed statement the load never
+  // reached (or one nested in a statement no mark records) was not run by either side: open. LEAN_BREAK=module-load-failure-reach: PASS-bounded
+  if (!broken('module-load-failure-reach') && changedOf && ownFail.inputs > 0 && ownFail.inputs === completedModule) {
+    const un = [...changedOf.parent.map((x) => ['parent', x]), ...changedOf.candidate.map((x) => ['candidate', x])].filter(([side, x]) => x.nested || x.index > ownFail.last[side]);
+    if (un.length) {
+      const words = un.map(([side, x]) => `line ${x.line} of the ${side}`).join(', ');
+      bound.loadFailure = { error: String(ownFail.error).slice(0, 200), endedInStatement: { ...ownFail.last }, notReached: un.map(([side, x]) => ({ side, line: x.line, ...(x.nested ? { nested: true } : {}) })) };
+      return { verdict: 'ASK', unit, reason: `module unit: both versions' loads end in the same failure (${String(ownFail.error).slice(0, 120)}) before the change at ${words} runs: the change was not reached`, bound };
+    }
+  }
   // (lane m-merge-lean-import-bind, out/import-bind/import-bind.md) a changed import is reached only when what it binds is
   // shown the same on both sides: a function value is compared as a numbered handle and no function is called, so a
   // name now bound to another function reads the same here. Else the module unit asks and names the units that use it.
