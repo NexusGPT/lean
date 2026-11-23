@@ -1,0 +1,1 @@
+export { SHA } from './patterns';

@@ -16,7 +16,10 @@ import { createHash } from 'node:crypto';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { proposeParams, contractOf, withdrawnBy, untypedParams } from './proposed.mjs';
 import { writerMeets } from './compared.mjs'; // (lane hs-writer-meets) the values the unit compares a member read with
-import { constructedState } from './instances.mjs'; // (lane hs-constructed-receiver)
+import { constructedState } from './instances.mjs';
+import { importedValues } from './import-binding.mjs'; // (m-merge-lean, design/import-binding.md)
+import { sampleRegex } from './regex-sample.mjs';
+import { makeRng } from './fake.mjs'; // (lane hs-constructed-receiver)
 
 // (lane w9bm, design/w9bm-world-decided.md) a free function (a declaration or a function expression, never an arrow,
 // whose `this` is its module's) that reads `this` in its own body, outside every nested function and class: a handler
@@ -399,6 +402,10 @@ export function specOf(file, unitName, opts = {}) {
   // every regular expression of the file (a unit often parses its input with a module-level pattern)
   const walkRe = (n) => { if (ts.isRegularExpressionLiteral(n)) { const m = n.text.match(/^\/(.*)\/[a-z]*$/s); if (m && !regexes.includes(m[1])) regexes.push(m[1]); } ts.forEachChild(n, walkRe); };
   walkRe(sf);
+  // (design/import-binding.md) the values of the names the unit reads that its file imports: a pattern joins the unit's
+  // patterns, a string and a number its literals, as a constant of its own file would. LEAN_BREAK=import-binding: none
+  const patternsNotRead = []; // (design/import-binding.md) an imported pattern the sampler does not read: named, never guessed
+  if (!broken('import-binding')) { try { const names = new Set(); const walkN = (n) => { if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) names.add(n.text); ts.forEachChild(n, walkN); }; walkN(u.fn ?? u.node ?? sf); for (const name of names) for (const v of importedValues(sf, name)) { if (v.kind === 'regex') { let xs = null; try { xs = sampleRegex(v.value, makeRng(1), 1); } catch { xs = null; } if (!xs || !xs.length) { if (!patternsNotRead.some((p) => p.name === name)) patternsNotRead.push({ name, pattern: `/${v.value}/${v.flags}` }); } else if (!regexes.includes(v.value)) regexes.push(v.value); } else if (v.kind === 'string') { if (!strings.includes(v.value)) strings.push(v.value); } else if (v.kind === 'number' && !literals.includes(v.value)) literals.push(v.value); } } catch { /* a file the reading cannot parse gives none */ } }
   // and of every local file whose function the unit calls (a unit often hands a string to a parser in another file of its
   // package, which matches it against that file's pattern; design/callee-pattern.md): the unit's own file first, so a
   // file with patterns of its own keeps them in front, and a declaration file or a package gives none
@@ -831,7 +838,7 @@ export function specOf(file, unitName, opts = {}) {
   // with (compared.mjs writerMeets): the test writer's draws answer such a read with that value on some inputs (fake.mjs
   // answer). Not enumerable, as `declared` is. LEAN_BREAK=hs-writer-meets: none
   let meets = null; if (!broken('hs-writer-meets') && u.node) try { meets = writerMeets(u.node, checker); if (!meets.size) meets = null; } catch { meets = null; }
-  return Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), ...(paths ? { paths: { keys: paths.keys, params: jsThis ? paths.params.map((i) => i + 1) : paths.params, strings: PATH_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}), ...(constructed ? { constructed } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }), 'meets', { value: meets }), 'jsonTexts', { value: jsonTextsOf(u) }); // not enumerable: a spec's serialised form (records, caches) is unchanged
+  return Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, ...(patternsNotRead.length ? { patternsNotRead } : {}), shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), ...(paths ? { paths: { keys: paths.keys, params: jsThis ? paths.params.map((i) => i + 1) : paths.params, strings: PATH_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}), ...(constructed ? { constructed } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }), 'meets', { value: meets }), 'jsonTexts', { value: jsonTextsOf(u) }); // not enumerable: a spec's serialised form (records, caches) is unchanged
 }
 export const HANDED_CALL = Symbol('a call of the handed-out function'); // a step of a handedParams route
 
