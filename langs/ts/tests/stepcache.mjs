@@ -32,13 +32,13 @@ export function producerHash(root, kind = 'all') {
   if (producers.has(kind)) return producers.get(kind);
   const files = [];
   const skip = new Set(['tests', 'design', 'audit', 'vendor', 'node_modules', '.lean']);
-  const walk = (dir) => { if (!fs.existsSync(dir)) return; for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) { if (!skip.has(e.name)) walk(p); } else if (/\.(mjs|json|py|d\.ts)$/.test(e.name)) files.push(p); } };
+  const walk = (dir) => { if (!fs.existsSync(dir)) return; for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) { if (!skip.has(e.name) && !e.name.startsWith('.')) walk(p); } else if (/\.(mjs|json|py|d\.ts)$/.test(e.name)) files.push(p); } };
   const ts = path.join(root, 'langs/ts');
   const top = () => { for (const e of fs.readdirSync(ts, { withFileTypes: true })) if (e.isFile() && /\.(mjs|json|d\.ts)$/.test(e.name) && !/^(census|census-env|pr|lower)\.mjs$/.test(e.name)) files.push(path.join(ts, e.name)); }; // the shared readers (common, patch, handlers, readings, ...)
   if (kind === 'exec' || kind === 'all') { walk(path.join(ts, 'exec')); top(); }
   if (kind === 'translate' || kind === 'all') { walk(path.join(ts, 'translate')); walk(path.join(ts, 'lint')); top(); files.push(path.join(ts, 'lower.mjs')); }
   if (kind === 'spec' || kind === 'all') walk(path.join(root, 'spec'));
-  if (kind === 'all') for (const d of fs.readdirSync(ts, { withFileTypes: true })) if (d.isDirectory() && !skip.has(d.name) && !['exec', 'translate', 'lint'].includes(d.name)) walk(path.join(ts, d.name));
+  if (kind === 'all') for (const d of fs.readdirSync(ts, { withFileTypes: true })) if (d.isDirectory() && !skip.has(d.name) && !d.name.startsWith('.') && !['exec', 'translate', 'lint'].includes(d.name)) walk(path.join(ts, d.name));
   const tsLib = path.join(ts, 'vendor/typescript/lib/typescript.js'); if (fs.existsSync(tsLib)) files.push(tsLib);
   const h = createHash('sha256');
   for (const f of [...new Set(files)].sort()) if (fs.existsSync(f)) h.update(path.relative(root, f)).update('\0').update(fs.readFileSync(f)).update('\0');
