@@ -408,6 +408,10 @@ function codeFileOf(fromAbs, spec) {
 const virtualFiles = new Map(); // a candidate-only run's probes (new-unit.mjs newUnitProbes): the NEW path's reach, the same hooks
 // the files whose call sites lane B records for the callee facts (callee-trace.mjs): the pair's two files while runPair runs
 let factFiles = new Set();
+// (lane m-hard-survivors-parity-cost, design/hunk-search.md) a reverted candidate (a virtual sibling with one hunk put back)
+// is marked as the candidate is while it runs: one emit path for the two sides a reversion compares. LEAN_BREAK=revert-marks
+const markReverted = (abs) => { if (broken('revert-marks') || factFiles.has(abs)) return false; factFiles = new Set([...factFiles, abs]); return true; };
+const unmarkReverted = (abs, added) => { if (added) { const s = new Set(factFiles); s.delete(abs); factFiles = s; } };
 // (lane w9bm, design/w9bm-world-decided.md) the module's state cells: an exported top-level `let` or `var` that starts
 // absent (no initialiser, null, undefined, void 0) and that a function of the module assigns: the current effect, the
 // active batch, the context a setter installs while the program runs. Syntax only. At a call the cell holds what the
@@ -3742,6 +3746,7 @@ async function runPairOnce(opts) {
       if (out.tried.size >= REVERTED_HUNKS) break;
       out.tried.add(id);
       const file = path.join(dir, `.lean_hunk_${id}_${base}`); // a virtual sibling: the loader reads it from memory (virtualFiles)
+      const marked = markReverted(path.resolve(file)); // (design/hunk-search.md) emitted as the candidate is
       try {
         virtualFiles.set(path.resolve(file), revertedText(id));
         const s = await mountSides(run.i, run.recipe ?? null, run.world ?? null, [['candidate', file]], true);
@@ -3752,7 +3757,7 @@ async function runPairOnce(opts) {
         out.set(id, { sites: new Set(JSON.stringify(o) === JSON.stringify(run.oC) ? [] : fieldDifferences(o, run.oC).map(siteOf)), needed });
         if (process.env.LEAN_HUNK_DEBUG) console.error(`hunk reversion: input ${key} hunk ${id} (${JSON.stringify(allHunks[id].lines)}): ${JSON.stringify([...out.get(id).sites])}${needed ? ' needed' : ''}; reverted outcome ${JSON.stringify(o.outcome).slice(0, 120)} candidate ${JSON.stringify(run.oC?.outcome).slice(0, 120)}`);
       } catch (e) { if (process.env.LEAN_HUNK_DEBUG) console.error(`hunk reversion: hunk ${id} failed: ${String(e && e.stack || e).slice(0, 400)}`); /* a reverted side that cannot run says nothing of the hunk */ }
-      finally { virtualFiles.delete(path.resolve(file)); }
+      finally { virtualFiles.delete(path.resolve(file)); unmarkReverted(path.resolve(file), marked); }
     }
     return out;
   };
@@ -4509,7 +4514,7 @@ async function runPairOnce(opts) {
     const sideLines = (side, L) => (L ? { file: path.resolve(side === 'parent' ? parent : candidate), start: L[0], end: L[1], text: texts[side].slice(L[0] - 1, L[1]).join('\n').trim() } : null);
     const sequenceWitness = (x) => ({ input: x.input, sequence: x.sequence, step: x.step, parent: x.parent, candidate: x.candidate, patch: x.patch, patchSummary: x.patchSummary, source: 'sequence', where: { field: 'sequence', command: x.sequence[x.step] ?? 'unmount', ...(x.hunk !== undefined ? { lines: { kind: 'hunk', parent: sideLines('parent', allHunks[x.hunk].lines.parent), candidate: sideLines('candidate', allHunks[x.hunk].lines.candidate) }, hunk: hunkMark(x.hunk, 'reversion at the site') } : {}) } });
     Object.assign(hunkSequences, { ran: true, goals: goals.length, attributed, inputs: [] });
-    if (attributed) for (const v of variants) virtualFiles.set(path.resolve(v.file), revertedText(v.id));
+    if (attributed) for (const v of variants) { virtualFiles.set(path.resolve(v.file), revertedText(v.id)); v.marked = markReverted(path.resolve(v.file)); } // (design/hunk-search.md) emitted as the candidate is
     try {
       for (const i of sequenceFrom()) {
         const left = variants.filter((v) => !witnessedHunks().has(v.id));
@@ -4524,7 +4529,7 @@ async function runPairOnce(opts) {
         if (r.ask || r.stop || !attributed) break;
       }
     } catch (e) { hunkSequences.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the hunk sequences, never the WITNESS
-    finally { for (const v of variants) virtualFiles.delete(path.resolve(v.file)); }
+    finally { for (const v of variants) { virtualFiles.delete(path.resolve(v.file)); unmarkReverted(path.resolve(v.file), v.marked); } }
   }
   if (sawJsx) { const r = await latePhase(); if (r) return r; } // (lane hs-inputs-additive) a rendered unit: past the hunk sequences
   // (lane hs-inputs-additive) the changed statements a late input or a late search completed are completed: the record of

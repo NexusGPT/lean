@@ -23,3 +23,16 @@ their record was lane B's `bound.hunkSequences`, on no row the checker keeps. Th
   draws' measured CPU and mean, and `room`: the fit's (fitsPath) room and need at its first and last decision, and
   whether it fit. They travel as the phase seconds do (the worker's crumb, runPair's timing sink laneBHunkCost, the
   check's own key); off with LEAN_BREAK=phase-seconds as those are.
+
+## One emit path for a reversion (the lead's order of 23 Nov)
+The hunk sequences and the cause stage compare the candidate with the candidate with one hunk put back (a virtual
+sibling, `.lean_hunk_<id>_<file>`): a step where the sides differ and the reverted candidate differs from the candidate is
+that hunk's. Only the pair's two files were marked (`factFiles`, the callee facts' call marks); the sibling was emitted
+plain. With read-parity off the marked candidate reads an identifier callee twice (`typeof f` then the call), the plain
+sibling once: their traces part at the first such call, long before the step where the sides differ, and every hunk
+looked as if its reversion changed the candidate there: a hunk that changes nothing on the path got a witness (a stand-in
+of two hunks, the second unreachable: OFF witnessed the second, the reverted side apart at trace[1] before the differing
+step at trace[4]; ON, where a marked call reads its callee once, same: no witness). The sibling is now marked as the
+candidate is while it runs (`markReverted`), so the two sides read like with like under every switch.
+LEAN_BREAK=revert-marks: unmarked, as before. Not touched: pr.mjs's hunk pass runs a whole pair with the reverted head as
+its parent, and runPair marks both files of a pair (factFiles), so its two sides are marked alike already.
