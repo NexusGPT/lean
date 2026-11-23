@@ -2389,6 +2389,14 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
       const front = [...T].filter((t) => !reached.has(t) && other(t) && e.hits?.has?.(other(t)) && GUARD_CHAINS.has(t)), chains = front.flatMap((t) => GUARD_CHAINS.get(t));
       for (const x of placed) { const r = chains.length ? chainMatch(placeSteps(x.c.at), chains) : { m: 0, whole: false }; x.whole = r.whole && r.m > 0 ? 0 : 1; x.cm = r.m; }
     }
+    // (m-hard-ask, design/idle-moves.md "the order within a kind") a change's turn among its kind's changes is its place in
+    // the order the search takes without the turns (frontier chain, tier, the leaf's own n-th change, the leaves' rotation):
+    // the first value of every leaf comes before any leaf's second, as before idle-moves. Counted in the changes' given
+    // order, the turns put a leaf's every value before the next leaf's first, and a chain of guards each on its own leaf
+    // was climbed one leaf a two tries (tests/w9dt-stall-bound.mjs: guard 7 of 16 at the bound).
+    // LEAN_BREAK=kind-turns-in-order: the turns counted in the given order, as idle-moves first made them
+    const before = (a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i;
+    if (idlePart('kinds') && !broken('kind-turns-in-order')) { const turns = new Map(); for (const x of [...placed].sort(before)) { if (x.c.op === 'only') continue; const kk = `${x.c.tier}|${kindOf(x.c)}`, t = turns.get(kk) ?? 0; turns.set(kk, t + 1); x.km = t; } }
     return placed.sort((a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || (idlePart('kinds') ? a.km - b.km : 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i).map((x) => ({ c: x.c, leaf: x.leaf, done: false }));
   };
   // a leaf whose changes moved no branch outcome of the entry (every probe, either side) twice is inert: its other changes
@@ -2411,7 +2419,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   // reached no new compared site waits below every start not opened yet (idle-moves-breadth); within a tier the kinds of
   // change (each meet's operation, the kind meets, a plain value) take their turns (idle-moves-kinds).
   // LEAN_BREAK=idle-moves: none of it, as before; LEAN_BREAK=idle-moves-<part>: that part alone off
-  const idleOn = !broken('idle-moves'), idlePart = (p) => idleOn && !broken(`idle-moves-${p}`), idleSeen = new Set(), idleKey = (c, e) => `${e.root}>${JSON.stringify(c.at)}|${c.op}|${changeTexts(c)}`; // the same change from the same start
+  const idleOn = !broken('idle-moves'), idlePart = (p) => idleOn && !broken(`idle-moves-${p}`), idleSeen = new Set(), idleKey = (c, e) => `${e.root}>${broken('idle-once-by-reach') ? '' : `${[...(e.hits ?? [])].filter((h) => T.has(h)).sort().join(',')}>`}${JSON.stringify(c.at)}|${c.op}|${changeTexts(c)}`; // (m-hard-ask, design/idle-moves.md "idle once by reach") the same change from the same start at the same reached targets (the entry's hits that are target branches): an entry whose run completed a target the idle try's entry had not (an earlier conjunct passed) tries it again. LEAN_BREAK=idle-once-by-reach: per start alone, as before // the same change from the same start
   let idleSkipped = 0, idleTries = 0;
   const pick = (e) => { let fallback = null; for (const o of e.ops) { if (o.done || !spare(o) || (only && !o.c.proposal)) continue; if (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock || o.c.proposal) return o; fallback ??= o; } return fallback; };
   // with onDiff (design/w9i-reach.md) a leaf found inert on one input is inert on every entry (inert: twice no probe
