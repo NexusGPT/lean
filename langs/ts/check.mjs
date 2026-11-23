@@ -413,7 +413,7 @@ async function checkUnit(opts, made) {
       const pShapes = shapes(parent), cShapes = shapes(candidate), floor = comparedFloorOf(sa.drawn);
       if (pShapes !== null && pShapes === cShapes && sa.compared >= floor) {
         const first = (why.match(/theorem: refused: [^;\n]*/) ?? [why])[0].slice(0, 220);
-        return finish(rung(), cert, { reason: `same on the ${sa.compared} input(s) drawn, each given alike to both sides (the inputs take the same shapes on both); the proof refused: ${first}`, vocabularyRefused: { compared: sa.compared, drawn: sa.drawn, floor, theorem: first } });
+        return finish(rung(), cert, unreached({ reason: `same on the ${sa.compared} input(s) drawn, each given alike to both sides (the inputs take the same shapes on both); the proof refused: ${first}`, vocabularyRefused: { compared: sa.compared, drawn: sa.drawn, floor, theorem: first } })); // with lane B's own reach words, as every bounded same carries them
       }
     }
     return (iface ? null : localProof()) ?? finish(iface || adapter ? 'ASK' : (rung()), cert, iface ? {} : unreached({}));
