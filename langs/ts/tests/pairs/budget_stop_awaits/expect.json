@@ -1,5 +1,5 @@
 {
- "why": "(m-hard-ask, design/budget-input.md) both sides stop at lean's budget 'more than N timer instants passed while the unit awaited' on the inputs above 40: 11 of the 30 drawn are skipped, 19 compared, UNDER the floor of 20 (exec/run.mjs COMPARED_FLOOR, two thirds of the inputs drawn): ASK, naming 19 of 30 (the lead's word of 22 Nov moved this expectation from PASS-bounded). Under LEAN_BREAK=budget-skips-floor: PASS-bounded on 19, as before the floor; under LEAN_BREAK=budget-stops: ASK at the first stop.",
+ "why": "(m-hard-ask, design/budget-input.md) both sides stop at lean's budget 'more than N timer instants passed while the unit awaited' on the inputs above 40: 11 of the 30 drawn are skipped, 19 compared, UNDER the floor of 20 (exec/run.mjs COMPARED_FLOOR, two thirds of the inputs drawn): ASK, naming 19 of 30 (the lead's word of 23 Nov moved this expectation from PASS-bounded). Under LEAN_BREAK=budget-skips-floor: PASS-bounded on 19, as before the floor. The switch budget-stops flips the twin budget_stop_awaits_floor (here it would be ASK on both sides: no flip).",
  "laneBOnly": true,
  "scope": [],
  "equal": {},
@@ -11,12 +11,6 @@
    "mechanism": "budget-skips-floor",
    "b": {
     "g": "PASS-bounded"
-   }
-  },
-  {
-   "mechanism": "budget-stops",
-   "b": {
-    "g": "ASK"
    }
   }
  ]
