@@ -46,6 +46,18 @@ against needs of 10,000 to 48,000 s. The unit count (67bc791564) changes nothing
    - cpuSeconds is the process group's CPU while the unit ran: the share of the jobs running at once is not split.
    - A run whose budget holds its units writes the stop of today.
 
+## The control of a held witness (the lead's ruling of 23 Nov)
+THE SHARE NEVER ENDS A RUN DURING THE CONTROL OF A HELD WITNESS. A lean that holds the first witness before its control
+(held-witness-first: an ASK hold of kind 'held-witness') hands a hold that is no input boundary. When the share passes
+during the control, or the injected cut names the unit then, the run goes on. It ends at the share once the controlled
+witness is held, and then reads WITNESS. Otherwise its OWN bound of today ends it, with the words of today.
+THE COST: the first pass may run over its share by one control. The record says so on the row:
+unitShare.controlPastShare = { shareSeconds, cpuAtShare, cpuAtControlEnd, seconds }.
+Found on the lead's joined head 28ce5ce630: the injected cut landed on y2's first hold, which came before its control.
+y2 read ASK "held witness ... its control did not finish" (9 of 11, 3 runs of 3). With LEAN_BREAK=held-witness-first it
+held 11 of 11. On this branch's own base the witness is handed after its control, so the cut cannot land inside it
+there.
+
 ## How the two "inputs really compared" rules meet (the lead's change (c))
 
 A first-pass-only same is ASK whatever K is. When K is also under COMPARED_FLOOR, the words add "under the floor of F",

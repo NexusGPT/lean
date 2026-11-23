@@ -43,7 +43,11 @@ try {
   const row = (u) => ord.rows.find((r) => r.unit === u);
   const units = ord.stop?.unitShare?.units ?? [], second = units.filter((e) => e.pass === 2);
   check('order: every unit begun in the first pass (21 of 21)', ord.stop?.reached === 21 && ord.stop?.total === 21, j([ord.stop?.reached, ord.stop?.total]));
-  check('order: y2, a behaviour change under the first pass, is a WITNESS', row('y2')?.verdict === 'WITNESS', j(row('y2')));
+  // (the lead's ruling of 23 Nov) the injected cut names y2 at its first hold: on a lean that holds the first witness before
+  // its control (held-witness-first) that hold comes before the control, so the cut lands inside the control BY CONSTRUCTION;
+  // the share must not end the run there: y2 reads WITNESS, and its record names the control past the share
+  check('order: y2, a behaviour change under the first pass, is a WITNESS (the share never ends its control)', row('y2')?.verdict === 'WITNESS', j(row('y2')));
+  check('order: y2\'s record names the control the share passed in, whenever it did', row('y2')?.unitShare?.witness === true && (row('y2').unitShare.controlPastShare === undefined || typeof row('y2').unitShare.controlPastShare.seconds === 'number'), j(row('y2')?.unitShare));
   check('order: the second pass runs y1 first, for y.ts', second[0]?.unit === 'y1' && second[0]?.for === 'y.ts', j(second.map((e) => [e.unit, e.for])));
   check('order: y1 is decided by its second pass', ['PASS-bounded', 'PASS-proved'].includes(row('y1')?.verdict) && row('y1')?.unitShare?.pass === 2, j(row('y1')));
   check('order: the second pass lists y.ts (1 open) before x.ts (10 open)', j(ord.stop?.unitShare?.secondPass?.files) === j([{ file: 'y.ts', open: 1 }, { file: 'x.ts', open: 10 }]), j(ord.stop?.unitShare?.secondPass));

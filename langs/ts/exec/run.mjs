@@ -2978,15 +2978,21 @@ export async function runPair(opts) {
     const firstPass = firstPassSeconds !== null && firstPassSeconds < seconds && !broken('unit-share') ? firstPassSeconds : null;
     const shareTest = /^first-cut:(.+)$/.exec(process.env.LEAN_SHARE_TEST ?? '');
     const FIRST_WHY = 'first-pass share';
-    const boundaryHeld = () => !!held && (held.drawsOnly || (held.partial && held.completed >= 1) || (!held.drawsOnly && !held.partial));
-    const tryFirst = () => { if (firstPass === null || done || !boundaryHeld()) return; if (shareTest ? new RegExp(shareTest[1]).test(String(opts.unit)) : cpuSeen >= firstPass) killAt(FIRST_WHY); };
+    // (the lead's ruling of 23 Nov) a witness held before its control (held-witness-first's hold: kind 'held-witness') is no
+    // boundary: the share never ends a run during the control; the run ends at the share once the controlled witness is
+    // held, or at its own bound of today. When the share passed during the control, the record says so (controlPastShare)
+    const pendingWitness = () => !!held && held.kind === 'held-witness';
+    let shareInControl = null;
+    const boundaryHeld = () => !!held && !pendingWitness() && (held.drawsOnly || (held.partial && held.completed >= 1) || (!held.drawsOnly && !held.partial));
+    const shareDue = () => (shareTest ? new RegExp(shareTest[1]).test(String(opts.unit)) : cpuSeen >= firstPass);
+    const tryFirst = () => { if (firstPass === null || done) return; if (pendingWitness()) { if (shareInControl === null && shareDue()) shareInControl = cpuSeen; return; } if (!boundaryHeld()) return; if (shareDue() || shareInControl !== null) killAt(FIRST_WHY); };
     const testStop = process.env.LEAN_PHASE_KEEPS_TEST ?? ''; // (m-hard-ask) tests/phase-keeps.mjs's injected stop, off unless set
     const killAt = (why) => {
       if (testStop === 'no-bound') return; // (m-hard-ask, tests/phase-keeps.mjs) the test's run with no bound: only the worker's own fits decide
       try { child.kill('SIGKILL'); } catch { /* already gone */ }
       if (why === FIRST_WHY && held) { // (m-hard-ask, design/unit-share.md) the first pass's end: a held witness stands; a same asks
         const fp = { seconds: Math.round(firstPass * 10) / 10, phase: last?.phase ?? null, input: last?.input ?? null, cpuSeconds: Math.round(cpuSeen) };
-        if (!held.drawsOnly && !held.partial) { end({ ...held, bound: { ...(held.bound ?? {}), firstPass: { ...fp, witness: true } } }); return; }
+        if (!held.drawsOnly && !held.partial) { end({ ...held, bound: { ...(held.bound ?? {}), firstPass: { ...fp, witness: true, ...(shareInControl !== null ? { controlPastShare: { shareSeconds: fp.seconds, cpuAtShare: Math.round(shareInControl * 10) / 10, cpuAtControlEnd: Math.round(cpuSeen * 10) / 10, seconds: Math.round((cpuSeen - shareInControl) * 10) / 10 } } : {}) } } }); return; }
         const K = held.partial ? held.completed : (held.bound?.budgetSkipped?.compared ?? held.bound?.states?.length ?? null), N = held.partial ? held.drawn : (held.bound?.budgetSkipped?.drawn ?? held.bound?.n ?? null);
         const floor = N === null ? null : comparedFloorOf(N), under = K !== null && floor !== null && K < floor;
         end({ verdict: 'ASK', kind: 'first-pass', unit: opts.unit, reason: `compared on ${K ?? '?'} of ${N ?? '?'} inputs in the first pass${under ? `, under the floor of ${floor}` : ''}; the search was not run: time (the first pass's share of ${fp.seconds} s of lane B per unit; ${held.partial ? 'the draws were cut at an input boundary' : 'the draws were complete'})`, bound: { ...(held.bound ?? {}), firstPass: { ...fp, completed: K, drawn: N, floor, draws: held.partial ? 'cut' : 'complete' } } });
