@@ -20,7 +20,7 @@ import { oneArgumentAsk, oneArgumentWords } from './one-argument.mjs'; // (desig
 import { types as utilTypes } from 'node:util'; // (lane m-hard-survivors-class-identity) the brand check of a Map
 import { selfPath, pathOfFrame, urlOfPath, pathOfUrl, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { startClosed, closedFlags } from './closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
-import { realmStart, realmGuard, realmEnd, realmRebase, realmChangedNow } from './realm-guard.mjs'; // (m-hard-ask, design/realm-guard.md) taken before any code under check runs
+import { realmStart, realmGuard, realmGive, realmEnd, realmRebase, realmChangedNow } from './realm-guard.mjs'; // (m-hard-ask, design/realm-guard.md) taken before any code under check runs
 import { RUN_SETTINGS, settingsOn } from './run-settings.mjs'; // (m-hard-ask, design/run-settings.md) // (lane m-world-restate, design/file-url.md)
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt
 import fs from 'node:fs';
@@ -2137,7 +2137,7 @@ const notKept = (bucket) => { const n = lateKeep[bucket]; lateKeep[bucket] = 0; 
 const coldLoads = new Map();
 const coldKey = (side) => `${side.file}\u0000${probes ? 'probes' : ''}`;
 export const coldLoadOf = (side) => coldLoads.get(coldKey(side)) ?? null;
-async function warmCompile(side, root) {
+async function warmCompile(side, root, who = null) {
   if (broken('cold-load')) return null;
   const key = coldKey(side);
   if (coldLoads.has(key)) return coldLoads.get(key);
@@ -2147,6 +2147,7 @@ async function warmCompile(side, root) {
   try { box.load(side.file); } catch { /* the timed load reports what the module does; the warm load only compiles */ }
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
+  if (who && !broken('realm-phase-guards')) realmGuard(who, 'warm compile', 'warm compile', true); // (the phase guards) the compile's load leaves the realm as it found it
   lateErrors.length = 0; lateKeep.during = 0;
   const paid = { ms: Date.now() - t0, files: siteCompiles.size - before };
   coldLoads.set(key, paid);
@@ -2403,7 +2404,7 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
   const runPath = async (name, labels) => {
     const s = await mount(name);
     openEscapes(s.env); // the path is one observation window: every function its observations show is driven after the unmount (design/callbacks.md)
-    try { return await runPathIn(s, labels, name); } finally { if (s.env.escapes?.window) closeEscapes(s.env); } // a path the harness stopped closes its window
+    try { return await runPathIn(s, labels, name); } finally { if (s.env.escapes?.window) closeEscapes(s.env); if (!broken('realm-phase-guards')) realmGuard(name === 'parent' ? 'parent' : 'candidate', `command sequences (input ${inputIndex})`, `sequences ${inputIndex}`, true); } // a path the harness stopped closes its window; (the phase guards) the path's additions away before the other side's
   };
   const runPathIn = async (s, labels, name) => {
     const obs = [];
@@ -2934,7 +2935,12 @@ export function realmResult(r) {
   const hr = realmEnd(); if (!hr || !r || typeof r !== 'object') return r;
   const bound = { ...(r.bound && typeof r.bound === 'object' ? r.bound : {}), hostRealm: hr.key };
   // a unit already ASK (another rule's word, the witness control's "differs from itself") keeps its words, the key beside
-  return hr.ask && r.verdict !== 'ASK' ? { ...r, verdict: 'ASK', kind: 'host-realm-changed', reason: hr.words, hostRealm: hr.key, bound } : { ...r, hostRealm: hr.key, bound };
+  // (the lead's ruling 2 of 22 Nov) a WITNESS whose sides only ADDED members (nothing replaced, removed or frozen: each
+  // addition taken away at its input's end, so each side ran each input from the true state, its exact replay too: the
+  // same guards) stands: the difference was shown on the same realm state; the key names what each side added. A SAME
+  // answer with additions that differ stays ASK. LEAN_BREAK=realm-witness-stands: ASK, as before the ruling
+  const keep = r.verdict === 'ASK' || (r.verdict === 'WITNESS' && !hr.worst && !broken('realm-witness-stands'));
+  return hr.ask && !keep ? { ...r, verdict: 'ASK', kind: 'host-realm-changed', reason: hr.words, hostRealm: hr.key, bound } : { ...r, hostRealm: hr.key, bound };
 }
 export const realmRefused = (opts) => { const pre = realmStart(); return pre ? { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: `host realm changed before this unit: ${pre} change(s) an earlier unit of this process made to builtins of lean's own realm; no unit runs in a changed realm`, bound: { hostRealm: { changes: [], total: pre, verdict: 'ASK: the realm was changed before the unit' } } } : null; };
 export async function runPairInProcess(opts) { { const refused = realmRefused(opts); if (refused) return refused; } runsInFlight++; let r = null; traceStart(); try { r = realmResult(await runPairInFlight(opts)); if (r && typeof r === 'object' && !RUN_SETTINGS.hostRealmClosed && settingsOn()) { r.hostRealmOpen = true; if (r.bound && typeof r.bound === 'object') r.bound.hostRealmOpen = true; } return r; } /* (m-hard-ask, design/run-settings.md) a unit run where the host realm is open says so */ catch (e) { const hr = realmEnd(); if (hr && hr.ask) return (r = { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: hr.words + "; lean's own code then failed: " + String(e && e.message || e).slice(0, 160), hostRealm: hr.key, bound: { hostRealm: hr.key } }); throw e; } /* (m-hard-ask, design/realm-guard.md) a run that broke lean's own code after its realm was changed says so */ finally { runsInFlight--; unitsRan++; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
@@ -3097,8 +3103,8 @@ function classStatics(getters, exportsObj, read) {
   if (exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function')) for (const k of Object.keys(exportsObj).filter((x) => !x.startsWith('__lean')).sort()) if (!Object.hasOwn(out, k)) take(k, () => exportsObj[k]);
   return Object.keys(out).length ? out : null;
 }
-async function observeModule(side, i, seed, ms, root, vary = false) {
-  await warmCompile(side, root); // the import graph compiled once, outside this input's bound
+async function observeModule(side, i, seed, ms, root, vary = false, who = null) {
+  await warmCompile(side, root, who); // the import graph compiled once, outside this input's bound
   const env = new Environment(seed * 7919 + i); env.wholeLoad = true;
   if (vary) { env.replaySalt = 0x2d1f5a5a; env.replayRng = makeRng(((seed * 7919 + i) ^ 0x2d1f5a5a) >>> 0); } // (design/witness-replay.md) the replay's clock and Math.random moved // (design/load-trace-guard.md) the observation is the load: the load's own count guard
   env.loadCoercions = []; // (lane m-tail-proof, design/load-coercions.md) the handles the load coerced, with lean's primitive
@@ -3319,8 +3325,8 @@ async function runModuleUnit(opts) {
   for (let i = 0; i < n; i++) {
     if (extra.over(diffs)) break;
     step('module', i);
-    const oP = injectedCut('parent', i) ?? await observeModule(sides.parent, i, seed, ms, roots.parent); realmGuard('parent', `module evaluation (input ${i})`); // (m-hard-ask, design/realm-guard.md)
-    const oC = injectedCut('candidate', i) ?? await observeModule(sides.candidate, i, seed, ms, roots.candidate); realmGuard('candidate', `module evaluation (input ${i})`); // (m-hard-ask, clock-cuts on module units) the tests' injected cut first
+    const oP = injectedCut('parent', i) ?? await observeModule(sides.parent, i, seed, ms, roots.parent, false, 'parent'); realmGuard('parent', `module evaluation (input ${i})`, i, true); // (m-hard-ask, design/realm-guard.md)
+    const oC = injectedCut('candidate', i) ?? await observeModule(sides.candidate, i, seed, ms, roots.candidate, false, 'candidate'); realmGuard('candidate', `module evaluation (input ${i})`, i, true); // (m-hard-ask, clock-cuts on module units) the tests' injected cut first
     ranModule++;
     if (oP.harness === 'timeout' || oC.harness === 'timeout') moduleCuts.push({ input: i, parent: oP.harness === 'timeout' ? oP.cutBy ?? 'unknown' : null, candidate: oC.harness === 'timeout' ? oC.cutBy ?? 'unknown' : null });
     if (!oP.harness && !oC.harness) { completedModule++; for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x); }
@@ -3830,7 +3836,7 @@ async function runPairOnce(opts) {
       if (runFree.size) env.freeGlobals = new Set(runFree);
       let exportsObj;
       mountedEnvs[name] = env; // (lane w9cp) the bound names what each side's loader took from the repository
-      try { exportsObj = sandbox(env, roots[name]).load(file); realmGuard(name, `load (input ${i})`); } catch (e) { realmGuard(name, `load (input ${i})`); harnessAsk = `${name}: load failed: ${String(e && e.message).slice(0, 200)}`; if (!aside) console.error(`lean: ${name}: load failed (input ${i}): ${String(e && e.stack || e).split('\n').slice(0, 6).join(' | ').slice(0, 900)}`); break; } // (lane w9g34) the stack's head on stderr, where the record keeps its tail: a load that failed once in six runs of one tree (typescript-go#4030~h1, `Unexpected token '.'`) left only its message
+      try { exportsObj = sandbox(env, roots[name]).load(file); realmGuard(name, `load (input ${i})`, i); } catch (e) { realmGuard(name, `load (input ${i})`, i); harnessAsk = `${name}: load failed: ${String(e && e.message).slice(0, 200)}`; if (!aside) console.error(`lean: ${name}: load failed (input ${i}): ${String(e && e.stack || e).split('\n').slice(0, 6).join(' | ').slice(0, 900)}`); break; } // (lane w9g34) the stack's head on stderr, where the record keeps its tail: a load that failed once in six runs of one tree (typescript-go#4030~h1, `Unexpected token '.'`) left only its message
       env.receiverDraw = j; // (lane m-hard-ask-public-state) the draw a constructed receiver's open fields follow
       let u = pickUnit(exportsObj, spec, env);
       if (!u) { harnessAsk = env.callbackRefusal ?? `${name}: unit ${unit} not exported`; break; }
@@ -3875,7 +3881,8 @@ async function runPairOnce(opts) {
       env.factLog = aside ? {} : factSides[name]; // from here the side's call sites are recorded (callee-trace.mjs): the unit's run, never its load or its draw
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake); // handles the unit was handed: a generated key or member may be one of them
       if ((measuring() || !broken('one-argument')) && !aside) recipesOf[name] = sideRecipe(env, inputs, { tests: j >= 0 && instanceInput(j) ? env.measureTests : [], kinds, parentDrawn });
-      sides[name] = { ...(parentDrawn ? { parentDrawn } : {}), env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs), ...(j < 0 ? { observed: observedTag(i) } : { nextInputs: () => inputsFor(spec, seed, j + 1, env, 'next') }) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments); (lane w9cz) an observed input names its test; (lane w9du) nextInputs: the arguments of the draw after this one, a hook's next render (rerenderHook)
+      const realmHeld = broken('realm-phase-guards') ? null : realmGuard(name === 'parent' ? 'parent' : 'candidate', `mount (input ${i})`, i, true); // (the phase guards of 22 Nov) the side's load-time additions: away until its own input runs, so the other side mounts from the true state
+      sides[name] = { ...(parentDrawn ? { parentDrawn } : {}), realmHeld, env, unit: u, state: exportsObj.__lean_state, inputs, args: snapshot(env, inputs), drawn: renderDrawn(inputs), ...(j < 0 ? { observed: observedTag(i) } : { nextInputs: () => inputsFor(spec, seed, j + 1, env, 'next') }) }; // the input as drawn, rendered before either side runs: the witness's args (a call may write its arguments); (lane w9cz) an observed input names its test; (lane w9du) nextInputs: the arguments of the draw after this one, a hook's next render (rerenderHook)
     }
     // (lane w9ep) a load that threw (loadInner keepThrow) is the load's outcome: the unit runs when every side's load ended
     // the same (both threw the same rendered error); a side whose load threw alone, or threw otherwise, is the load's failure
@@ -3900,11 +3907,11 @@ async function runPairOnce(opts) {
   // sides draw their own copies from one seed, so their drawn renderings are equal; one that differs is named beside it
   const drawnOf = (sides) => (measuring() && witnessLine({ parentFile: parent, unit, input: crumb.input }), { ...(sides.parent.parentDrawn ? { parentArgs: sides.parent.parentDrawn } : {}), record: witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: crumb.input, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } }), args: sides.parent.drawn, ...(JSON.stringify(sides.parent.drawn) !== JSON.stringify(sides.candidate.drawn) ? { drawnCandidate: sides.candidate.drawn } : {}), ...(sides.parent.observed ? { observed: sides.parent.observed } : {}) }); // (lane w9cz) a witness on an observed input names the test that made the call
   const observeSide = async (sides, name) => { crumb.side = name; tellCrumb(); captureActive(sides[name].env, true); try { // (m-hard-ask, design/realm-guard.md) the guard after each side's input: in the finally below
-    const inj = crumb.phase === 'lane B' ? injectedCut(name, crumb.input) : null; if (inj) return inj; return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); realmGuard(name, `input ${crumb.input}`); } }; // the side being observed joins the breadcrumb
+    const inj = crumb.phase === 'lane B' ? injectedCut(name, crumb.input) : null; if (inj) return inj; realmGive(sides[name].realmHeld); sides[name].realmHeld = null; return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); realmGuard(name, `input ${crumb.input}`, crumb.input, true); } }; // the side being observed joins the breadcrumb
   const observeBoth = (sides, record) => (record ? recording(records, async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')]) : (async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')])());
   // (design/witness-replay.md) one recorded drawn input on both versions, once: no draw, no search, no record
   if (opts.replay && Array.isArray(opts.replay.program)) { // (design/witness-replay.md) one recorded program, both versions, once
-    let pr; try { const { runPrograms } = await import("./programs.mjs"); pr = await runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference }, replay: { program: opts.replay.program, vary: !!opts.replay.vary } }); } catch (e) { return { verdict: 'REPLAY', unit, replay: { harness: `the program's replay threw: ${String(e?.message ?? e).slice(0, 200)}` } }; }
+    let pr; try { const { runPrograms } = await import("./programs.mjs"); pr = await runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference, realmGuard, realmGive }, replay: { program: opts.replay.program, vary: !!opts.replay.vary } }); } catch (e) { return { verdict: 'REPLAY', unit, replay: { harness: `the program's replay threw: ${String(e?.message ?? e).slice(0, 200)}` } }; }
     const x = pr?.replayed; if (!x) return { verdict: 'REPLAY', unit, replay: { harness: 'the unit runs no program (no class, or no method on both sides)' } };
     if (x.harness) return { verdict: 'REPLAY', unit, replay: { harness: String(x.harness).slice(0, 300) } };
     const args = (x.steps ?? []).map((c) => c.args);
@@ -3929,7 +3936,7 @@ async function runPairOnce(opts) {
   let programRun = null;
   if (spec.isMethod && !spec.isStatic && !spec.accessor && spec.unit.split('.')[1] !== 'constructor') {
     const { runPrograms } = await import('./programs.mjs'); step('programs');
-    try { programRun = await recording(records, () => runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference }, maxCpuMs: broken('programs-share') ? Infinity : (opts.boundSeconds ?? unitSecondsValue(opts.unitSeconds)) * 1000 / 4 })); } catch (e) { if (e instanceof BudgetError) programRun = { verdict: 'ASK', reason: `budget: ${e.message}`, programs: 0, commands: 0 }; else throw e; }
+    try { programRun = await recording(records, () => runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference, realmGuard, realmGive }, maxCpuMs: broken('programs-share') ? Infinity : (opts.boundSeconds ?? unitSecondsValue(opts.unitSeconds)) * 1000 / 4 })); } catch (e) { if (e instanceof BudgetError) programRun = { verdict: 'ASK', reason: `budget: ${e.message}`, programs: 0, commands: 0 }; else throw e; }
   }
   const unitMsAll = unitSecondsValue(opts.unitSeconds) * 1000; let drawCpu = 0, drawCount = 0, drawMax = 0; const drawCost = new Map(); // (lane w9fd) a draw's measured CPU: the searches past a witness start only with two draws' worth left
   const extra = extraDraws(opts, () => boundNow() > unitMsAll * REACH_CEILING); // (lane w9fd2) the ceiling in the worker's own CPU, as the harness's bound counts it: lean's reading of the project before the unit began is inside it
@@ -4482,7 +4489,7 @@ async function runPairOnce(opts) {
   if (!spec.isMethod && !sawJsx && !harnessAsk && !diffs.length) { // environment programs with retained handles (program.mjs): what the environment may do later with what the unit handed it
     const { runEnvironmentPrograms } = await import('./program.mjs'); step('environment programs');
     let r = null;
-    try { r = await recording(records, () => runEnvironmentPrograms({ files: { parent, candidate }, roots, spec, seed, ms, rt: sideRt({ sandbox, pickUnit, guardedCall, awaitUnit, runTimers, driveWindow, onDiffer: withdrawDraws }) })); } catch (e) { if (e instanceof BudgetError) r = { verdict: 'ASK', reason: `budget: ${e.message}` }; else throw e; }
+    try { r = await recording(records, () => runEnvironmentPrograms({ files: { parent, candidate }, roots, spec, seed, ms, rt: sideRt({ sandbox, pickUnit, guardedCall, awaitUnit, runTimers, driveWindow, realmGuard, realmGive, onDiffer: withdrawDraws }) })); } catch (e) { if (e instanceof BudgetError) r = { verdict: 'ASK', reason: `budget: ${e.message}` }; else throw e; }
     if (r) {
       bound.environmentPrograms = { runs: r.runs ?? 0, maxCommands: r.maxCommands ?? 6, seed: r.seed ?? seed, commands: 'call, invoke, fire, tick, settle, next, throw, return', observation: 'the outcome, the requests since the previous command, the pending count; never the graph' };
       if (r.verdict === 'ASK') bound.environmentPrograms.ask = r.reason;

@@ -38,6 +38,10 @@
    "class": "switch",
    "changesVerdict": false
   },
+  "LEAN_COMPONENT_MODULES": {
+   "class": "operator",
+   "changesVerdict": true
+  },
   "LEAN_CPU_BASELINE": {
    "class": "operator",
    "changesVerdict": true
@@ -196,6 +200,10 @@
   },
   "LEAN_STALL_SECONDS": {
    "class": "operator",
+   "changesVerdict": true
+  },
+  "LEAN_STYLE_TEST_FAULT": {
+   "class": "testOnly",
    "changesVerdict": true
   },
   "LEAN_TEST_CLOCK": {

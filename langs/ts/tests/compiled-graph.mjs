@@ -27,7 +27,11 @@ console.log(`on: exit ${on.status} ${on.r?.verdict} graph ${JSON.stringify(on.tr
 ok(on.r?.verdict === 'NEW', `the added unit ran as a new unit (${on.r?.verdict})`);
 ok(on.trace?.graph?.taken >= 3, `the child took the graph's three modules from its parent's compile (${JSON.stringify(on.trace?.graph ?? null)})`);
 ok(on.trace?.graph?.mismatches === 0, `every module taken equals the child's own compile of it (${JSON.stringify(on.trace?.graph ?? null)})`);
-const strip = (r) => JSON.stringify(r ?? null, (k, v) => (k === 'timing' || k === 'seconds' || k === 'cpuMs' ? undefined : v));
+// (the lead's word of 22 Nov, with bef0d3a86d) the run's own settings record (`settings`) is compared apart, as timing is
+// left out: the run made under the switch names it, the other run does not; the unit's result is compared without it
+const strip = (r) => JSON.stringify(r ?? null, (k, v) => (k === 'timing' || k === 'seconds' || k === 'cpuMs' || k === 'settings' ? undefined : v));
+const breaks = (r) => String(r?.settings?.switches?.LEAN_BREAK ?? '').split(',').filter(Boolean);
+ok(!!on.r?.settings && !!off.r?.settings && breaks(off.r).includes('compiled-graph') && breaks(on.r).includes('compiled-graph') === BREAK, `the run made under the switch names it in its settings record, the other does not (${JSON.stringify(on.r?.settings?.switches ?? null)} and ${JSON.stringify(off.r?.settings?.switches ?? null)})`);
 ok(on.r && off.r && strip(on.r) === strip(off.r), `the result is the result of the child that compiles its graph itself (${strip(on.r).length} and ${strip(off.r).length} characters)`);
 fs.rmSync(dir, { recursive: true, force: true });
 if (failed) { console.log(`compiled-graph: ${failed} of ${checks} check(s) failed`); process.exit(1); }

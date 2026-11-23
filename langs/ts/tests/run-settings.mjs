@@ -9,6 +9,9 @@
 //      with none: no settingsMark
 //   4. lane B run in THIS process (runPair inProcess; this test's own process is open): the result says hostRealmOpen
 //   5. the row kinds (fixtures/run-settings/kinds): under the name every row is marked, with none no row is
+//   6. every test-only name of exec/env-names.json is classed (changesVerdict: yes or no); each name classed "no", present
+//      alone in a process, is neither in the record's testOnly nor in the row mark (settingsMark), and each classed "yes"
+//      is in both (the repair of 22 Nov, tests/break-trace.mjs: a trace must not change a row)
 // `node tests/run-settings.mjs` passes; `--break` (LEAN_BREAK=run-settings) must fail.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { prPair } from './pr-pair.mjs';
@@ -56,6 +59,18 @@ const checkRun = (cut) => {
 { const { runPair } = await import('../exec/run.mjs');
   const r = await runPair({ inProcess: true, parent: path.join(P, 'parent.ts'), candidate: path.join(P, 'candidate.ts'), unit: 'rate', n: 5, seed: 1, project: false });
   check(r?.hostRealmOpen === true && r?.bound?.hostRealmOpen === true, `4. a unit run in this open process: hostRealmOpen ${r?.hostRealmOpen}, on its bound ${r?.bound?.hostRealmOpen}`); }
+{ const names = JSON.parse(fs.readFileSync(path.join(ts, 'exec', 'env-names.json'), 'utf8')).names;
+  const testOnly = Object.entries(names).filter(([, v]) => v.class === 'testOnly'), unclassed = testOnly.filter(([, v]) => typeof v.changesVerdict !== 'boolean').map(([k]) => k);
+  const probe = `const m = await import(${JSON.stringify(new URL('../exec/run-settings.mjs', import.meta.url).href)}); console.log(JSON.stringify({ rec: Object.keys(m.RUN_SETTINGS.testOnly), mark: m.settingsMark()?.testOnly ?? [] }));`;
+  const wrong = [];
+  for (const [k, v] of testOnly) {
+    const env = { ...process.env }; for (const [j] of testOnly) delete env[j]; env[k] = path.join(tmp, `value-${k}`); // a path in the test's own folder: a name whose value is a file to write (a trace) writes there if (brk) env.LEAN_BREAK = brk;
+    const r = spawnSync(process.execPath, ['--disallow-code-generation-from-strings', '--input-type=module', '-e', probe], { encoding: 'utf8', env, cwd: tmp });
+    let d = null; try { d = JSON.parse(String(r.stdout).trim().split('\n').pop()); } catch { d = null; }
+    const inRec = !!d?.rec.includes(k), inMark = !!d?.mark.includes(k);
+    if (!d || (v.changesVerdict ? !(inRec && inMark) : (inRec || inMark))) wrong.push(`${k} (${v.changesVerdict ? 'yes' : 'no'}: record ${inRec}, mark ${inMark})`);
+  }
+  check(testOnly.length > 0 && unclassed.length === 0 && wrong.length === 0, `6. ${testOnly.length} test-only names, ${testOnly.filter(([, v]) => v.changesVerdict === false).length} classed no, unclassed ${unclassed.length}; wrong ${wrong.length}${wrong.length ? ': ' + wrong.slice(0, 4).join('; ') : ''}`); }
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(bad ? `run-settings: ${bad} of ${n} check(s) failed` : `run-settings: ${n} checks pass`);
 process.exit(bad ? 1 : 0);
