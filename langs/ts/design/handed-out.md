@@ -24,6 +24,10 @@ difference hidden by the line's reading. The stand-ins were rewritten with the c
 - WHEN: the loader (run.mjs compileWithSites) marks, in a file of the pair, every function expression that is nested in
   another function, holds a changed line of that side (handedOutLines, from the run's plan) and is not called at once by a
   built-in (drives.mjs calledNow): `<callbacks>.handed(fn)`, which returns fn itself.
+  ONLY A FUNCTION HANDED TO THE PROGRAM: as an argument of a call whose callee is a top-level name of the file, an import
+  of a relative path, or a member of one of them (never `then`, `catch`, `finally`), or not handed to a call at all (stored).
+  A call of a package, the world or a built-in keeps today's drives. Found by the searched list: a `.then` callback driven
+  on drawn arguments made a WITNESS the runtime never gives (tests/builtin-draw.mjs "promise", red on 00209ecec8).
   - A noted function no rendering numbers by the window's close is numbered after the rendered ones and driven with them
     (fake.mjs noteHanded, closeEscapes; its entry `handedOut`).
   - A function rendered, or called by the run, keeps today's path.
