@@ -101,6 +101,12 @@
    "tool": "node globals",
    "name": "exec/realm-guard.mjs NAMES",
    "reason": "realm-guard (m-hard-ask, design/realm-guard.md): the host classes and objects the unit's context can reach, fingerprinted to detect a program that changes a builtin of lean's own realm; a list of what is watched, never a rule about a program"
+  },
+  {
+   "kind": "constants",
+   "tool": "c8/istanbul/lcov",
+   "name": "exec/environment.mjs COMMAND_WRAPPERS",
+   "reason": "command-wrappers (m-hard-ask, design/command-wrappers.md): the counted table of wrappers a test script puts before the runner's command word (a coverage wrapper, an environment setter), read through so the setting before them is the runner's; a word in no row is not read through"
   }
  ]
 }
