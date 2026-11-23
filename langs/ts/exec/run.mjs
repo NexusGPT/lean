@@ -2529,6 +2529,9 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
   // declares a name the others use) says nothing of its hunk there; one that cannot load says nothing at all
   if (reverted) {
     const live = reverted.slice(), hunkWitnesses = [], broke = /is not defined|has already been declared|before initialization/;
+    // (design/hunk-search.md) why a walked path attributed no step: kept for the row's hunkSearch, bounded
+    const attempts = [], noteOn = !broken('hunk-search-key');
+    const firstApart = (a, b) => { if (!a || !b) return a || b ? 'one side has no observation' : null; for (const key of [...new Set([...Object.keys(a), ...Object.keys(b)])]) { const x = JSON.stringify(a[key] ?? null), y = JSON.stringify(b[key] ?? null); if (x === y) continue; if (Array.isArray(a[key]) && Array.isArray(b[key])) { let i = 0; while (i < Math.max(a[key].length, b[key].length) && JSON.stringify(a[key][i]) === JSON.stringify(b[key][i])) i++; return `${key}[${i}]`; } return key; } return null; };
     const stops = (e) => e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop;
     let stop = null;
     for (let level = 0; level <= depth && live.length && !stop; level++) {
@@ -2540,8 +2543,10 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
         let P, C;
         try { P = await runPath('parent', labels); C = await runPath('candidate', labels); } catch (e) { if (stops(e)) { stop = `sequence ${JSON.stringify(labels)}: ${e.message}`; break; } throw e; }
         const differing = []; for (let k = 0; k < Math.max(P.obs.length, C.obs.length); k++) { const a = P.obs[k] ?? null, b = C.obs[k] ?? null; if (JSON.stringify(a) !== JSON.stringify(b) && !undecidedDrives(a, b)) differing.push(k); }
+        const note = noteOn && differing.length && attempts.length < 6 ? { path: labels.slice(0, 4), differing: differing.slice(0, 4).map((k) => ({ step: k, apart: firstApart(P.obs[k] ?? null, C.obs[k] ?? null) })), hunks: [] } : null; if (note) attempts.push(note);
         for (const v of differing.length ? live.slice() : []) {
-          let R; try { R = await runPath(v.name, labels); } catch (e) { if (stops(e)) { stop = `sequence ${JSON.stringify(labels)}, hunk ${v.id}: ${e.message}`; break; } live.splice(live.indexOf(v), 1); continue; }
+          let R; try { R = await runPath(v.name, labels); } catch (e) { if (note) note.hunks.push({ id: v.id, stopped: String(e?.message ?? e).slice(0, 120) }); if (stops(e)) { stop = `sequence ${JSON.stringify(labels)}, hunk ${v.id}: ${e.message}`; break; } live.splice(live.indexOf(v), 1); continue; }
+          if (note) note.hunks.push({ id: v.id, steps: differing.slice(0, 4).map((x) => { const r = JSON.stringify(R.obs[x] ?? null), c = JSON.stringify(C.obs[x] ?? null); return r === c ? { step: x, same: true } : { step: x, same: false, apart: firstApart(R.obs[x] ?? null, C.obs[x] ?? null), ...(broke.test(r) && !broke.test(c) ? { broke: true } : {}) }; }) });
           const k = differing.find((x) => { const r = JSON.stringify(R.obs[x] ?? null), c = JSON.stringify(C.obs[x] ?? null); return r !== c && !(broke.test(r) && !broke.test(c)); });
           if (k === undefined) continue;
           hunkWitnesses.push({ hunk: v.id, input: inputIndex, sequence: labels.slice(0, k + 1).concat(k >= labels.length ? ['unmount'] : []), step: k, parent: P.obs[k] ?? null, candidate: C.obs[k] ?? null, ...witnessPatch(P.obs[k] ?? null, C.obs[k] ?? null) });
@@ -2552,7 +2557,7 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
       }
       frontier = next;
     }
-    return { paths, walked, targets, hunkWitnesses, ...(stop ? { stop } : {}) };
+    return { paths, walked, targets, hunkWitnesses, ...(attempts.length ? { attempts } : {}), ...(stop ? { stop } : {}) };
   }
   for (let level = 0; level <= depth; level++) {
     const next = [];
@@ -4515,7 +4520,7 @@ async function runPairOnce(opts) {
         walkedInto(i, r);
         const found = attributed ? r.hunkWitnesses ?? [] : r.witness ? [r.witness] : [];
         for (const x of found) keepSite(sequenceWitness(x));
-        hunkSequences.inputs.push({ input: i, paths: r.paths ?? 0, witnessed: found.map((x) => x.hunk ?? null), ...(r.stop ?? r.ask ? { stop: r.stop ?? r.ask } : {}) });
+        hunkSequences.inputs.push({ input: i, paths: r.paths ?? 0, witnessed: found.map((x) => x.hunk ?? null), ...(r.stop ?? r.ask ? { stop: r.stop ?? r.ask } : {}), ...(r.attempts && !broken('hunk-search-key') ? { attempts: r.attempts } : {}) });
         if (r.ask || r.stop || !attributed) break;
       }
     } catch (e) { hunkSequences.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the hunk sequences, never the WITNESS

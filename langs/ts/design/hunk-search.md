@@ -7,6 +7,12 @@ their record was lane B's `bound.hunkSequences`, on no row the checker keeps. Th
   most 8 (`leftCut` says the rest);
 - `sequences`: bound.hunkSequences as it is (ran, goals, attributed, per input the paths walked, the hunks witnessed
   and its stop; the stop; the error), its inputs at most 4 (`inputsCut`);
+- per input of `sequences`, `attempts`: why its walked paths attributed no step: per path where the parent and the
+  candidate differ (at most 6), the steps that differ (at most 4) with where the two first differ (`apart`: the
+  observation's key, a list's first differing index, `trace[14]`), and per hunk tried how its reverted candidate ran:
+  `stopped` (its run threw) or, per differing step, `same` (it equals the candidate there: the hunk's reversion changes
+  nothing at the step) or where it differs from the candidate (`apart`, `broke` when only the reverted side names an
+  undeclared name);
 - `gate`, when the sequences did not start and a hunk is left: the first condition of their gate that failed, in its
   order: not rendered; no witness; no command depth; a harness stop (its words); no hunk left; the switch
   hs-host2-hunk-sequences ("not reached" when none of these, the unit having ended before the gate);
