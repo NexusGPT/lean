@@ -1,0 +1,15 @@
+{
+ "why": "(m-hard-ask, design/unit-share.md) x.ts: ten refactors; y.ts: y1 a refactor, y2..y11 behaviour changes. Under the injected first-pass cut (LEAN_SHARE_TEST) x1..x10, y1 and y2 end at their first hold: y2 is a WITNESS that stands, the others read ASK in the first pass's words. The second pass runs y1 first (one open unit in y.ts against ten in x.ts), then x units as the budget holds. tests/unit-share.mjs reads it.",
+ "prOnly": true,
+ "pr": {
+  "args": [
+   "--time-budget",
+   "30",
+   "--time-budget-max",
+   "125",
+   "--unit-jobs",
+   "1"
+  ],
+  "rows": []
+ }
+}

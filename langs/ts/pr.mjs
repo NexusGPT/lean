@@ -111,7 +111,7 @@ import { recordedOption } from './exec/recorded.mjs'; // (lane m-hard-survivors,
 import { certifyCorrespondence } from './rungs.mjs';
 import { lintFile } from './lint/lint.mjs';
 import { formatOp } from './patch.mjs';
-import { runPair, setUnitSeconds, UNIT_SECONDS, useUnitSlot, unitSecondsValue, hostTasks, takeTaskErrors , memoryFlags } from './exec/run.mjs';
+import { runPair, setUnitSeconds, setFirstPassSeconds, UNIT_SECONDS, useUnitSlot, unitSecondsValue, hostTasks, takeTaskErrors , memoryFlags } from './exec/run.mjs';
 import { openHunks, revertedHead, hunkWitness, pickWitness, HUNK_PAIRS, HUNK_PAIR_SHARE } from './exec/hunk-pairs.mjs'; // (lane hs-hunk-witness) a decision per hunk of a witnessed unit
 import { loadSandboxList, useSandboxList } from './exec/sandbox-list.mjs';
 import { callersOf, calleesOf, runEqualOf } from './exec/callees.mjs';
@@ -1680,6 +1680,15 @@ async function prWorker(opts) {
     const CUT_AT = /^spin-bound:[\s\S]*killed at (?:lane B|module|world|environment programs|races|observed|sequences|programs)\b/;
     const drawsHeld = new Map(); let drawsPhase = false;
     let drawsShare = null; // (lane m-hard-survivors-unit-budget, design/draws-pass.md) the bound a unit of the second pass is handed
+    // (m-hard-ask, design/unit-share.md) the unit share: the first pass's share of the unit begun now (null: none), the
+    // second pass's phase, the first-pass-only rows of callers held (a changed unit's is held in drawsHeld), and the
+    // stop record's entries a unit. LEAN_BREAK=unit-share: none of it
+    const shareOn = () => !broken('unit-share') && !broken('unit-budget') && timeBudget !== null && !!clock; // LEAN_BREAK=unit-budget turns the share off too: it is a layer of the unit budget
+    const FIRST_ONLY = /in the first pass(?:, under the floor of \d+)?; the search was not run: time/;
+    const SHARE_DECIDED = new Set(['WITNESS', 'PASS-proved', 'PASS-typed', 'PASS-bounded']);
+    const firstOnlyRow = (r) => !!r && r.unitShare?.pass === 1 && !r.unitShare.witness && !SHARE_DECIDED.has(r.verdict);
+    let firstPassNow = null, sharePhase = false, shareFor = null; const callerHeld = new Map(), shareUnits = [], SHARE_UNITS_MAX = 2000;
+    const shareFirst = { units: 0, minShareSeconds: null, firstOnly: 0 };
     let realPhase = false; const realSeconds = new Map(); const firstCost = new Map(), realHeld = new Map(); // (m-hard-ask, real on demand) the second-attempt phase, and each task's first-attempt CPU seconds
     // (lane hs-worker-memory) a measuring aid: LEAN_MEM_TRACE=<file>, one JSON line every 20 saved rows (LEAN_MEM_TRACE_EVERY): the worker's memory and
     // the sizes of what it keeps between units (the parse registry, the readings, the rows)
@@ -1736,6 +1745,7 @@ async function prWorker(opts) {
         { const m = /^cut-at:(.+):(\d+)$/.exec(process.env.LEAN_LEDGER_TEST_FAULT ?? ''); if (m && m[1] === u.name && !caller) { injectedCuts.set(u.name, (injectedCuts.get(u.name) ?? 0) + 1); if (injectedCuts.get(u.name) <= Number(m[2])) Object.assign(row, { verdict: 'ASK', laneB: 'ASK', coverage: 'failed:spin-bound', reason: `spin-bound: lane B passed its CPU-time bound of ${Math.round(unitSecondsValue() * 10) / 10} s per unit (the injected cut of tests/draws-pass.mjs); the worker was killed at lane B (input 0)` }); } }
         // (design/clock-cuts.md) the inputs a clock cut in lane B's draws, the row's own key (never its words)
         { const cc = row.certificate?.lanes?.B?.bound?.clockCuts; if (cc && !broken('clock-cuts')) row = { ...row, clockCuts: cc }; }
+        { const fp = row.certificate?.lanes?.B?.bound?.firstPass; if (fp && !broken('unit-share')) { row = { ...row, unitShare: { pass: 1, ...fp } }; if (!fp.witness && !SHARE_DECIDED.has(row.verdict)) { const words = `compared on ${fp.completed ?? '?'} of ${fp.drawn ?? '?'} inputs in the first pass${fp.completed !== null && fp.floor !== null && fp.completed < fp.floor ? `, under the floor of ${fp.floor}` : ''}; the search was not run: time`; if (!FIRST_ONLY.test(String(row.reason ?? ''))) row.reason = row.reason ? `${words}; ${row.reason}` : words; } } else if (sharePhase && shareFor !== undefined && !broken('unit-share')) row = { ...row, unitShare: { pass: 2, for: shareFor } }; } // (m-hard-ask, design/unit-share.md)
         { const sd = row.certificate?.lanes?.B?.bound?.statedDifference; if (sd) row = { ...row, statedDifference: sd }; } // (lane m-merge-lean) a module unit's stated load difference (exec/run.mjs loadDifference), the row's own key
         { const hw = row.certificate?.lanes?.B?.bound?.heldWitness; if (hw && !broken('held-witness-first')) row = { ...row, heldWitness: hw }; } // (design/held-witness-first.md) the witness held without its control: the row's own key
         if (phaseSecondsOn()) { const ctm = rowCpu ?? {}, bb = { phaseSeconds: ctm.laneBPhaseSeconds, workerCpuSeconds: ctm.laneBWorkerCpuSeconds, workerOwnCpuSeconds: ctm.laneBWorkerOwnCpuSeconds, unitSeconds: ctm.laneBUnitSeconds }, lanes = rowCpu ? Object.fromEntries(Object.entries(rowCpu).filter(([k, v]) => !k.startsWith('laneB') && typeof v === 'number')) : null, lap = unitLaps.getStore() ?? null, ct = row.certificate?.timing ?? {}, cold = row.certificate?.lanes?.B?.bound?.coldLoad ?? null; if (bb.phaseSeconds || lanes || lap) row = { ...row, timing: { ...(bb.unitSeconds !== undefined ? { boundSeconds: bb.unitSeconds } : {}), ...(ct.readingsB ? { readingTypes: ct.readingsB } : {}), ...(cold ? { coldLoad: cold } : {}), ...(row.timing && typeof row.timing === 'object' ? row.timing : {}), ...(bb.phaseSeconds ? { laneB: bb.phaseSeconds } : {}), ...(bb.workerCpuSeconds !== undefined ? { laneBWorker: bb.workerCpuSeconds } : {}), ...(bb.workerOwnCpuSeconds !== undefined ? { laneBWorkerOwn: bb.workerOwnCpuSeconds } : {}), ...(lanes ? { lanes } : {}), ...(lap ? { order: lap.order, startedSeconds: lap.startedSeconds, wallSeconds: Math.round((performance.now() - lap.t0) / 10) / 100 } : {}), ...(row.coverage === 'reused' ? { reused: true } : {}) } }; } // (design/unit-bound.md) the unit's CPU per phase; the lap last, this run's even on a row reused from the cache (marked reused): the row's own key, never its words
@@ -1774,7 +1784,8 @@ async function prWorker(opts) {
         // (m-hard-ask, real on demand) a first row that qualifies for a second attempt is held, as a hunk pass holds its
         // rows, and committed once its second attempt ends; a second attempt's row is kept aside for the choice
         if (realPhase) realSeconds.set(index, row);
-        else if (drawsPhase) { /* the second pass: committed by its caller, once */ }
+        else if (drawsPhase || sharePhase) { /* the second pass: committed by its caller, once */ }
+        else if (shareOn() && firstOnlyRow(row)) { if (caller) callerHeld.set(task, attempt); else drawsHeld.set(index, attempt); holdArtifact(opts._runDir, attempt, row); } // (m-hard-ask, design/unit-share.md) held until the second pass
         else if (!caller && !broken('draws-pass') && timeBudget !== null && CUT_AT.test(String(row.reason ?? ''))) { drawsHeld.set(index, attempt); holdArtifact(opts._runDir, attempt, row); }
         else if (!caller && !broken('new-unit-installed') && realQualifies(row, path.dirname(path.join(opts.filesRoot ?? repo, rel)))) { const dir = path.dirname(path.join(opts.filesRoot ?? repo, rel)); realHeld.set(index, { attempt, dir }); holdArtifact(opts._runDir, attempt, { ...row, realAttempt: { reasons: realQualifies(row, dir), stop: 'the worker ended before the second attempt did' } }); }
         else commitArtifact(opts._runDir, attempt, row);
@@ -1801,6 +1812,9 @@ async function prWorker(opts) {
         else if (timeBudget !== null && opts.unitSeconds == null && !broken('fair-unit-time') && !clock.over(timeBudget)) {
           const sp = clock.spent(), cpu = clock.kind === 'cpu' && sp.cpuSeconds !== null;
           const fair = fairUnitSeconds({ left: timeBudget - (cpu ? sp.cpuSeconds : sp.wallSeconds), unitsLeft: rows.stop.total - rows.stop.reached, bound: fairBound, cpu, jobs: unitJobs(opts.unitJobs) });
+          // (m-hard-ask, design/unit-share.md) the first pass: an even share under the floor is the unit's first-pass share
+          if (shareOn() && drawsShare === null && !sharePhase) { const raw = Math.max(0, timeBudget - (cpu ? sp.cpuSeconds : sp.wallSeconds)) / (Math.max(1, rows.stop.total - rows.stop.reached) * (cpu ? CPU_PER_WALL : 1 / Math.max(1, unitJobs(opts.unitJobs)))); firstPassNow = raw < Math.min(FAIR_FLOOR, fairBound) ? raw : null; } else firstPassNow = null;
+          setFirstPassSeconds(firstPassNow); if (firstPassNow !== null) shareFirst.minShareSeconds = Math.round(Math.min(shareFirst.minShareSeconds ?? Infinity, firstPassNow) * 10) / 10;
           setUnitSeconds(drawsShare ?? fair); if (drawsShare === null && fair < fairBound) rows.stop.fairUnitSeconds = Math.min(rows.stop.fairUnitSeconds ?? fairBound, Math.round(fair));
           if (cpu && !broken('verdict-first')) unitShareNow = Math.max(0, timeBudget - sp.cpuSeconds) / Math.max(1, rows.stop.total - rows.stop.reached); // (verdict-first) CPU seconds
         }
@@ -1810,7 +1824,7 @@ async function prWorker(opts) {
         save({ file: rel, unit: u.name, lines: [u.start, u.end], coverage: 'skipped:budget', verdict: null, reason: `stop at unit ${rows.stop.reached + 1} of ${rows.stop.total}`, advice: [], ...(caller ? { caller: true } : {}) });
         return;
       }
-      rows.stop.reached++; noteTurn(); noteStop(); // noteTurn: the counted test clock's turn (LEAN_TEST_CLOCK), nothing otherwise
+      rows.stop.reached++; noteTurn(firstPassNow); noteStop(); // noteTurn: the counted test clock's turn (LEAN_TEST_CLOCK), nothing otherwise
       if (process.env.LEAN_LEDGER_TEST_FAULT === `hang-at:${u.name}:${/:(\d+)$/.exec(process.env.LEAN_LEDGER_TEST_FAULT)?.[1]}`) await new Promise(() => setInterval(() => {}, 1000)); // the injected stop (prReport)
       const basicCertificate = (lanes = {}) => ({ tool: 'lean-ts v3', identity: rows.identity, unit: u.name,
         parent: { file: baseFile, sha256: baseFile ? fileHash(baseFile).slice(0, 16) : null },
@@ -1950,7 +1964,9 @@ async function prWorker(opts) {
       const c0 = clock?.spent().cpuSeconds ?? null;
       if (unitsBegan === null) unitsBegan = performance.now();
       const lapOf = { order: order.indexOf(task), startedSeconds: Math.round((performance.now() - unitsBegan) / 10) / 100, t0: performance.now() };
-      try { await (phaseSecondsOn() ? unitLaps.run(lapOf, () => runTask(task)) : runTask(task)); } finally { groupSample(); /* (design/unit-bound.md) the accounting's group clock */ if (c0 !== null && !realPhase) firstCost.set(task, (clock.spent().cpuSeconds ?? c0) - c0); endLap(lap); if (lap && clock) console.error(`lean unit-cpu ${lap.cpu} ${clock.spent().cpuSeconds} ${lap.name}`); if (unitLap) { const mu = process.memoryUsage(); console.error(`lean unit-lap ${JSON.stringify({ ...unitLap, endMs: Math.round(performance.now()), groupCpuEnd: clock?.spent().cpuSeconds ?? null, heapUsedMb: Math.round(mu.heapUsed / 1048576), rssMb: Math.round(mu.rss / 1048576) })}`); } } // (lane hs-budget-units) a measuring aid: the run's group CPU seconds at the unit's start and end (one unit at a time: its own CPU)
+      const s0 = clock ? clock.spent() : null; // (m-hard-ask, design/unit-share.md) the stop record's entry of this unit
+      const noteShare = () => { if (!shareOn() || realPhase || drawsPhase || !s0) return; const sp = clock.spent(), r = task.caller ? callerRows.get(task) : rows[task.index]; if (!r || r.coverage === 'skipped:budget') return; if (!sharePhase) { shareFirst.units++; if (firstOnlyRow(r)) shareFirst.firstOnly++; } if (shareUnits.length < SHARE_UNITS_MAX) shareUnits.push({ file: task.entry.file, unit: task.u.name, ...(task.caller ? { caller: true } : {}), pass: sharePhase ? 2 : 1, phases: firstOnlyRow(r) ? 'draws (first pass)' : 'its own run', cpuSeconds: sp.cpuSeconds !== null && s0.cpuSeconds !== null ? Math.round((sp.cpuSeconds - s0.cpuSeconds) * 10) / 10 : null, wallSeconds: Math.round((sp.wallSeconds - s0.wallSeconds) * 10) / 10, ...(sharePhase ? { for: shareFor } : {}) }); };
+      try { await (phaseSecondsOn() ? unitLaps.run(lapOf, () => runTask(task)) : runTask(task)); } finally { noteShare(); groupSample(); /* (design/unit-bound.md) the accounting's group clock */ if (c0 !== null && !realPhase) firstCost.set(task, (clock.spent().cpuSeconds ?? c0) - c0); endLap(lap); if (lap && clock) console.error(`lean unit-cpu ${lap.cpu} ${clock.spent().cpuSeconds} ${lap.name}`); if (unitLap) { const mu = process.memoryUsage(); console.error(`lean unit-lap ${JSON.stringify({ ...unitLap, endMs: Math.round(performance.now()), groupCpuEnd: clock?.spent().cpuSeconds ?? null, heapUsedMb: Math.round(mu.heapUsed / 1048576), rssMb: Math.round(mu.rss / 1048576) })}`); } } // (lane hs-budget-units) a measuring aid: the run's group CPU seconds at the unit's start and end (one unit at a time: its own CPU)
     };
     if (!slot) for (const task of order) await timedTask(task);
     else {
@@ -2117,8 +2133,50 @@ async function prWorker(opts) {
         rows.stop.drawsPass = record;
       }
     };
+    // (m-hard-ask, design/unit-share.md) the second pass of the unit share: the first-pass-only units on what the budget
+    // left, by files (the changed files still open, the fewest open units first, every first-pass-only unit of a file
+    // before the next; then callers of an open file; then the rest), each at the fair share of what is left
+    const sharePass = async () => {
+      if (!shareOn()) return;
+      const rowOf = (t) => (t.caller ? callerRows.get(t) : rows[t.index]);
+      const firstOnly = order.filter((t) => firstOnlyRow(rowOf(t)));
+      if (shareFirst.minShareSeconds === null && !firstOnly.length) return; // no first pass ran: the stop of today
+      const record = { firstOnly: firstOnly.length, ran: 0, decided: 0, notRun: 0, files: [] };
+      rows.stop.unitShare = { firstPass: shareFirst, secondPass: record, units: shareUnits };
+      if (!firstOnly.length) return;
+      if (rows.stop.reason !== 'none') { record.notRun = firstOnly.length; record.skipped = `the run stopped (${String(rows.stop.reason).slice(0, 80)}) before every unit had its first pass`; return; }
+      const cpu = clock.kind === 'cpu' && clock.spent().cpuSeconds !== null;
+      const leftNow = () => { const sp = clock.spent(); return timeBudget - (cpu ? sp.cpuSeconds : sp.wallSeconds); };
+      const changedOf = new Map(), firstAt = new Map();
+      order.forEach((t, i) => { if (!firstAt.has(t.entry.file)) firstAt.set(t.entry.file, i); if (!t.caller) { if (!changedOf.has(t.entry.file)) changedOf.set(t.entry.file, []); changedOf.get(t.entry.file).push(t); } });
+      const openCount = (f) => (changedOf.get(f) ?? []).filter((t) => !SHARE_DECIDED.has(rowOf(t)?.verdict)).length;
+      const openFiles = new Set([...changedOf.keys()].filter((f) => openCount(f) > 0));
+      const files = [...new Set(firstOnly.filter((t) => !t.caller).map((t) => t.entry.file))].sort((a, b) => openCount(a) - openCount(b) || firstAt.get(a) - firstAt.get(b));
+      record.files = files.slice(0, 200).map((f) => ({ file: f, open: openCount(f) }));
+      const picks = [...files.flatMap((f) => firstOnly.filter((t) => !t.caller && t.entry.file === f).map((t) => ({ t, for: f }))),
+        ...firstOnly.filter((t) => t.caller && openFiles.has(t.entry.file)).map((t) => ({ t, for: t.entry.file })),
+        ...firstOnly.filter((t) => t.caller && !openFiles.has(t.entry.file)).map((t) => ({ t, for: null }))];
+      const reached = rows.stop.reached, heldBefore = heldRows.length;
+      sharePhase = true; firstPassNow = null; setFirstPassSeconds(null);
+      try {
+        for (let i = 0; i < picks.length; i++) {
+          const { t } = picks[i], first = rowOf(t);
+          if (leftNow() <= 0) { record.notRun++; continue; }
+          drawsShare = fairUnitSeconds({ left: leftNow(), unitsLeft: picks.length - i, bound: fairBound, cpu, jobs: unitJobs(opts.unitJobs) }); shareFor = picks[i].for; record.ran++;
+          try { await timedTask(t); } finally { drawsShare = null; }
+          const second = rowOf(t);
+          if (second && SHARE_DECIDED.has(second.verdict)) record.decided++;
+          if (second) second.unitShare = { pass: 2, for: picks[i].for, firstReason: String(first?.reason ?? '').slice(0, 200) };
+        }
+      } finally {
+        rows.stop.reached = reached; shareFor = null;
+        heldRows.splice(0, heldBefore); await hunkPass();
+        sharePhase = false;
+      }
+    };
+    try { await sharePass(); } finally { sharePhase = false; }
     try { await realPass(); } finally { for (const [index, held] of realHeld) commitArtifact(opts._runDir, held.attempt, rows[index]); realHeld.clear(); } // a held row is committed whatever ends the phase
-    try { await drawsPass(); } finally { if (phaseSecondsOn()) { const units = {}; for (const r of rows) { const ps = r?.timing; if (!ps || !(ps.laneB || ps.lanes)) continue; for (const [k, v] of Object.entries(ps.laneB ?? {})) units[`laneB ${k}`] = roundCpu((units[`laneB ${k}`] ?? 0) + v); for (const [k, v] of Object.entries(ps.lanes ?? {})) if (k !== 'B') units[`lane ${k}`] = roundCpu((units[`lane ${k}`] ?? 0) + v); } const workers = rows.reduce((a, r) => a + (r?.timing?.laneBWorkerOwn ?? r?.timing?.laneBWorker ?? 0), 0), kids = childCpu(), own = ownCpu(); rows.runTiming = { phaseSeconds: { run: { ...runPhases }, units, mainOwnCpuSeconds: roundCpu(own), laneBWorkersCpuSeconds: roundCpu(workers), otherChildrenCpuSeconds: roundCpu(Math.max(0, kids - workers)), childrenCpuSeconds: roundCpu(kids), groupCpuSeconds: groupSample() ?? clock?.spent().cpuSeconds ?? null } }; } /* (design/unit-bound.md) the run's accounting */ drawsPhase = false; for (const [index, attempt] of drawsHeld) commitArtifact(opts._runDir, attempt, rows[index]); drawsHeld.clear(); } // (lane m-hard-survivors-unit-budget, design/draws-pass.md) after the real attempts, from what the budget leaves; each held row committed once
+    try { await drawsPass(); } finally { if (phaseSecondsOn()) { const units = {}; for (const r of rows) { const ps = r?.timing; if (!ps || !(ps.laneB || ps.lanes)) continue; for (const [k, v] of Object.entries(ps.laneB ?? {})) units[`laneB ${k}`] = roundCpu((units[`laneB ${k}`] ?? 0) + v); for (const [k, v] of Object.entries(ps.lanes ?? {})) if (k !== 'B') units[`lane ${k}`] = roundCpu((units[`lane ${k}`] ?? 0) + v); } const workers = rows.reduce((a, r) => a + (r?.timing?.laneBWorkerOwn ?? r?.timing?.laneBWorker ?? 0), 0), kids = childCpu(), own = ownCpu(); rows.runTiming = { phaseSeconds: { run: { ...runPhases }, units, mainOwnCpuSeconds: roundCpu(own), laneBWorkersCpuSeconds: roundCpu(workers), otherChildrenCpuSeconds: roundCpu(Math.max(0, kids - workers)), childrenCpuSeconds: roundCpu(kids), groupCpuSeconds: groupSample() ?? clock?.spent().cpuSeconds ?? null } }; } /* (design/unit-bound.md) the run's accounting */ drawsPhase = false; for (const [index, attempt] of drawsHeld) commitArtifact(opts._runDir, attempt, rows[index]); drawsHeld.clear(); for (const [t, attempt] of callerHeld) commitArtifact(opts._runDir, attempt, callerRows.get(t)); callerHeld.clear(); } // (lane m-hard-survivors-unit-budget, design/draws-pass.md) after the real attempts, from what the budget leaves; each held row committed once
     for (const task of order) if (callerRows.has(task)) rows.push(callerRows.get(task));
   } finally { for (const t of temps) { try { fs.rmSync(t, { force: true }); } catch { /* Gone. */ } } }
   // Nested rows retain their own intake/refusal record, but never run a lane or produce an independent verdict.

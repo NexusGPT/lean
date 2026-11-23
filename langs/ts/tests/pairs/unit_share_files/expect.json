@@ -1,0 +1,15 @@
+{
+ "why": "(m-hard-ask, design/unit-share.md) three files of three changed units each; the budget (170) holds 8 units at the floor (20): today the run begins 6 of 9 on the counted clock (before 8, turn 27) and file c is never begun; with the unit share every unit gets its first pass (its share 18 s, a turn costing its share). tests/unit-share.mjs reads the stop.",
+ "prOnly": true,
+ "pr": {
+  "args": [
+   "--time-budget",
+   "30",
+   "--time-budget-max",
+   "170",
+   "--unit-jobs",
+   "1"
+  ],
+  "rows": []
+ }
+}
