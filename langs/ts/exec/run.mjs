@@ -1757,7 +1757,7 @@ export function sandbox(env, root) {
       }
     }
     if (awaits && evaluated && typeof evaluated.then === 'function') { const paused = (env.pausedBodies ??= new Set()); paused.add(mod); evaluated.then(() => paused.delete(mod), (e) => { mod.lateError = e; paused.delete(mod); // (lane m-loadfail, design/own-throw-await.md) the unit's own module whose top-level await rejects with no call into lean's world since its evaluation began (env.worldOpCount did not move) is the program's own rejection, as a top-level throw with none is: kept on the environment (lateOwnThrow), which mountSides reads once both sides' loads have settled. LEAN_BREAK=own-throw-load-await: the rejection stays on the module alone, as before
-      if (own && (env.worldOpCount ?? 0) === opsFrom && !broken('own-throw-load-await')) env.lateOwnThrow = { message: String(e && e.message).slice(0, 200) }; }); } // a body still waiting at an await is paused (dropLoadTimers)
+      if (own && (env.worldOpCount ?? 0) === opsFrom && !broken('own-throw-load-await')) env.lateOwnThrow = { message: String(e && e.message).slice(0, 200), error: e }; }); } // a body still waiting at an await is paused (dropLoadTimers)
     (env.callbackUnits ??= new Map()).set(mod.exports, callbacks);
     // (lane w9cz) the classes the loader met, by export name and own name: an observed instance of one is made on its prototype (observed.mjs revive)
     if (mod.exports && (typeof mod.exports === 'object' || typeof mod.exports === 'function')) for (const key of Object.keys(mod.exports)) { let v; try { v = mod.exports[key]; if (typeof v !== 'function' || !v.prototype || !/^class\b/.test(Function.prototype.toString.call(v))) continue; } catch { continue; } const m = (env.loadedClasses ??= new Map()); if (!m.has(key)) m.set(key, v); if (v.name && !m.has(v.name)) m.set(v.name, v); }
@@ -3256,6 +3256,10 @@ async function observeModule(side, i, seed, ms, root, vary = false, who = null) 
   }
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r)); // a load-time continuation settles (or fails) now, inside this side
+  // (lane m-loadfail) the module's own top-level await rejected with no call into lean's world before it (loadInner lateOwnThrow): the load's
+  // outcome is that rejection and the module defines nothing anyone can read, as after a top-level throw with none. A rejection on one side alone
+  // is then a difference of the two outcomes. LEAN_BREAK=own-throw-load-await: the module counted as evaluated
+  if (env.lateOwnThrow && !env.loadThrew && !broken('own-throw-load-await')) { outcome = { threw: render(env.lateOwnThrow.error) }; bindings = null; exportsObj = null; }
   for (const m of [...lateErrors.splice(0), ...notKept('during')]) env.record('late-error', 'process', [m.slice(0, 200)]);
   const trace = env.trace.slice(), pending = env.pending.map(({ id, ...rest }) => rest); // a timer id is an arm counter, not an observation
   const read = (get) => { try { return render(get()); } catch { return { $uninitialized: true }; } };

@@ -28,6 +28,19 @@ const shown = (r) => JSON.stringify({ verdict: r.verdict, reason: r.reason ?? nu
   const r = await run('world_load_await_local_fn');
   ok(r.verdict === 'ASK' && /^load failed on both sides: stand-in rejected$/.test(r.reason ?? '') && !(r.witnesses ?? []).length, `the rejection of an async function of the module itself: ASK, load failed on both sides (got ${shown(r)})`);
 }
+// the module unit (the top-level statements in init order): a module that never loads on either side has no export to observe, as a
+// top-level throw leaves none; a rejection on one side alone is the found difference it is for a top-level throw
+const runModule = (name) => runPair({ parent: path.join(pairs, name, 'parent.ts'), candidate: path.join(pairs, name, 'candidate.ts'), unit: '(module)', n: 5, seed: 1 });
+{
+  const r = await runModule('world_load_await_diff_stmt');
+  ok(r.verdict !== 'WITNESS' && !(r.witnesses ?? []).length, `module unit, both sides reject, the candidate exports a constant before: no witness (got ${shown(r)})`);
+  const s = await run('world_load_await_diff_stmt');
+  ok(s.verdict === 'ASK' && /^load failed on both sides: stand-in rejected$/.test(s.reason ?? ''), `function unit, the same pair: ASK, load failed on both sides (got ${shown(s)})`);
+  const o = await runModule('world_load_await_one_side');
+  ok(o.verdict === 'WITNESS' && (o.witnesses ?? []).length > 0, `module unit, the candidate alone rejects: the found difference (got ${shown(o)})`);
+  const k = await runModule('world_load_await_ok');
+  ok(k.verdict !== 'WITNESS', `module unit, both sides load: as before, no witness (got ${shown(k)})`);
+}
 for (const name of ['world_load_await_after_world', 'world_load_await_one_side', 'world_load_await_other_reason', 'world_load_await_ok']) {
   const r = await run(name);
   ok(r.verdict === 'WITNESS' && (r.witnesses ?? []).length > 0, `${name}: the answer is as before, a WITNESS (got ${shown(r)})`);
