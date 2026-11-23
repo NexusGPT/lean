@@ -19,3 +19,17 @@ A mutant is not type-checked in the mutant loop (as before), so `undefined as an
 The collection case (item 4 of the ruling): the draws did hold a non-empty list; the writer keeps one case per statement
 reached and one per killing case, and with nothing planted the empty list alone reached the one statement. With the
 collection-element kind the non-empty case kills it and is kept: no change of the draws.
+
+## 2. A kill is the written text failing (exec/new-test.mjs)
+- After the test's final text passes the self-check, the text runs under lean's runner model against each planted
+  change (checkOf `against` the change's virtual file, as the literal route runs a case's text), within the mutant
+  loop's bound (`kills.clock`). The record's `mutants` keep `killed` (lean's replay of its cases) and add `confirmed`
+  (the changes the text fails on); each site says `confirmed`: true, false, 'not run' (the bound cut the runs:
+  `confirmStop` names it), or the run's own stop. LEAN_BREAK=written-kills: no confirming run.
+- The text: a thrown message is asserted whole under the expect dialects, `toThrow(new <Class>(<message>))` (the thrown
+  builtin class, Error otherwise), which the runners compare as the whole message; a string matcher is a part of it and
+  passed against a changed message. node:assert's `{ message }` already compared it whole. The class itself is compared by
+  no runner in this form (jest and lean's runner model compare the message of an error object); the fence keeps the
+  assertion to the message the unit throws and the class lean names. LEAN_BREAK=whole-message: the string, as before.
+- Cost (LEAN_UNIT_TRACE, the confirming runs nest in the test-check stage): 13 to 146 ms of CPU a unit on the nine
+  stand-in forms (out/wt/cost.tsv of the lane), bounded by the mutant loop's clock (KILL_MS, or the unit's share).

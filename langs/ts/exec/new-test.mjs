@@ -2441,7 +2441,12 @@ const engineError = (e) => !broken('new-test-world-stubs') && !!e && typeof e ==
 function thrownMatcher(err, c = null) {
   if (c?.thrownMade?.expr) return { expect: c.thrownMade.expr, assert: c.thrownMade.expr }; // (lane hs-thrown-class) the mocked class the unit constructed and threw
   if (engineError(err)) { const cls = ERRORS.has(err.$error) ? err.$error : null; return { expect: cls ?? '', assert: cls ?? 'Error' }; }
-  const m = stringSource(errorText(err)); return { expect: m, assert: `{ message: ${m} }` };
+  const m = stringSource(errorText(err));
+  // (design/written-kills.md) the whole message, under the expect dialects as under node:assert: an error of the thrown class
+  // (Error where lean holds no builtin class of it) whose message the runners compare whole; a string matcher is a part of
+  // the message and passes against a changed one. LEAN_BREAK=whole-message: the string, as before
+  if (!broken('whole-message')) { const cls = err && typeof err === 'object' && ERRORS.has(err.$error) ? err.$error : 'Error'; return { expect: `new ${cls}(${m})`, assert: `{ message: ${m} }` }; }
+  return { expect: m, assert: `{ message: ${m} }` };
 }
 // the lines of one handed case, in the dialect; throws `refuse(why)` when the case is one the test cannot restate
 export function handedBody(c, { binding, dialect, isAsync, handedParams = null, defs = {}, nullable = false, paramNames = [], typed = false, stubbed = false, member = null, classBinding = null }) {
@@ -4174,6 +4179,24 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
         break;
       }
       if (!record.throughReader && tries.length) record.throughReader = { reader: null, tried: tries.slice(0, 4) };
+    }
+    // (lane m-hard-survivors-written-kills, design/written-kills.md) a kill is the written text failing: the final text runs
+    // under lean's runner model against each planted change (checkOf `against`, as the literal route runs a case's text),
+    // within the mutant loop's bound; `confirmed` counts the changes the text fails on, each site says so (true, false, or
+    // the run's stop), and `confirmStop` names the bound when it cut the runs. lean's own count (`killed`) stays beside it.
+    // LEAN_BREAK=written-kills: no confirming run, as before
+    if (!broken('written-kills') && checking && record.mutants && Array.isArray(kills?.planted) && kills.planted.length && Array.isArray(record.mutants.sites)) {
+      let confirmed = 0, ran = 0, stop = null; const per = [];
+      for (const m of kills.planted) {
+        if (!m.virtual) { per.push('no text'); continue; }
+        if (!stop && kills.clock?.over?.()) stop = `the mutant loop's bound: ${ran} of ${kills.planted.length} changes run against the text`;
+        if (stop) { per.push('not run'); continue; }
+        let r; try { r = await timedStage('confirm', () => checkOf({ ...built, text: record.text }, { against: m.virtual })); } catch (e) { per.push(`the text could not be run: ${String(e?.message ?? e).slice(0, 80)}`); continue; }
+        ran++;
+        if (!r.s.selected) { per.push('the text selected nothing against the change'); continue; }
+        const failed = r.s.passed < r.s.selected; if (failed) confirmed++; per.push(failed);
+      }
+      record.mutants = { ...record.mutants, confirmed, ...(stop ? { confirmStop: stop } : {}), sites: record.mutants.sites.map((s, i) => ({ ...s, confirmed: per[i] ?? 'not run' })) };
     }
     return record;
   }
