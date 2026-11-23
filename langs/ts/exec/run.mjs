@@ -2722,7 +2722,7 @@ export const setUnitSeconds = (s) => { unitSecondsDefault = unitSecondsValue(s);
 // fewer units than are left at the floor): lane B's run ends at it only at an input boundary, after at least one input
 // completed on both sides; null: no first pass. LEAN_BREAK=unit-share: never set
 let firstPassSeconds = null;
-export const setFirstPassSeconds = (s) => { firstPassSeconds = s === null || s === undefined || broken('unit-share') ? null : Math.max(0, Number(s)); };
+export const setFirstPassSeconds = (s) => { firstPassSeconds = s === null || s === undefined || broken('unit-share') || broken('unit-budget') ? null : Math.max(0, Number(s)); };
 export function unitSecondsValue(s) {
   if (s === undefined || s === null) return unitSecondsDefault;
   const n = Number(s);

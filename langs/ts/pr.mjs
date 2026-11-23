@@ -1679,7 +1679,7 @@ async function prWorker(opts) {
     // (m-hard-ask, design/unit-share.md) the unit share: the first pass's share of the unit begun now (null: none), the
     // second pass's phase, the first-pass-only rows of callers held (a changed unit's is held in drawsHeld), and the
     // stop record's entries a unit. LEAN_BREAK=unit-share: none of it
-    const shareOn = () => !broken('unit-share') && timeBudget !== null && !!clock;
+    const shareOn = () => !broken('unit-share') && !broken('unit-budget') && timeBudget !== null && !!clock; // LEAN_BREAK=unit-budget turns the share off too: it is a layer of the unit budget
     const FIRST_ONLY = /in the first pass(?:, under the floor of \d+)?; the search was not run: time/;
     const SHARE_DECIDED = new Set(['WITNESS', 'PASS-proved', 'PASS-typed', 'PASS-bounded']);
     const firstOnlyRow = (r) => !!r && r.unitShare?.pass === 1 && !r.unitShare.witness && !SHARE_DECIDED.has(r.verdict);

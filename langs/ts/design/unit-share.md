@@ -1,6 +1,7 @@
 # unit-share: every unit gets a first pass before any unit gets its deep phases (m-hard-ask, the lead's ruling of 23 Nov)
 
-Switch: `LEAN_BREAK=unit-share` (off: the run of today). Test: `tests/unit-share.mjs`, pairs `unit_share_files`,
+Switch: `LEAN_BREAK=unit-share` (off: the run of today). `LEAN_BREAK=unit-budget` turns it off too: the share is a layer of
+the unit budget, and a run of the base budget alone is the run before both. Test: `tests/unit-share.mjs`, pairs `unit_share_files`,
 `unit_share_order`; the suite's rows `unit-share`, `unit-share-break`. Branch lane/m-hard-ask-unit-share from 67bc791564.
 
 ## The probe first: the run of today (67bc791564, counted clock)
