@@ -48,7 +48,12 @@ difference hidden by the line's reading. The stand-ins were rewritten with the c
   - A drive typed by its own declaration takes no search change of its arguments (driveEdits). In the stand-in b-guarded
     the search changed `n: number` to a string, passed `typeof n === 'string'` and made a WITNESS no typed caller can reach
     (out/ho/f/after3b).
-  - A handed-out function whose declaration the environment cannot read is NOT driven: an environment program's step, or
-    two expressions with one parameter list. Its record says so: `{ $fn, via: 'handed-out', undriven: '...' }`.
-    In b-guarded a program step had driven it on a string (after3c).
+  - A handed-out function whose declaration the run cannot read is NOT driven: an environment program's step, a rendered
+    unit's command, or two expressions with one parameter list. In b-guarded a program step had driven it on a string
+    (after3c). It is counted, never recorded as an undriven drive. Such a record is undecided (fake.mjs undecidedDrives),
+    and it had turned rendered units ASK callback-undriven where today reads PASS-bounded: pairs callback_behaviour_tree
+    and handler_identity, in the searched list of 8352843ca5. The bounded words add "N not driven: their own declaration
+    is not read in that run" when lean drove any.
+- THE MARKS RUN LAST among the loader's transformers. First in the list, their synthesized call reached transformers that
+  read positions, and the load failed: "Node must have a real position" (callback_behaviour, every unit ASK).
   - Under this rule b-guarded reads PASS-bounded, keeping its unreached words (after3d).

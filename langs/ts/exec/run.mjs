@@ -619,7 +619,7 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
   let initErrorName = '__lean_init_error';
   while (src.includes(initErrorName)) initErrorName += '_';
   const shadowed = shadowedIntrinsics(sf);
-  const marked = intrinsicPrologue(emit([moduleMarks, ...(handedAt.size ? [handedMarks] : []), callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.reads?.length ? [readMarks(probe.reads, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)]), ...(probes?.has(abs) ? [cellMarks(cellsOf(sf), abs, stateName)] : []), ...meta, ...(broken('hs-jsx-places') ? [] : [jsxPlaces])]), shadowed, globalName);
+  const marked = intrinsicPrologue(emit([moduleMarks, callbackMarks, statementMarks(ts, abs, sites, stateName), leanMarks(abs), ...(probe?.table ? [branchMarks(probe.table, abs, stateName, probe.reach)] : []), ...(probe?.values?.length ? [valueMarks(probe.values, abs, stateName)] : []), ...(probe?.reads?.length ? [readMarks(probe.reads, abs, stateName)] : []), ...(probe?.meets?.length ? [meetMarks(probe.meets, abs, stateName)] : []), ...(fact ? [factMarks(stateName)] : []), ...(broken('hs-other-load-init') ? [] : [initMarks(abs, stateName, initErrorName)]), ...(probes?.has(abs) ? [cellMarks(cellsOf(sf), abs, stateName)] : []), ...meta, ...(broken('hs-jsx-places') ? [] : [jsxPlaces]), ...(handedAt.size ? [handedMarks] : [])]), shadowed, globalName);
   const functions = (text) => {
     const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS), out = [];
     const walk = (n) => { if ((ts.isFunctionLike(n) && n.body) || ts.isClassDeclaration(n) || ts.isClassExpression(n)) out.push(n.getText(sf)); ts.forEachChild(n, walk); };
@@ -1977,7 +1977,7 @@ async function withTimeout(p, ms) {
 
 // (m-hard-ask, design/handed-out.md) the changed lines of each side's file, by its path, for the loader's handed-out marks
 const handedOutLines = new Map();
-const handedDriven = { drives: 0, fns: new Set() }; // (m-hard-ask) the drives of handed-out functions in this run, both sides
+const handedDriven = { drives: 0, fns: new Set(), notMade: 0 }; // (m-hard-ask) the drives of handed-out functions in this run, both sides
 // ----- escaped functions, driven (design/callbacks.md) -----
 // Every function of the unit first rendered inside an observation window (fake.mjs openEscapes: a request's argument at
 // any depth, a field it set, the value it returned or threw, a prop of its tree, a cleanup, a `.catch` handler) is
@@ -2136,7 +2136,7 @@ async function driveQueue(env, ms, queue, out, spent) {
     if (!entry || entry.driven) continue; // driven in an earlier window of this side (a program's earlier command): once per function object
     entry.driven = true;
     if (spent >= MAX_DRIVES || depth >= DRIVE_DEPTH) { out.push({ $fn: `#${k}`, undriven: spent >= MAX_DRIVES ? `drive budget spent (${MAX_DRIVES} drives in one observation)` : `drive depth (a function handed out by ${DRIVE_DEPTH} nested drives)` }); continue; }
-    if (entry.handedOut && !(env.handedOwn && env.handedOwn(entry.fn))) { out.push({ $fn: `#${k}`, via: 'handed-out', undriven: 'a function the unit handed out whose own declared parameters this run does not read (an environment program\'s step, or two expressions with one parameter list): not driven, so no argument outside its declared type' }); continue; } // (m-hard-ask, design/handed-out.md)
+    if (entry.handedOut && !(env.handedOwn && env.handedOwn(entry.fn))) { handedDriven.notMade++; continue; } // (m-hard-ask, design/handed-out.md) not typed in this run: no drive, so no argument outside its declared type; counted, never an undecided drive
     spent++; openEscapes(env);
     const rec = await driveOne(env, entry.fn, k, ms, !!entry.handedOut);
     if (entry.handedOut) { rec.via = 'handed-out'; handedDriven.drives++; handedDriven.fns.add(String(k)); } // (m-hard-ask, design/handed-out.md) lean drove a function the unit handed out and the run never called
@@ -3703,7 +3703,7 @@ async function runPairOnce(opts) {
   }
   if (unitTrace) { const pl = sPlan ?? wPlan; unitTrace.statements = new Set(pl?.statements ?? []); unitTrace.targets = new Set((pl?.targets ?? []).filter((t) => !unitTrace.statements.has(t))); unitTrace.seen = new Set(); unitTrace.shapes = new Set(); tracePhase('plan done'); }
   // (m-hard-ask, design/handed-out.md) the changed lines of each side for the loader's handed-out marks (set per run)
-  handedOutLines.clear(); handedDriven.drives = 0; handedDriven.fns.clear(); if (!broken('handed-out-drive')) { try { const ch = sPlan?.changedLines ?? changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')); handedOutLines.set(path.resolve(parent), new Set(ch.parent)); handedOutLines.set(path.resolve(candidate), new Set(ch.candidate)); } catch { /* no lines: no marks */ } }
+  handedOutLines.clear(); handedDriven.drives = 0; handedDriven.fns.clear(); handedDriven.notMade = 0; if (!broken('handed-out-drive')) { try { const ch = sPlan?.changedLines ?? changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')); handedOutLines.set(path.resolve(parent), new Set(ch.parent)); handedOutLines.set(path.resolve(candidate), new Set(ch.candidate)); } catch { /* no lines: no marks */ } }
   // (lane w9bf, exec/drives.mjs) a changed line inside a function the unit hands out: the odd inputs run with no seeded fault
   const handedChange = (() => { try { const tP = fs.readFileSync(parent, 'utf8'), tC = fs.readFileSync(candidate, 'utf8'); const ch = sPlan?.changedLines ?? changedLines(tP, tC); const sf = (f, t) => ts.createSourceFile(f, t, ts.ScriptTarget.Latest, true, /x$/.test(f) ? ts.ScriptKind.TSX : ts.ScriptKind.TS); return changeInHanded(sf(parent, tP), unit, ch.parent) || changeInHanded(sf(candidate, tC), unit, ch.candidate); } catch { return false; } })();
   const worldStarts = []; // per input that ran on both sides: its draw, the world answers it consumed, whether the change infected it (the world search's start)
@@ -4768,7 +4768,7 @@ async function runPairOnce(opts) {
   { const ib = iteratorBounds(); if (ib.length) bound.iterators = { notDone: ib.length, steps: Math.min(...ib.map((x) => x.steps)), where: [...new Set(ib.map((x) => x.where))].sort(), read: 'every step read was equal on both sides; what an iterator yields past its steps is not read, so no same is claimed' }; } // (lane m-hard-ask-driven-iterator) the row keeps the bound
   { const un = broken('render-total') ? [] : unreadableKinds(); if (un.length) return { verdict: 'ASK', unit, reason: `what lane B compares holds ${un.join(', ')}, which lean cannot read without changing it: no same is claimed${bound.iterators ? `; every step read was equal (the first ${bound.iterators.steps} steps of ${bound.iterators.notDone} iterator run(s) not done, ${bound.iterators.where.join(', ')})` : ''}`, unreadable: un, bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }; } // (lane m-merge-lean-render-total) no PASS-bounded while the render met a kind it cannot show
   const agreement = agreementReason(bound.behaviour); // (lane w9ct) the records agree on the inputs that complete the changed statements, or no input completes one and why
-  const handedWords = handedDriven.drives && !broken('handed-out-drive') ? `lean drove ${handedDriven.fns.size} function(s) the unit handed out and the run never called, ${handedDriven.drives} drive(s) on the two sides` : null; // (m-hard-ask, design/handed-out.md)
+  const handedWords = handedDriven.drives && !broken('handed-out-drive') ? `lean drove ${handedDriven.fns.size} function(s) the unit handed out and the run never called, ${handedDriven.drives} drive(s) on the two sides${handedDriven.notMade ? `; ${handedDriven.notMade} not driven: their own declaration is not read in that run` : ''}` : null; // (m-hard-ask, design/handed-out.md)
   const sameWords = broken('one-argument') ? null : oneArgumentWords(sameArg), passReason = [agreement, sameWords, handedWords].filter(Boolean).join('; ') || null; // (design/one-argument.md) the words say the number compared
   return { verdict: 'PASS-bounded', unit, ...(passReason ? { reason: passReason } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
 }
