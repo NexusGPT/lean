@@ -27,7 +27,7 @@ function completingOf(row, mapLine) {
 }
 function floorRule(row) {
   const c = row.reach?.completing;
-  if (!c || broken('completing-floor') || row.verdict !== 'PASS-bounded') return row;
+  if (!c || c.of || broken('completing-floor') || row.verdict !== 'PASS-bounded') return row;
   const floor = Math.min(completingFloor(), c.drawn ?? Infinity);
   if (!(c.min < floor)) return row;
   if (!broken('reach-completed')) { row.before = row.verdict; row.reachCase = 'few-inputs'; }
@@ -105,6 +105,28 @@ function reachCore(row, mapLine = null) {
   const builtNot = built.map((x) => ({ side: x.side, line: mapLine ? mapLine(x.side, Array.isArray(x.inner) && x.inner.length ? (typeof x.inner[0] === 'object' ? x.inner[0].line : x.inner[0]) : x.line) : (Array.isArray(x.inner) && x.inner.length ? (typeof x.inner[0] === 'object' ? x.inner[0].line : x.inner[0]) : x.line), built: true }));
   if (builtNot.length) all.push(...builtNot);
   return { targets: Number(st.targets) || 0, reached: Math.max(0, (Number(st.reached) || 0) - builtNot.length), ...(builtNot.length ? { builtNotCalled: builtNot.length } : {}), ...(done ? { completed: done.slice(0, LISTED) } : {}), ...(done && done.length > LISTED ? { moreCompleted: done.length - LISTED } : {}), ...(st.notReached ? { notReached: all.slice(0, LISTED) } : {}), ...(all.length > LISTED ? { moreNotReached: all.length - LISTED } : {}), ...(bound.unreached ? (!broken('reach-norun-agree') && (Number(st.reached) || 0) > 0 ? { noRunDropped: `the changed statements' own probes completed ${Number(st.reached) || 0} of ${Number(st.targets) || 0} on an input; the exit record (no run ran the changed code) read the value sites' own evaluation (exec/run.mjs executedOf), which no run set: the probes are the record of the changed code` } : { noRun: true }) : {}) };
+}
+
+// (lane m-catch-deleted-change, design/same-keys.md) every row with a bounded PASS says what it rests on: its clock cuts
+// (clockCuts: the inputs a clock cut on a side, zero counts when nothing was cut) and its K (reach.completing: the inputs
+// that complete a changed statement; for a module unit the module evaluations both sides observed in full, `of` naming
+// them: no floor reads them), or says in words why it has none (clockCuts.recorded false with why; completingWhy). No
+// verdict changes. A PASS-typed row draws nothing and has neither. LEAN_BREAK=same-keys: as before
+export function sameKeys(row) {
+  if (!row || row.verdict !== 'PASS-bounded' || broken('same-keys')) return row;
+  const bound = row.certificate?.lanes?.B?.bound;
+  const cc = row.clockCuts;
+  if (!cc || !Number.isFinite(cc.inputs)) {
+    const why = row['covered-by'] ? `covered by ${row['covered-by']}: its enclosing unit's run decides, this unit kept no record of its own` : !bound ? 'lane B kept no bound for this row, so no count of its clock cuts' : 'lane B kept no count of the inputs a clock cut for this row';
+    row.clockCuts = { recorded: false, why, ...(cc ?? {}) };
+  }
+  const k = row.reach?.completing;
+  if (!k) {
+    const done = row.clockCuts?.completedBoth;
+    if (row.unit === '(module)' && row.reach && Number.isFinite(done)) row.reach.completing = { min: done, drawn: row.clockCuts.ran ?? null, of: 'module evaluations both sides observed in full' };
+    else row.completingWhy = row['covered-by'] ? `covered by ${row['covered-by']}: its enclosing unit's inputs decide` : !row.reach ? 'no reach record for this row' : row.unit === '(module)' ? 'the module unit kept no count of evaluations both sides observed in full' : 'lane B kept no behaviour record of the inputs that complete the changed statements (no statement of the change was marked, or the record is off)';
+  }
+  return row;
 }
 
 // reachRule(row, { component }): a PASS-bounded row whose reach record does not cover every changed statement is ASK

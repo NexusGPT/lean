@@ -95,7 +95,7 @@ function realDecidesMore(first, second) {
   return false;
 }
 import { mapRow, componentLines, compileComponent, COMPONENT_INFIX, COMPONENT_EXTS, previewLoadsNothing } from './components.mjs'; // (lane hs-components) a component's rows on its own lines
-import { reachOf, reachRule } from './reach-row.mjs'; // (lane hs-reach-honest) the changed statements a bounded PASS reached
+import { reachOf, reachRule, sameKeys } from './reach-row.mjs'; // (lane hs-reach-honest) the changed statements a bounded PASS reached
 import path from 'node:path';
 import os from 'node:os';
 import v8 from 'node:v8';
@@ -1352,6 +1352,7 @@ async function prReportRun(opts) {
     const reach = !intakeRow(r) && reachOf(r, c ? (side, line) => (c[side === 'parent' ? 'old' : 'new'] ? componentLines(c[side === 'parent' ? 'old' : 'new'], line, line)[0] : line) : null); // (lane hs-reach-honest) the changed statements lane B's inputs reached, on the row (design/hs-reach-honest.md)
     if (reach) { r.reach = reach; reachRule(r, { component: !!c }); } // a bounded PASS that did not reach the whole change is ASK, components' rows as any
     else if (!intakeRow(r) && r.verdict === 'PASS-bounded') reachRule(r, { component: !!c }); // (lane m-reach-reach-agree) a bounded PASS with no reach record: lean asks (reach-row.mjs reachRule)
+    sameKeys(r); // (design/same-keys.md) every bounded PASS says its clock cuts and its K, or why it has none
   }
   rows.refusalsFile = writeRefusals(rows, dir, { repo: path.resolve(opts.repo) });
   atomicJSON(path.join(dir, 'report.json'), reportJSON(rows));

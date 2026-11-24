@@ -1,0 +1,10 @@
+{
+  "why": "(lane m-catch-deleted-change, design/same-keys.md) every row with a bounded PASS says what it rests on: its clock cuts (clockCuts, zero counts when nothing was cut) and its K (reach.completing), or says in words why it has none. `(module)` is a module unit: its bounded PASS names the module evaluations both sides observed in full as its K (`of` says so) and its clockCuts; `common` is a named unit: K from the behaviour record. No verdict changes (tests/same-keys.mjs reads the keys; LEAN_BREAK=same-keys: the module unit has no K, as before).",
+  "prOnly": true,
+  "pr": {
+    "rows": [
+      { "file": "index.ts", "unit": "(module)", "verdict": "PASS-bounded" },
+      { "file": "index.ts", "unit": "common", "verdict": "PASS-bounded" }
+    ]
+  }
+}
