@@ -3,6 +3,6 @@
  "candidateOnly": [
   { "file": "candidate.ts", "unit": "QuotaController.update", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "const self = new QuotaController(input_ctor0);", "statements": { "missed": [] }, "receiver": { "kind": "constructed" }, "check": { "failed": 0, "world": 0 } }] },
   { "file": "candidate.ts", "unit": "Notice.describe", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "const input_ctor1 = {};", "statements": { "missed": [] }, "receiver": { "kind": "constructed" }, "check": { "failed": 0, "world": 0 } }] },
-  { "file": "candidate.ts", "unit": "Notice.constructor", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "toThrow(\"a notice needs a kind\")", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } }, { "kind": "new:proposed-test", "text": "const self = new Notice(" }], "absent": [] }
+  { "file": "candidate.ts", "unit": "Notice.constructor", "verdict": "NEW", "records": [{ "kind": "new:proposed-test", "dialect": "vitest", "text": "toThrow(new Error(\"a notice needs a kind\"))", "statements": { "missed": [] }, "check": { "failed": 0, "world": 0 } }, { "kind": "new:proposed-test", "text": "const self = new Notice(" }], "absent": [] }
  ]
 }

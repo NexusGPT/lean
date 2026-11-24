@@ -2441,7 +2441,12 @@ const engineError = (e) => !broken('new-test-world-stubs') && !!e && typeof e ==
 function thrownMatcher(err, c = null) {
   if (c?.thrownMade?.expr) return { expect: c.thrownMade.expr, assert: c.thrownMade.expr }; // (lane hs-thrown-class) the mocked class the unit constructed and threw
   if (engineError(err)) { const cls = ERRORS.has(err.$error) ? err.$error : null; return { expect: cls ?? '', assert: cls ?? 'Error' }; }
-  const m = stringSource(errorText(err)); return { expect: m, assert: `{ message: ${m} }` };
+  const m = stringSource(errorText(err));
+  // (design/written-kills.md) the whole message, under the expect dialects as under node:assert: an error of the thrown class
+  // (Error where lean holds no builtin class of it) whose message the runners compare whole; a string matcher is a part of
+  // the message and passes against a changed one. LEAN_BREAK=whole-message: the string, as before
+  if (!broken('whole-message')) { const cls = err && typeof err === 'object' && ERRORS.has(err.$error) ? err.$error : 'Error'; return { expect: `new ${cls}(${m})`, assert: `{ message: ${m} }` }; }
+  return { expect: m, assert: `{ message: ${m} }` };
 }
 // the lines of one handed case, in the dialect; throws `refuse(why)` when the case is one the test cannot restate
 export function handedBody(c, { binding, dialect, isAsync, handedParams = null, defs = {}, nullable = false, paramNames = [], typed = false, stubbed = false, member = null, classBinding = null }) {
@@ -2861,7 +2866,10 @@ function mutantsOf(kills, searched = null) {
   if (kills.error) return { error: kills.error };
   const kinds = {};
   for (const m of kills.planted) { const e = (kinds[m.kind] ??= { planted: 0, killed: 0 }); e.planted++; if (m.killer !== null) e.killed++; }
-  return { planted: kills.planted.length, killed: kills.planted.filter((m) => m.killer !== null).length, kinds, typechecked: false, ...(kills.budget ? { budget: kills.budget } : {}), ...(searched ? { searched } : {}), sites: kills.planted.map((m) => ({ kind: m.kind, lines: m.lines, was: m.was, ...(m.killer !== null ? { killer: m.killer, how: m.how } : {}), ...(m.load ? { load: m.load } : {}) })) };
+  const killedN = kills.planted.filter((m) => m.killer !== null).length;
+  // (design/written-kills.md) why nothing was killed: no site, the budget, or every planted change survived. LEAN_BREAK=written-none
+  const none = broken('written-none') ? null : !kills.planted.length ? (kills.budget ? 'budget' : 'no site') : killedN === 0 ? 'survived' : null;
+  return { planted: kills.planted.length, killed: killedN, ...(none ? { none } : {}), kinds, typechecked: false, ...(kills.budget ? { budget: kills.budget } : {}), ...(searched ? { searched } : {}), sites: kills.planted.map((m) => ({ kind: m.kind, lines: m.lines, was: m.was, ...(m.killer !== null ? { killer: m.killer, how: m.how } : {}), ...(m.load ? { load: m.load } : {}) })) };
 }
 
 // (lane w9al) the specifiers the candidate's file imports, each with the names it imports from it (a package mock holds them all)
@@ -4194,6 +4202,25 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
         break;
       }
       if (!record.throughReader && tries.length) record.throughReader = { reader: null, tried: tries.slice(0, 4) };
+    }
+    // (lane m-hard-survivors-written-kills, design/written-kills.md) a kill is the written text failing: the final text runs
+    // under lean's runner model against each planted change (checkOf `against`, as the literal route runs a case's text),
+    // within the mutant loop's bound; `confirmed` counts the changes the text fails on, each site says so (true, false, or
+    // the run's stop), and `confirmStop` names the bound when it cut the runs. lean's own count (`killed`) stays beside it.
+    // LEAN_BREAK=written-kills: no confirming run, as before
+    if (!broken('written-kills') && checking && record.mutants && Array.isArray(kills?.planted) && kills.planted.length && Array.isArray(record.mutants.sites)) {
+      let confirmed = 0, ran = 0, stop = null; const per = [];
+      for (const m of kills.planted) {
+        if (!m.virtual) { per.push('no text'); continue; }
+        if (!stop && kills.clock?.over?.()) stop = `the mutant loop's bound: ${ran} of ${kills.planted.length} changes run against the text`;
+        if (stop) { per.push('not run'); continue; }
+        let r; try { r = await timedStage('confirm', () => checkOf({ ...built, text: record.text }, { against: m.virtual })); } catch (e) { per.push(`the text could not be run: ${String(e?.message ?? e).slice(0, 80)}`); continue; }
+        ran++;
+        if (!r.s.selected) { per.push('the text selected nothing against the change'); continue; }
+        const failed = r.s.passed < r.s.selected; if (failed) confirmed++; per.push(failed);
+      }
+      const { none: _was, ...kept0 } = record.mutants; // (design/written-kills.md) the text's count decides `none` where it ran: survived when it confirmed none
+      record.mutants = { ...(broken('written-none') ? record.mutants : kept0), confirmed, ...(!broken('written-none') && ran > 0 ? (confirmed === 0 ? { none: 'survived' } : {}) : _was ? { none: _was } : {}), ...(stop ? { confirmStop: stop } : {}), sites: record.mutants.sites.map((s, i) => ({ ...s, confirmed: per[i] ?? 'not run' })) };
     }
     return record;
   }

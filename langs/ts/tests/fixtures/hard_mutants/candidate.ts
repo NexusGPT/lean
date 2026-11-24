@@ -98,3 +98,21 @@ export function stack(xs: number[]): number[] {
   out.push(xs.length);
   return out;
 }
+
+// answer-dropped, collaborator-argument (design/written-kills.md): a pass-through to a handed collaborator
+export interface Rec { id: string; size: number }
+export interface Repo { read(id: string): Rec; save(id: string): Promise<number> }
+export function fetchRec(repo: Repo, id: string): Rec {
+  return repo.read(id);
+}
+
+// dropped-await: an await whose value is read
+export async function saved(repo: Repo, id: string): Promise<number> {
+  const n = await repo.save(id);
+  return n + 1;
+}
+
+// collection-element: a built map's entry
+export function byName(names: string[]): Map<string, number> {
+  return new Map(names.map((name) => [name, name.length] as [string, number]));
+}

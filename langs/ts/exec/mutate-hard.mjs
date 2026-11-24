@@ -19,13 +19,29 @@
 //                       binding: number n -> n + 1, true <-> false, string s -> s + "x"
 //   swapped-effects     two adjacent effect statements (call, await, write) of one block that name a common identifier
 //                       are swapped
+// (lane m-hard-survivors-written-kills, design/written-kills.md) where the kinds above plant nothing, a pass-through or a
+// construction:
+//   answer-dropped      a returned call on a member of an object (what a collaborator answers), awaited or not, keeps its
+//                       call and returns undefined in place of its answer: `return (<call>, undefined as any)`. Equivalent
+//                       when the answer is undefined on every input (a collaborator answering nothing)
+//   collaborator-argument  an argument of a call on a member of an object, of a string, number or boolean type and no
+//                       literal (the literal kinds plant those): + "x", + 1, negated. Equivalent when the callee ignores it
+//                       and nothing reads the call's arguments
+//   dropped-await       `await <call>` becomes `(<call> as any)` (the promise, typed as before), except where it is equivalent: a returned await outside a try
+//                       block (an async function's return adopts the promise), the same bound to a name the next statement
+//                       returns and nothing else reads (`const x = await f(); return x;`), and an await statement whose value
+//                       nothing reads (dropped-effect plants the statement)
+//   collection-element  in an array literal (a built list or a map's entry), the first element, and the second of a
+//                       two-element entry, of a string, number or boolean type changed: + "x", + 1, negated; a first element
+//                       of another type swapped with the second when their texts differ. Equivalent when no input builds an
+//                       element (an empty input), which is a gap of the inputs, not of the change
 // Every site is {kind, start, end, text, was, lines}: `was` is the file's text in [start, end), the mutant is
 // text.slice(0, start) + text + text.slice(end), `lines` the first and last line of [start, end) (1-based, by \n).
 // LEAN_BREAK=hard-kind:<kind> (comma-separated with others) lists no site of that kind: the fixture test's red check.
 import { ts } from '../common.mjs';
 
 const K = ts.SyntaxKind;
-export const HARD_KINDS = ['callback-effect', 'effect-after-exit', 'dropped-cleanup', 'deep-boundary', 'loop-bound', 'option-variant', 'numeric-conversion', 'changed-default', 'swapped-effects'];
+export const HARD_KINDS = ['callback-effect', 'effect-after-exit', 'dropped-cleanup', 'deep-boundary', 'loop-bound', 'option-variant', 'numeric-conversion', 'changed-default', 'swapped-effects', 'answer-dropped', 'collaborator-argument', 'dropped-await', 'collection-element'];
 export const DEEP_LINES = 15, LONG_LINES = 25;
 const REL = { [K.LessThanToken]: '<=', [K.LessThanEqualsToken]: '<', [K.GreaterThanToken]: '>=', [K.GreaterThanEqualsToken]: '>' };
 const isAssign = (k) => k === K.EqualsToken || (k >= K.FirstCompoundAssignment && k <= K.LastCompoundAssignment);
@@ -167,7 +183,44 @@ export function hardSites(sf, checker, u) {
     ts.forEachChild(n, walk);
   };
   walk(u.body);
+  // (design/written-kills.md) the pass-through and construction kinds: their own list after every site above, so the
+  // sites of the kinds before them keep their indices
+  const late = [];
+  const putLate = (kind, start, end, rep) => { if (!off.has(kind)) late.push({ kind, start, end, text: rep, was: text.slice(start, end) }); };
+  const primitive = (e) => { const t = checker.getTypeAtLocation(e); const ms = t.isUnion() ? t.types : [t]; const kinds = new Set(ms.map((m) => (m.flags & ts.TypeFlags.StringLike ? 's' : m.flags & ts.TypeFlags.NumberLike ? 'n' : m.flags & ts.TypeFlags.BooleanLike ? 'b' : 'o'))); return kinds.size === 1 && !kinds.has('o') ? [...kinds][0] : null; };
+  const changed = (e) => { const k = primitive(e), x = e.getText(sf); return k === 's' ? `(${x}) + "x"` : k === 'n' ? `(${x}) + 1` : k === 'b' ? `!(${x})` : null; };
+  const literal = (e) => ts.isStringLiteral(e) || ts.isNumericLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e) || e.kind === K.TrueKeyword || e.kind === K.FalseKeyword || (ts.isPrefixUnaryExpression(e) && ts.isNumericLiteral(e.operand));
+  const memberCall = (e) => { e = ts.skipParentheses(e); if (ts.isAwaitExpression(e)) e = ts.skipParentheses(e.expression); return ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && !(ts.isIdentifier(e.expression.expression) && ['Math', 'JSON', 'Object', 'Array', 'Number', 'String', 'Promise', 'console'].includes(e.expression.expression.text)) ? e : null; };
+  const inTry = (n) => { for (let p = n.parent; p && !isFn(p); p = p.parent) if (ts.isBlock(p) && ts.isTryStatement(p.parent) && p.parent.tryBlock === p) return true; return false; };
+  const answer = (expr) => { if (expr && memberCall(expr)) putLate('answer-dropped', expr.getStart(sf), expr.getEnd(), `(${expr.getText(sf)}, undefined as any)`); };
+  if (u.body && !ts.isBlock(u.body)) answer(u.body);
+  const walkLate = (n) => {
+    if (ts.isTypeNode(n) || ts.isDecorator(n)) return;
+    if (ts.isReturnStatement(n) && n.expression && enclosingFn(n) === u.fn) answer(n.expression);
+    if (ts.isCallExpression(n) && memberCall(n) === n) for (const a of n.arguments) { if (ts.isSpreadElement(a) || literal(ts.skipParentheses(a)) || inType(a)) continue; const r = changed(a); if (r) putLate('collaborator-argument', a.getStart(sf), a.getEnd(), r); }
+    if (ts.isAwaitExpression(n) && ts.isCallExpression(ts.skipParentheses(n.expression))) {
+      const p = n.parent, returned = ts.isReturnStatement(p) || (ts.isArrowFunction(p) && p.body === n);
+      const statement = ts.isExpressionStatement(p);
+      // (design/written-kills.md, the lead's word of 24 Nov) `const x = await f(); return x;`: the value read only by the next
+      // statement's return, nothing between, outside a try: a returned await by another name, equivalent
+      const boundThenReturned = (() => { if (!ts.isVariableDeclaration(p) || p.initializer !== n || !ts.isIdentifier(p.name) || inTry(n)) return false; const list = p.parent, st = list?.parent; if (!list || !ts.isVariableDeclarationList(list) || list.declarations.length !== 1 || !st || !ts.isVariableStatement(st) || !ts.isBlock(st.parent)) return false; const ss = st.parent.statements, i = ss.indexOf(st), next = ss[i + 1]; if (!next || !ts.isReturnStatement(next) || !next.expression || !ts.isIdentifier(ts.skipParentheses(next.expression)) || ts.skipParentheses(next.expression).text !== p.name.text) return false; let uses = 0; const name = p.name.text, count = (x) => { if (ts.isIdentifier(x) && x.text === name && x !== p.name) uses++; ts.forEachChild(x, count); }; count(st.parent); return uses === 1; })();
+      if (!(returned && !inTry(n)) && !statement && !boundThenReturned) putLate('dropped-await', n.getStart(sf), n.getEnd(), `(${n.expression.getText(sf)} as any)`);
+    }
+    if (ts.isArrayLiteralExpression(n) && !inType(n) && n.elements.length) {
+      const [a, b] = n.elements;
+      if (!ts.isSpreadElement(a) && !ts.isOmittedExpression(a)) {
+        const r = changed(a);
+        if (r) putLate('collection-element', a.getStart(sf), a.getEnd(), r);
+        else if (b && !ts.isSpreadElement(b) && !ts.isOmittedExpression(b) && a.getText(sf) !== b.getText(sf)) putLate('collection-element', a.getStart(sf), b.getEnd(), `${b.getText(sf)}, ${a.getText(sf)}`);
+      }
+      if (n.elements.length === 2 && b && !ts.isSpreadElement(b) && !ts.isOmittedExpression(b)) { const r = changed(b); if (r) putLate('collection-element', b.getStart(sf), b.getEnd(), r); }
+    }
+    ts.forEachChild(n, walkLate);
+  };
+  if (u.body) walkLate(u.body);
   out.sort((a, b) => a.start - b.start || a.end - b.end || HARD_KINDS.indexOf(a.kind) - HARD_KINDS.indexOf(b.kind));
+  late.sort((a, b) => a.start - b.start || a.end - b.end || HARD_KINDS.indexOf(a.kind) - HARD_KINDS.indexOf(b.kind));
+  out.push(...late);
   for (const s of out) s.lines = [lineOf(s.start), lineOf(s.end)];
   return out;
 }
