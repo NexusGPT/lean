@@ -1432,7 +1432,7 @@ export function openEscapes(env) { escapesOf(env).window = { seen: new Set(), or
 // (m-hard-ask, design/handed-out.md) a function the unit handed out that holds a changed line (the loader's mark): noted
 // while a window is open; at the window's close each noted function no rendering numbered is numbered after the rendered
 // ones, so it is driven with them, its entry marked handedOut. LEAN_BREAK=handed-out-drive: not noted
-export function noteHanded(fn) { if (typeof fn === 'function' && windowEnv?.escapes?.window && !broken('handed-out-drive')) (windowEnv.handedPending ??= []).push(fn); return fn; }
+export function noteHanded(fn, meta = null) { if (typeof fn === 'function' && windowEnv?.escapes?.window && !broken('handed-out-drive')) { (windowEnv.handedPending ??= []).push(fn); if (meta) (windowEnv.handedMeta ??= new WeakMap()).set(fn, meta); } return fn; } // meta: the function's lines and file (the loader's mark)
 export function closeEscapes(env) {
   const reg = escapesOf(env); const w = reg.window;
   if (w && env.handedPending?.length) { for (const fn of env.handedPending) { if (reg.ids.has(fn)) continue; const k = reg.list.length; reg.ids.set(fn, k); reg.list.push({ fn, driven: false, handedOut: true }); w.seen.add(k); w.order.push(k); } env.handedPending = []; }

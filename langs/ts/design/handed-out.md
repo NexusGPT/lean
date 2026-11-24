@@ -31,8 +31,18 @@ difference hidden by the line's reading. The stand-ins were rewritten with the c
   - A noted function no rendering numbers by the window's close is numbered after the rendered ones and driven with them
     (fake.mjs noteHanded, closeEscapes; its entry `handedOut`).
   - A function rendered, or called by the run, keeps today's path.
-  - NOT HELD: the rule asks "no draw completed that line". The drive is made whenever no rendering numbered the function,
-    even when program code called it during the run. Such a drive is one more call; it decides nothing a first call did not.
+  - ONLY WHEN NO INPUT OF THE RUN COMPLETED ITS CHANGED LINE (the lead's rule of 24 Nov). The mark hands the function's
+    lines and file. At the window's close, the run's statement record decides: the changed statements' probes in those
+    lines (search.mjs reachTable, through run.mjs probes) read in this input's hits (env.siteState.hits).
+    - Completed: run by the program, NO drive, counted ("K handed-out function(s) run by the program, not driven").
+      An extra call with drawn arguments of a function the program ran could show a difference on an argument the
+      program never passes.
+    - No record (no probes for the file, or no hits in that run, as in an environment program's step): no drive,
+      counted ("... with no statement record, not driven"). What would give the record there: the step's own hits set,
+      as the draws set it per input.
+    - Pair handed_out_program_called: the unit calls the stored callback itself with 1, and the sides differ only for 5.
+      On 34bf5438ef: WITNESS. Now: PASS-bounded, the function run by the program. LEAN_BREAK=handed-out-ran: as at
+      34bf5438ef.
 - HOW: after the unit's call returned (the window's close), on both sides, the same draws.
   - Arguments come from the function's OWN declared parameters (spec.mjs handedParams(HANDED_OWN, fn): the unit's one
     expression of that function).

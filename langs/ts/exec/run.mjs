@@ -582,7 +582,7 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
   if (handedLines?.size) { const lineOf = (p) => sf.getLineAndCharacterOfPosition(p).line + 1; const walk = (n, inFn) => { if ((ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && inFn && !calledNow(n) && !callbackAt.has(n.pos) && toProgram(n)) { const a = lineOf(n.getStart(sf)), b = lineOf(n.end); for (const L of handedLines) if (L >= a && L <= b) { handedAt.add(n.pos); break; } } ts.forEachChild(n, (c) => walk(c, inFn || (ts.isFunctionLike(n) && !!n.body))); }; walk(sf, false); }
   const handedMarks = context => {
     const f = context.factory;
-    const visit = n => { const value = ts.visitEachChild(n, visit, context); return handedAt.has(n.pos) && (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) ? f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(callbackName), 'handed'), undefined, [value]) : value; };
+    const visit = n => { const value = ts.visitEachChild(n, visit, context); return handedAt.has(n.pos) && (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) ? f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(callbackName), 'handed'), undefined, [value, f.createNumericLiteral(sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1), f.createNumericLiteral(sf.getLineAndCharacterOfPosition(n.end).line + 1), f.createStringLiteral(abs)]) : value; };
     return tree => ts.visitNode(tree, visit);
   };
   const callbackMarks = context => {
@@ -1712,7 +1712,7 @@ export function sandbox(env, root) {
     const callbacks = {
       units: new Map(compiled.callbacks.map(u => [u.name, { inBody: u.inBody, instances: [] }])),
       capture(name, fn) { callbacks.units.get(name).instances.push(fn); return fn; },
-      handed(fn) { return noteHanded(fn); }, // (m-hard-ask, design/handed-out.md) a nested function holding a changed line
+      handed(fn, a, b, file) { return noteHanded(fn, { a, b, file }); }, // (m-hard-ask, design/handed-out.md) a nested function holding a changed line
     };
     let evaluated; const opsFrom = env.worldOpCount ?? 0; // (lane m-merge-lean) the calls into lean's world the evaluation makes before a throw
     try { evaluated = wrapper.call(mod.exports, mod.exports, req, mod, nameOf(abs), path.dirname(nameOf(abs)), env.siteState, callbacks, g); } // g: the global object, which the emit's prologue reads an intrinsic the file shadows from (intrinsicPrologue)
@@ -1980,7 +1980,7 @@ async function withTimeout(p, ms) {
 
 // (m-hard-ask, design/handed-out.md) the changed lines of each side's file, by its path, for the loader's handed-out marks
 const handedOutLines = new Map();
-const handedDriven = { drives: 0, fns: new Set(), notMade: 0 }; // (m-hard-ask) the drives of handed-out functions in this run, both sides
+const handedDriven = { drives: 0, fns: new Set(), notMade: 0, ranByProgram: 0, noRecord: 0 }; // (m-hard-ask) the drives of handed-out functions in this run, both sides
 // ----- escaped functions, driven (design/callbacks.md) -----
 // Every function of the unit first rendered inside an observation window (fake.mjs openEscapes: a request's argument at
 // any depth, a field it set, the value it returned or threw, a prop of its tree, a cleanup, a `.catch` handler) is
@@ -2139,6 +2139,9 @@ async function driveQueue(env, ms, queue, out, spent) {
     if (!entry || entry.driven) continue; // driven in an earlier window of this side (a program's earlier command): once per function object
     entry.driven = true;
     if (spent >= MAX_DRIVES || depth >= DRIVE_DEPTH) { out.push({ $fn: `#${k}`, undriven: spent >= MAX_DRIVES ? `drive budget spent (${MAX_DRIVES} drives in one observation)` : `drive depth (a function handed out by ${DRIVE_DEPTH} nested drives)` }); continue; }
+    // (the lead's rule of 24 Nov) only when no input of this run completed its changed line: the changed statements' probes
+    // in its lines, read in this input's hits; completed: run by the program, no drive; no record: no drive
+    if (entry.handedOut && !broken('handed-out-ran')) { const m = env.handedMeta?.get(entry.fn), p = m ? probes?.get(m.file) : null, hits = env.siteState?.hits; const keys = p?.reach ? p.reach.filter((r) => r.line >= m.a && r.line <= m.b && r.changedOwn?.length).map((r) => p.keys.r[r.id]) : []; if (!keys.length || !hits) { handedDriven.noRecord++; continue; } if (keys.some((k2) => hits.has(k2))) { handedDriven.ranByProgram++; continue; } }
     if (entry.handedOut && !(env.handedOwn && env.handedOwn(entry.fn))) { handedDriven.notMade++; continue; } // (m-hard-ask, design/handed-out.md) not typed in this run: no drive, so no argument outside its declared type; counted, never an undecided drive
     spent++; openEscapes(env);
     const rec = await driveOne(env, entry.fn, k, ms, !!entry.handedOut);
@@ -3706,7 +3709,7 @@ async function runPairOnce(opts) {
   }
   if (unitTrace) { const pl = sPlan ?? wPlan; unitTrace.statements = new Set(pl?.statements ?? []); unitTrace.targets = new Set((pl?.targets ?? []).filter((t) => !unitTrace.statements.has(t))); unitTrace.seen = new Set(); unitTrace.shapes = new Set(); tracePhase('plan done'); }
   // (m-hard-ask, design/handed-out.md) the changed lines of each side for the loader's handed-out marks (set per run)
-  handedOutLines.clear(); handedDriven.drives = 0; handedDriven.fns.clear(); handedDriven.notMade = 0; if (!broken('handed-out-drive')) { try { const ch = sPlan?.changedLines ?? changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')); handedOutLines.set(path.resolve(parent), new Set(ch.parent)); handedOutLines.set(path.resolve(candidate), new Set(ch.candidate)); } catch { /* no lines: no marks */ } }
+  handedOutLines.clear(); handedDriven.drives = 0; handedDriven.fns.clear(); handedDriven.notMade = 0; handedDriven.ranByProgram = 0; handedDriven.noRecord = 0; if (!broken('handed-out-drive')) { try { const ch = sPlan?.changedLines ?? changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')); handedOutLines.set(path.resolve(parent), new Set(ch.parent)); handedOutLines.set(path.resolve(candidate), new Set(ch.candidate)); } catch { /* no lines: no marks */ } }
   // (lane w9bf, exec/drives.mjs) a changed line inside a function the unit hands out: the odd inputs run with no seeded fault
   const handedChange = (() => { try { const tP = fs.readFileSync(parent, 'utf8'), tC = fs.readFileSync(candidate, 'utf8'); const ch = sPlan?.changedLines ?? changedLines(tP, tC); const sf = (f, t) => ts.createSourceFile(f, t, ts.ScriptTarget.Latest, true, /x$/.test(f) ? ts.ScriptKind.TSX : ts.ScriptKind.TS); return changeInHanded(sf(parent, tP), unit, ch.parent) || changeInHanded(sf(candidate, tC), unit, ch.candidate); } catch { return false; } })();
   const worldStarts = []; // per input that ran on both sides: its draw, the world answers it consumed, whether the change infected it (the world search's start)
@@ -4781,7 +4784,7 @@ async function runPairOnce(opts) {
     const s = bound.budgetSkipped;
     return { verdict: 'ASK', unit, reason: `compared on ${s.compared} of ${s.drawn} inputs, under the floor of ${comparedFloorOf(s.drawn)}: ${s.inputs} skipped: both sides stopped at lean's budget: ${Object.keys(s.byStop).join(', ')}`, bound };
   }
-  const handedWords = handedDriven.drives && !broken('handed-out-drive') ? `lean drove ${handedDriven.fns.size} function(s) the unit handed out and the run never called, ${handedDriven.drives} drive(s) on the two sides${handedDriven.notMade ? `; ${handedDriven.notMade} not driven: their own declaration is not read in that run` : ''}` : null; // (m-hard-ask, design/handed-out.md)
+  const handedWords = broken('handed-out-drive') ? null : [handedDriven.drives ? `lean drove ${handedDriven.fns.size} function(s) the unit handed out and the run never called, ${handedDriven.drives} drive(s) on the two sides` : null, handedDriven.notMade ? `${handedDriven.notMade} handed-out function(s) not driven: their own declaration is not read in that run` : null, handedDriven.ranByProgram ? `${handedDriven.ranByProgram} handed-out function(s) run by the program, not driven` : null, handedDriven.noRecord ? `${handedDriven.noRecord} handed-out function(s) with no statement record, not driven` : null].filter(Boolean).join('; ') || null; // (m-hard-ask, design/handed-out.md)
   const passReason = [agreement, sameWords, skippedWords, handedWords].filter(Boolean).join('; ') || null; // (m-hard-ask) the floor's words and the handed-out drives' words
   return { verdict: 'PASS-bounded', unit, ...(passReason ? { reason: passReason } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
 }

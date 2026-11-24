@@ -9,6 +9,8 @@
 //   5. handed_out_same (a refactor in the stored callback): PASS-bounded, its words naming the drives of the handed-out function
 //   6. handed_out_guarded (the changed line behind a guard no number passes): PASS-bounded, "no input completes line 5" and the
 //      drives named; never a WITNESS (no drive outside the declared type)
+//   7. handed_out_program_called (the unit itself calls the stored callback with 1; the sides differ only for 5): no drive,
+//      PASS-bounded, its words saying the function was run by the program (the lead's rule of 24 Nov)
 // `node tests/handed-out.mjs` passes; `--break` (LEAN_BREAK=handed-out-drive) must fail.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url)), ts = path.resolve(here, '..');
@@ -33,6 +35,8 @@ const DRIVEN = /lean drove \d+ function\(s\) the unit handed out and the run nev
   check(r?.verdict === 'PASS-bounded' && DRIVEN.test(r?.reason ?? '') && !/no input completes/.test(r?.reason ?? ''), `5. same: ${r?.verdict}; ${String(r?.reason ?? '').slice(-160)}`); }
 { const r = run('handed_out_guarded', 'register');
   check(r?.verdict === 'PASS-bounded' && /no input completes line 5/.test(r?.reason ?? '') && DRIVEN.test(r?.reason ?? ''), `6. guarded: ${r?.verdict}; ${String(r?.reason ?? '').slice(-160)}`); }
+{ const r = run('handed_out_program_called', 'register');
+  check(r?.verdict === 'PASS-bounded' && /run by the program/.test(r?.reason ?? '') && via(r).length === 0, `7. program called: ${r?.verdict}; ${String(r?.reason ?? '').slice(-160)}`); }
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(bad ? `handed-out: ${bad} of ${n} check(s) failed` : `handed-out: ${n} checks pass`);
 process.exit(bad ? 1 : 0);

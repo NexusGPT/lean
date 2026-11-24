@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/handed-out.md, the lead's rule of 24 Nov) the unit stores its callback and calls it itself with 1; the sides differ only for 5. The program ran the changed line on every input, so lean makes no drive of it: PASS-bounded, its words naming the function as run by the program. On 34bf5438ef lean drove it on drawn arguments (5 among them): a WITNESS no caller reaches.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "register": "PASS-bounded"
+ }
+}
