@@ -10,7 +10,7 @@
     {
      "kind": "new:proposed-test",
      "dialect": "vitest",
-     "text": "ran out\");",
+     "text": "ran out\"));",
      "statements": {
       "missed": [],
       "unreached": []

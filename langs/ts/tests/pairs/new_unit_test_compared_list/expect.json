@@ -13,8 +13,8 @@
       "unreached": []
      },
      "mutants": {
-      "planted": 17,
-      "killed": 17
+      "planted": 21,
+      "killed": 21
      },
      "check": {
       "failed": 0,
