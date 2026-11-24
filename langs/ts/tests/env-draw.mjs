@@ -86,6 +86,7 @@ for (const [name, env, value] of [['env_draw_present', 'SECRET_KEY', 'drawn'], [
     if (FORMS[form].only === 'new') continue;
     const c = rowOf(form, 'changed', true);
     const crec = c.row?.certificate?.lanes?.B?.record?.envDrawn ?? null;
+    if (crec) { const kept = recordOf(c.row, 'env-drawn'); ok(!!kept && JSON.stringify(kept.draws) === JSON.stringify(crec.draws) && /drawn by lean/.test(kept.claim ?? '') && !!kept.sources, `pr changed ${form}: the row's key records (the one key the checker in use keeps) holds the env-drawn entry with the draws, the sources and the claim (got ${JSON.stringify(kept)?.slice(0, 200)})`); }
     if (form === 'number-above-bound') ok(c.row?.verdict === 'PASS-bounded' && c.row?.coverage === 'failed:env-drawn-pass' && crec?.draws?.APP_LIMIT === '1' && JSON.stringify(crec?.loadedUnder?.APP_LIMIT) === '["1"]', `pr changed ${form}: a bounded pass under a drawn value that never reaches the bound the code tests: coverage failed:env-drawn-pass, the record names the values loaded under (got ${c.text} ${JSON.stringify(crec?.loadedUnder ?? null)})`);
     else if (name && !['helper-other-module', 'parse-address'].includes(form)) {
       ok(c.row?.verdict === 'WITNESS' && names.every((x) => new RegExp(`environment values? drawn by lean: .*${x}=`).test(c.row?.reason ?? '')), `pr changed ${form}: WITNESS and the row says lean drew ${names.join(' and ')} (got ${c.text})`);
