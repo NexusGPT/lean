@@ -107,6 +107,18 @@
    "tool": "c8/istanbul/lcov",
    "name": "exec/environment.mjs COMMAND_WRAPPERS",
    "reason": "command-wrappers (m-hard-ask, design/command-wrappers.md): the counted table of wrappers a test script puts before the runner's command word (a coverage wrapper, an environment setter), read through so the setting before them is the runner's; a word in no row is not read through"
+  },
+  {
+   "kind": "constants",
+   "tool": "babel/ts-node/tsx",
+   "name": "exec/env-draw.mjs EXTS",
+   "reason": "env-draw: the file extensions a relative import resolves to when the texts the forms are read from are collected (as exec/import-bind.mjs EXTS): '.tsx' and '.jsx' are file kinds, no tool"
+  },
+  {
+   "kind": "constants",
+   "tool": "react",
+   "name": "exec/env-draw.mjs EXTS",
+   "reason": "env-draw: the file extensions a relative import resolves to when the texts the forms are read from are collected (as exec/import-bind.mjs EXTS): '.tsx' and '.jsx' are file kinds, no tool"
   }
  ]
 }
