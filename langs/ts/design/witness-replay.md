@@ -94,3 +94,33 @@ writes a binding the second reads. It also checks the clock and random cases ins
   (reading '0')` with no place, so its cause could not be read.
 - The judge answers a witness with no input `cannot be replayed: the witness holds no input`; it threw before.
 - Switches replay-threw-frames and replay-no-input; tests/replay-throw.mjs.
+
+## A difference that holds at one place (the lead, 24 Nov)
+Before, a replay answered `repeats` only when the fresh run gave both recorded results and the run with the clock and
+the random source moved differed in the same fields with the same whole values. Two kinds of real differences answered
+`does not repeat`:
+- a result that carries a clock or random value beside the difference of the change (a record with a time stamp and a
+  changed total): the field's whole value moves with the clock, so the two runs "differ in another way";
+- a record whose results a fresh run does not give again (it was made in another state of the run that found it),
+  while two fresh runs differ in one same way.
+Counted on the stored rows of the full run that were replayed: 165 rows answer `does not repeat`; 57 of them (in 55
+files) because the fresh run gives other results than the record, 8 because the moved run differs in another field.
+
+Now the judge reads the PLACES of a difference (exec/replay-judge.mjs stablePlaces): a place is a path of keys into the
+two results where the two sides differ (a leaf, a key one side lacks, two values of another kind). When the whole
+judgement does not hold, a place where BOTH fresh runs (as recorded, then with the clock and the random source moved)
+give the same pair of values is a difference of the change: `repeats`, judged `stable places`, with
+- `stable`: the places (at most 8), each with both values as text; `stablePlaces`, `movedPlaces`: their counts;
+- `rerecorded`: the fresh run's two results, when the record was not given again. The caller shows those, never the
+  record: the record is not what the two versions give.
+No such place: the old answers, word for word. A pair of values that moves with the clock or the random source is never
+counted, so a difference the clock or the random source alone makes still answers `does not repeat`. Two records with
+the same keys in another order differ at no place. The standard is the one of the whole judgement: two runs.
+- A chance or clock call only ONE side makes (the lead's ruling of 24 Nov): the call is a place of the trace
+  (`{op, path, args}`: no value, no site, so a line that moved changes nothing there) and both fresh runs hold it:
+  `repeats`. The value the call made moves and is never counted. Both sides get one stream in a replay, so two sides
+  that make the same calls never differ at a place of the trace; a difference in chance-made values alone still answers
+  `does not repeat` (tests/witness-replay-chance.mjs value-only). Math.random is not on the trace: a difference it
+  alone makes answers `does not repeat`. Before the ruling these pairs answered `does not repeat`: tests/witness-replay.mjs
+  clock, tests/witness-replay-chance.mjs uuid, bytes and values, tests/witness-replay-batch.mjs the clock item, tests/witness-replay-module.mjs clock.
+- Switch replay-stable-paths; tests/witness-replay-stable.mjs (and its row under the switch: red without the mechanism).

@@ -2,7 +2,9 @@
 // tests/witness-replay.mjs (design/witness-replay.md): the entry exec/replay-witness.mjs on witnesses lane B gave:
 //   known       a difference of the change (n + 1 against n + 2): repeats
 //   random      a difference made by Math.random (n against n + Math.random()): does not repeat
-//   clock       a difference made by the clock (String(n) against String(n) + Date.now()): does not repeat
+//   clock       a clock value only the new side reads (String(n) against String(n) + Date.now()): repeats at a place
+//               of the trace (the call, which holds no value); the returned value moves and is never counted
+//               (the lead's ruling of 24 Nov, design/witness-replay.md "A difference that holds at one place")
 //   search      the known witness with its input set to a search recipe: cannot be replayed (never guessed)
 //   other-args  the known witness with its arguments changed: cannot be replayed (the draw does not give them)
 //   normal      a normal run of each pair (no opts.replay) keeps its verdict: WITNESS, as lane B gives it
@@ -29,7 +31,7 @@ const replay = (d, witness) => {
 const cases = [
   ['known', ['number', 'n + 1'], ['number', 'n + 2'], 'repeats'],
   ['random', ['number', 'n'], ['number', 'n + Math.random()'], 'does not repeat'],
-  ['clock', ['string', 'String(n)'], ['string', 'String(n) + Date.now()'], 'does not repeat'],
+  ['clock', ['string', 'String(n)'], ['string', 'String(n) + Date.now()'], 'repeats'],
 ];
 let known = null, knownDir = null; const whereOnly = (w) => { const { parent, candidate, ...rest } = w; return rest; };
 for (const [name, p, c, want] of cases) {
@@ -40,6 +42,7 @@ for (const [name, p, c, want] of cases) {
   const w = res.witnesses[0]; if (name === 'known') { known = w; knownDir = d; }
   const j = replay(d, { witness: w, bound: res.bound });
   check(j?.result === want, `${name}: ${want} (${JSON.stringify(j).slice(0, 300)})`);
+  if (name === 'clock') check(j?.judged === 'stable places' && (j?.stable ?? []).length > 0 && j.stable.every((s) => String(s.path).startsWith('/trace')), `clock: the stable place is the call on the trace, never the returned value (${JSON.stringify(j?.stable ?? null).slice(0, 200)})`);
   if (name !== 'clock') { const k = replay(d, { witness: whereOnly(w), bound: res.bound }); check(k?.result === want && k?.judged !== 'both results', `where-${name}: ${want} from the recorded difference alone (${JSON.stringify(k).slice(0, 300)})`); }
 }
 if (known) {

@@ -13,6 +13,8 @@
 // them), or `cannot be replayed` (with the reason: an input that is not a drawn one, a draw that does not give the recorded
 // arguments, a stop of the harness). It never guesses. Exit 0 repeats, 1 does not repeat, 3 cannot be replayed, 2 error.
 // The judgement is exec/replay-judge.mjs, shared with the list entry exec/replay-batch.mjs.
+// `repeats` also when the two fresh runs differ with the same pair of values at one place of the results at least
+// (replay-judge.mjs stablePlaces); a record not given again then comes back as `rerecorded` (design/witness-replay.md).
 import fs from 'node:fs';
 import path from 'node:path';
 import { startClosed } from './closed-host.mjs'; // (m-hard-ask, design/host-closed.md) the first stage: nothing heavy before the test

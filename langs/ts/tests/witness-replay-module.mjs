@@ -3,7 +3,8 @@
 // evaluation of the module, exec/run.mjs runModuleUnit), by the single entry and by the list entry:
 //   export      an exported value the change alters (1 against 2): repeats
 //   random      an export made by Math.random: does not repeat
-//   clock       an export made by Date.now: does not repeat
+//   clock       an export the new side alone makes from Date.now: repeats at a place of the trace (the load of the new
+//               side reads the clock; the value it made moves and is never counted; the lead's ruling of 24 Nov)
 //   where       the export witness as a row keeps it without its two full results (args, input, where): repeats
 //   list        the four in one list: each as alone
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
@@ -17,7 +18,7 @@ const pair = (name, p, c) => { const d = path.join(tmp, name); fs.mkdirSync(d, {
 const cases = [
   ['export', 'export const x = 1;\n', 'export const x = 2;\n', 'repeats'],
   ['random', 'export const r = 0.5;\n', 'export const r = Math.random();\n', 'does not repeat'],
-  ['clock', 'export const t = 0;\n', 'export const t = Date.now();\n', 'does not repeat'],
+  ['clock', 'export const t = 0;\n', 'export const t = Date.now();\n', 'repeats'],
 ];
 const single = (it) => { const wf = path.join(tmp, `w-${n}.json`); fs.writeFileSync(wf, JSON.stringify(it.witness)); const r = spawnSync(process.execPath, [path.join(here, '..', 'exec', 'replay-witness.mjs'), '--parent', it.parent, '--candidate', it.candidate, '--unit', MODULE_UNIT, '--witness', wf, '--no-project', '--n', '30'], { encoding: 'utf8', env: process.env, maxBuffer: 1 << 24 }); try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { error: (r.stderr || r.stdout).slice(-200) }; } };
 const items = [];
@@ -30,6 +31,7 @@ for (const [name, p, c, want] of cases) {
   const it = { parent: path.join(d, 'parent.ts'), candidate: path.join(d, 'candidate.ts'), unit: MODULE_UNIT, witness: { witness: w, bound: res.bound }, project: false, n: 30, want };
   items.push(it);
   const j = single(it); check(j?.result === want, `${name}: ${want} (${JSON.stringify(j).slice(0, 260)})`);
+  if (name === 'clock') check(j?.judged === 'stable places' && (j?.stable ?? []).length > 0 && j.stable.every((s) => String(s.path).startsWith('/trace')), `clock: the stable place is the call on the trace, never the value it made (${JSON.stringify(j?.stable ?? null).slice(0, 200)})`);
   if (name === 'export') { const { parent, candidate, ...rest } = w; const wi = { ...it, witness: { witness: rest, bound: res.bound } }; items.push(wi); const k = single(wi); check(k?.result === 'repeats' && k?.judged === 'where', `where: repeats from the recorded difference alone (${JSON.stringify(k).slice(0, 260)})`); }
 }
 const lf = path.join(tmp, 'list.jsonl'); fs.writeFileSync(lf, items.map(({ want, ...x }) => JSON.stringify(x)).join('\n') + '\n');

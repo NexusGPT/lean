@@ -4,7 +4,7 @@
 //   state       two units of one module, the first writing a module binding the second reads: in one list, after the
 //               first, the second answers as it does alone (the module's state of an item is never another's)
 //   streams     a difference of the change, one of Math.random and one of the clock, in one list with the state items:
-//               repeats, does not repeat, does not repeat, as alone
+//               repeats, does not repeat, repeats (the clock read is the new side's alone: a place of the trace), as alone
 //   missing     an item whose unit the files lack: cannot be replayed, and the items after it still answer
 //   bound       a list run with --item-seconds 0.2: an item past it answers cannot be replayed with the bound and ends
 //               its child, a new child takes the items after it, every other item answers as alone, every item has a line
@@ -29,7 +29,7 @@ await add(dirs.state, 'bump'); await add(dirs.state, 'peek'); await add(dirs.kno
 items.splice(2, 0, { parent: path.join(dirs.known, 'parent.ts'), candidate: path.join(dirs.known, 'candidate.ts'), unit: 'absent', witness: items[2].witness, project: false, n: 30 });
 const alone = (it) => { const wf = path.join(tmp, `alone-${n}-${it.unit}.json`); fs.writeFileSync(wf, JSON.stringify(it.witness)); const r = spawnSync(process.execPath, [path.join(here, '..', 'exec', 'replay-witness.mjs'), '--parent', it.parent, '--candidate', it.candidate, '--unit', it.unit, '--witness', wf, '--no-project', '--n', '30'], { encoding: 'utf8', env: process.env, maxBuffer: 1 << 24 }); try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { error: (r.stderr || r.stdout).slice(-200) }; } };
 const batch = (extra = []) => { const lf = path.join(tmp, `list-${n}.jsonl`); fs.writeFileSync(lf, items.map((x) => JSON.stringify(x)).join('\n') + '\n'); const r = spawnSync(process.execPath, [path.join(here, '..', 'exec', 'replay-batch.mjs'), '--list', lf, ...extra], { encoding: 'utf8', env: process.env, maxBuffer: 1 << 24 }); const ls = r.stdout.trim().split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return { unreadable: l.slice(0, 200) }; } }); return { status: r.status, lines: ls.filter((l) => !l.done), done: ls.find((l) => l.done) ?? null, stderr: r.stderr.slice(-300) }; };
-const want = ['repeats', 'repeats', 'cannot be replayed', 'repeats', 'does not repeat', 'does not repeat'];
+const want = ['repeats', 'repeats', 'cannot be replayed', 'repeats', 'does not repeat', 'repeats']; // the clock item: the new side alone reads the clock, a place of the trace (the lead's ruling of 24 Nov)
 const alones = items.map((it) => alone(it));
 check(JSON.stringify(alones.map((x) => x.result)) === JSON.stringify(want), `alone: ${alones.map((x) => x.result).join(', ')}`);
 const b = batch();
