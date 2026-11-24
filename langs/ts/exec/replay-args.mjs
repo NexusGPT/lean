@@ -47,6 +47,7 @@ for (const w of witnesses) {
   await new Promise((r) => setImmediate(r));
   { const failed = loadFailureOf(env); if (failed) { out.witnesses.push({ input: i, error: `load failed: ${failed.message}` }); ok = false; continue; } } // (lane m-loadfail) the load settled: a rejected top-level await is a failed load, as a top-level throw is
   env.trace.length = 0; env.pending.length = 0; env.calls.clear(); // as run.mjs mountSides: what the module did while loading is not the unit's
+  if (w.quiet ?? w.record?.quiet) { env.quietFaults = true; if ((w.quiet ?? w.record.quiet).handles) env.handlesOnly = true; } // (lane m-loadfail) a witness of the quiet pass: the same quiet world
   const inputs = plan.draw(i, env);
   env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
   const drawn = renderDrawn(inputs);

@@ -203,6 +203,7 @@ export const JOINED = [
   'tests/own-throw-await.mjs',
   'tests/load-failure-readers.mjs',
   'tests/run-ends.mjs',
+  'tests/quiet-pass.mjs',
   'tests/own-throw-load.mjs',
   'tests/package-rows.test.mjs',
   'tests/pr-quiet-faults.mjs',
