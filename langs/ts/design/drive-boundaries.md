@@ -43,3 +43,9 @@ unit was handed was never observed.
   - drive_writes_handed: PASS-bounded on 2ec57b6156, WITNESS now.
   - Limit: only the drives of the unit's own window. A rendered unit's command paths and environment programs observe
     their own steps.
+
+## The heap after a drive, under a signature map (the lead, 24 Nov)
+When the two sides take their arguments by a map (a changed parameter list: gen.mjs signatureMap), the handed-in
+objects observed after a drive differ by their order alone, and a witness stood at the parent's first use of a
+shifted argument (tests/hs-signature-pair.mjs "later edit": parent lines 19, 16, 14, 16 where 14 must not be). The
+heap after a drive is observed only when both sides take the same argument list. Switch drive-heap-mapped.

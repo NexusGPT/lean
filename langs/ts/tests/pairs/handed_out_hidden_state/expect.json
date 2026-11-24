@@ -1,0 +1,9 @@
+{
+ "why": "(the lead's ruling of 24 Nov, design/handed-out.md \"Agreement on a drive\") the stored callback adds to a binding of its module that another unit reads: its drive returns nothing on both sides, so the two records agree while the versions differ for any later read. The callback writes a binding declared outside itself: what its drive ran is NOT counted as run; the row keeps 'no input completes line 6' and names the drives. LEAN_BREAK=handed-out-aside: 'the records agree on the inputs that complete line 6', the false agreement (tests/handed-out.mjs 8 and 9; the row of a component's handler: pair sfc_svelte_unreached).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "register": "PASS-bounded"
+ }
+}

@@ -67,3 +67,20 @@ difference hidden by the line's reading. The stand-ins were rewritten with the c
 - THE MARKS RUN LAST among the loader's transformers. First in the list, their synthesized call reached transformers that
   read positions, and the load failed: "Node must have a real position" (callback_behaviour, every unit ASK).
   - Under this rule b-guarded reads PASS-bounded, keeping its unreached words (after3d).
+
+## Agreement on a drive (the lead's ruling of 24 Nov)
+A handed-out drive could "complete" its changed line with the two sides agreeing, while what the function writes is
+read by nothing the drive observes. Found by the whole suite on the joined head: a component's handler that adds to
+a state of its component (`n += 1` against `n += 2`) read PASS-bounded, "the records agree on the 30 input(s) that
+complete line 8", where its row must ask (pair sfc_svelte_unreached: changed code the runs never reached).
+- THE RULING: the statements a handed-out drive runs count as run only when the function is CLOSED (run.mjs
+  closedHanded, read by the loader at the mark): it writes no binding declared outside itself (an assignment, an update
+  or a delete whose root name is not its own parameter or local), calls nothing whose root name an enclosing function,
+  the file or an import declares, and holds no `this`, `await` or `yield`. A call of a global stays on the trace.
+- Any other handed-out drive is made as before and can show a difference (WITNESS, `via: 'handed-out'`); its statement
+  probes go to a set apart (siteState.handedHits), so it never says a changed line ran the same. The row keeps "no input
+  completes line ..." and its words add "N drive(s) of a handed-out function that writes or calls outside itself: what
+  it ran is not counted as run".
+- NOT BUILT: the read after the write (driving the unit's other handed-out or returned functions AFTER such a drive,
+  which would show the state it wrote). Until then such a change stays asked.
+- Switch handed-out-aside. tests/handed-out.mjs 8 to 11; pairs handed_out_hidden_state, handed_out_hidden_returned.

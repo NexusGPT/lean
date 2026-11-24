@@ -32,7 +32,13 @@ const rows = await rowsOf('rw_pr');
   ok(r?.verdict === 'NEW' && w?.world?.ran === false && /^a new unit/.test(w.world.why ?? '') && w.writer !== undefined, 'a new unit: no world search (a new unit), the writer\'s words', JSON.stringify(w)); }
 const heavy = await rowsOf('rw_heavy_one');
 { const r = at(heavy, 'index.ts', 'endpoints'), s = r?.reach?.words?.search;
-  ok(['time bound', 'wall guard', 'no time left for a turn'].includes(s?.stop) && (s.moreTurns ?? 0) > 0, 'one unit heavy by its count of changed statements: the search stops on its time, with targets left untried', JSON.stringify(s)); }
+  // (the lead, 24 Nov) counted, never timed: whether the search ends on its time or reaches every target follows the machine and the head
+  ok(typeof s?.stop === 'string' && s.stop.length > 0 && s.tried > 0 && (s.moreTurns ?? 0) > 0 && Array.isArray(s.turns) && s.turns.length > 0, 'one unit heavy by its count of changed statements: the search says its own stop and its tries, and the turns past the words\' bound are counted', JSON.stringify(s)); }
+// the search's stop on its time, read from a record of the shape exec/run.mjs writes (no run: the stop of a real run follows the machine)
+{ const { reachWords } = await import('../reach-row.mjs');
+  const turns = Array.from({ length: 40 }, (_, k) => ({ target: `P:s${k}`, tried: 2, reached: k < 3, stop: k < 3 ? 'turn target reached' : 'turn budget' }));
+  const w = reachWords({ certificate: { lanes: { B: { bound: { search: { source: 'search', stop: 'time bound', tried: 80, kept: 3, turns } } } } } })?.search;
+  ok(w?.stop === 'time bound' && w.tried === 80 && Array.isArray(w.turns) && w.turns.length > 0 && w.turns.length < 40 && w.turns.length + (w.moreTurns ?? 0) === 40, 'a search that stops on its time with targets left: the stop word, the tries, the first turns and the count of the turns past the words\' bound', JSON.stringify(w)); }
 // the phase-keeps cut (design/phase-keeps.md): the record shape exec/run.mjs writes past the draws, read by the words
 { const { reachWords } = await import('../reach-row.mjs');
   const w = reachWords({ certificate: { lanes: { B: { bound: { search: { source: 'search', stop: 'draws only: the phases past the draws did not finish', tried: 0 }, laterPhaseCut: { phase: 'world', input: 3, bound: 'cpu', unitSeconds: 20, cpuSeconds: 21, wallSeconds: 22, words: 'spin-bound' } } } } } });
