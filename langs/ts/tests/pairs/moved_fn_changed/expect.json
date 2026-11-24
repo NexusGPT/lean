@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/import-bind.md) the control: the moved function's body changed by one token (toLowerCase to toUpperCase): the import does not bind the same thing, and the module unit asks, before and after the rule.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "(module)": "ASK"
+ }
+}

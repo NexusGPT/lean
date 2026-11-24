@@ -79,6 +79,108 @@ function exportText(file, name) {
   }
   return null; // a re-export, an `export { x }` list, or no such export: not shown the same here
 }
+// (lane m-hard-ask-budget-stops, design/import-bind.md) the moved function: one side declares a name in the file, the other
+// imports it from a relative module. A declaration's text as lean compares an unchanged unit's (callees.mjs unitText: the
+// printer's text without comments, every run of whitespace one space), its `export`/`export default` left out, so a local
+// declaration and the same declaration exported elsewhere read alike. null when the file or the declaration is not found.
+const declPrinter = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed });
+const declText = (sf, st) => declPrinter.printNode(ts.EmitHint.Unspecified, st, sf).replace(/\s+/g, ' ').trim().replace(/^export (default )?/, '');
+function declStatement(sf, name, exportedOnly) {
+  const exported = (st) => st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+  for (const st of sf.statements) {
+    if (exportedOnly === true ? !exported(st) : exportedOnly === false ? exported(st) : false) continue;
+    if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) && st.name?.text === name) return st;
+    if (ts.isVariableStatement(st) && st.declarationList.declarations.length === 1 && ts.isIdentifier(st.declarationList.declarations[0].name) && st.declarationList.declarations[0].name.text === name) return st;
+  }
+  return null;
+}
+function declOf(sf, name, exportedOnly) { const st = declStatement(sf, name, exportedOnly); return st ? declText(sf, st) : null; }
+// (m-hard-ask, design/import-bind.md, the lead's ruling (c) of 23 Nov) the free names of a moved declaration: equal text is
+// not the same binding when the text reads a name of its module that binds to something else where it moved
+const FREE_DEPTH = 3; // the levels of free names compared (a free name's own free names count one level more); past it: not the same
+const isRelative = (spec) => /^\.\.?(\/|$)/.test(String(spec ?? ''));
+function topBindings(sf) { // a module's top-level names: a local declaration, or an import (a relative path or a package)
+  const m = new Map();
+  for (const st of sf.statements) {
+    if (ts.isImportDeclaration(st) && ts.isStringLiteralLike(st.moduleSpecifier)) {
+      const c = st.importClause, spec = st.moduleSpecifier.text;
+      if (!c || c.isTypeOnly) continue;
+      if (c.name) m.set(c.name.text, { by: 'import', spec, imported: 'default' });
+      if (c.namedBindings && ts.isNamespaceImport(c.namedBindings)) m.set(c.namedBindings.name.text, { by: 'import', spec, imported: '*' });
+      if (c.namedBindings && ts.isNamedImports(c.namedBindings)) for (const e of c.namedBindings.elements) if (!e.isTypeOnly) m.set(e.name.text, { by: 'import', spec, imported: (e.propertyName ?? e.name).text });
+    } else if (ts.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations) {
+        const r = requireOf(d.initializer);
+        if (ts.isIdentifier(d.name)) m.set(d.name.text, r ? { by: 'import', spec: r.spec, imported: r.member ?? '*' } : { by: 'local', st });
+        else for (const e of d.name.elements ?? []) if (e.name && ts.isIdentifier(e.name)) m.set(e.name.text, { by: 'local', st });
+      }
+    } else if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) && st.name) m.set(st.name.text, { by: 'local', st });
+  }
+  return m;
+}
+// the names of its module a statement reads in a value position, first use first; its own names, its parameters and the
+// names it declares inside are left out (by name: an inner name that shadows a module name hides that name everywhere
+// in the statement, a limit said in design/import-bind.md)
+function freeNames(st, top) {
+  const own = new Set(), used = [];
+  const bind = (n) => { if (!n) return; if (ts.isIdentifier(n)) own.add(n.text); else if (ts.isObjectBindingPattern(n) || ts.isArrayBindingPattern(n)) for (const e of n.elements) if (!ts.isOmittedExpression(e)) bind(e.name); };
+  const decl = (n) => {
+    if (ts.isParameter(n) || ts.isVariableDeclaration(n) || ts.isBindingElement(n)) bind(n.name);
+    if ((ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isClassDeclaration(n) || ts.isClassExpression(n) || ts.isEnumDeclaration(n)) && n.name) own.add(n.name.text);
+    if (ts.isCatchClause(n) && n.variableDeclaration) bind(n.variableDeclaration.name);
+    ts.forEachChild(n, decl);
+  };
+  decl(st);
+  const walk = (n) => {
+    if (ts.isTypeNode(n) || ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n)) return;
+    if (ts.isIdentifier(n)) {
+      const p = n.parent;
+      const named = p && ((ts.isPropertyAccessExpression(p) && p.name === n) || ((ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p) || ts.isPropertyDeclaration(p) || ts.isGetAccessor(p) || ts.isSetAccessor(p)) && p.name === n) || ts.isQualifiedName(p));
+      if (!named && !own.has(n.text) && top.has(n.text) && !used.includes(n.text)) used.push(n.text);
+    }
+    ts.forEachChild(n, walk);
+  };
+  walk(st);
+  return used;
+}
+const readSf = (f) => { try { return ts.createSourceFile(f, fs.readFileSync(f, 'utf8'), ts.ScriptTarget.Latest, true, kindOf(f)); } catch { return null; } };
+// what a name binds, read for the comparison: a declaration (its file's text of it), a package's export, or nothing found
+function boundTo(sf, b, name) {
+  if (b.by === 'local') return { kind: 'decl', sf, st: b.st, text: declText(sf, b.st) };
+  if (!isRelative(b.spec)) return { kind: 'package', key: `${b.spec}#${b.imported}` };
+  const f = resolveRelative(sf.fileName, b.spec), sf2 = f ? readSf(f) : null;
+  const st = sf2 && b.imported !== '*' && b.imported !== 'default' ? declStatement(sf2, b.imported, true) : null;
+  return st ? { kind: 'decl', sf: sf2, st, text: declText(sf2, st) } : { kind: 'none', why: !f ? 'a path not resolved to a file of the side' : `no exported declaration ${b.imported === '*' ? 'for a namespace' : b.imported}` };
+}
+// every free name the two statements read binds the same on both sides; the first that does not is named
+function freeSame(a, b, depth = 0) {
+  const ta = topBindings(a.sf), tb = topBindings(b.sf);
+  for (const n of [...new Set([...freeNames(a.st, ta), ...freeNames(b.st, tb)])]) {
+    const x = ta.get(n), y = tb.get(n);
+    if (!x || !y) return { same: false, why: `moved: it reads ${n}, which ${!x ? 'the file it moved from' : 'the module it moved to'} does not bind` };
+    if (depth + 1 > FREE_DEPTH) return { same: false, why: `moved: its free names nest past ${FREE_DEPTH} levels (at ${n}): not compared` };
+    const u = boundTo(a.sf, x, n), v = boundTo(b.sf, y, n);
+    if (u.kind === 'package' || v.kind === 'package') { if (u.kind === v.kind && u.key === v.key) continue; return { same: false, why: `moved: it reads ${n}, which binds another thing where it moved` }; }
+    if (u.kind !== 'decl' || v.kind !== 'decl') return { same: false, why: `moved: it reads ${n}, whose binding is not found on one side (${u.why ?? v.why})` };
+    if (u.text !== v.text) return { same: false, why: `moved: it reads ${n}, which binds another declaration where it moved` };
+    const r = freeSame({ sf: u.sf, st: u.st }, { sf: v.sf, st: v.st }, depth + 1);
+    if (!r.same) return r;
+  }
+  return { same: true };
+}
+function movedText(localSf, name, importer, spec, imported) {
+  if (imported !== name) return { same: false, why: 'moved under another name' };
+  const f = resolveRelative(importer, spec);
+  if (!f) return { same: false, why: 'a path not resolved to a file of the side' };
+  let sf; try { sf = ts.createSourceFile(f, fs.readFileSync(f, 'utf8'), ts.ScriptTarget.Latest, true, kindOf(f)); } catch { return { same: false, why: 'the imported file not read' }; }
+  const sa = declStatement(localSf, name, false), sb = declStatement(sf, name, true);
+  const a = sa ? declText(localSf, sa) : null, b = sb ? declText(sf, sb) : null;
+  if (a === null || b === null) return { same: false, why: 'its declaration not found on one side' };
+  if (a !== b) return { same: false, why: 'moved, its declaration text changed' };
+  if (broken('import-bind-free')) return { same: true, why: 'moved: the same declaration text in the imported file' }; // (m-hard-ask) LEAN_BREAK=import-bind-free: the text alone, as before
+  const free = freeSame({ sf: localSf, st: sa }, { sf, st: sb });
+  return free.same ? { same: true, why: 'moved: the same declaration text in the imported file, and every name of its module it reads binds the same' } : free;
+}
 export function rebindings(parent, candidate, roots) {
   typeOnlyOut = !broken('import-bind-type-only');
   const pt = fs.readFileSync(parent, 'utf8'), ct = fs.readFileSync(candidate, 'utf8');
@@ -98,6 +200,8 @@ export function rebindings(parent, candidate, roots) {
       else if (path.relative(roots.parent, fp) !== path.relative(roots.candidate, fc)) why = `another file (${path.relative(roots.parent, fp)} against ${path.relative(roots.candidate, fc)})`;
       else { const a = exportText(fp, pb.imported), b = exportText(fc, cb.imported); same = a !== null && a === b; why = same ? 'the same file and export' : a === null || b === null ? 'its export not found as a declaration' : 'the export changed'; }
     } else if (pb?.by === 'import' && cb?.by === 'import') why = 'another imported name';
+    else if (!broken('import-bind-moved') && pb?.by === 'local' && cb?.by === 'import' && cb.spec) ({ same, why } = movedText(P.sf, name, candidate, cb.spec, cb.imported)); // (m-hard-ask) moved out of the file
+    else if (!broken('import-bind-moved') && pb?.by === 'import' && cb?.by === 'local' && pb.spec) ({ same, why } = movedText(C.sf, name, parent, pb.spec, pb.imported)); // (m-hard-ask) moved into the file
     const users = [...new Set(usedC.map((L) => { const u = C.units.filter((x) => L >= x.from && L <= x.to).sort((a, b) => (a.to - a.from) - (b.to - b.from))[0]; return u ? u.name : '(the module\'s top level)'; }))];
     out.push({ name, line: (cb ?? pb).line, parent: ptx, candidate: ctx, same, why, users });
   }

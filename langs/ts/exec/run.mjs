@@ -20,6 +20,7 @@ import { oneArgumentAsk, oneArgumentWords } from './one-argument.mjs'; // (desig
 import { types as utilTypes } from 'node:util'; // (lane m-hard-survivors-class-identity) the brand check of a Map
 import { selfPath, pathOfFrame, urlOfPath, pathOfUrl, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { startClosed, closedFlags } from './closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
+import { budgetStopOf } from './budget-stops.mjs'; // (m-hard-ask, design/budget-input.md) every budget stop lean raises
 import { realmStart, realmGuard, realmGive, realmEnd, realmRebase, realmChangedNow } from './realm-guard.mjs'; // (m-hard-ask, design/realm-guard.md) taken before any code under check runs
 import { RUN_SETTINGS, settingsOn } from './run-settings.mjs'; // (m-hard-ask, design/run-settings.md) // (lane m-world-restate, design/file-url.md)
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt
@@ -942,7 +943,9 @@ function guardHostReadOnce(L) {
 }
 export const guardHostBuiltinsForTests = () => guardHostBuiltins(); // tests/allocation-guard-reads.mjs
 export const hostGuardedForTests = () => hostGuarded; // tests/allocation-guard-once.mjs
-const BUDGET_STOP = /^budget: (?:more than \d+ environment operations|an allocation of \d+ by \S+, past the bound of \d+)$/; // (design/budget-input.md) the environment's count (fake.mjs TRACE_GUARD) as an observation's harness words
+// (m-hard-ask, exec/budget-stops.mjs) every budget stop lean raises, from one table; LEAN_BREAK=budget-stops: the first two only, as before
+const BUDGET_STOP_FIRST = /^budget: (?:more than \d+ environment operations|an allocation of \d+ by \S+, past the bound of \d+)$/;
+const BUDGET_STOP = { test: (h) => (broken('budget-stops') ? BUDGET_STOP_FIRST.test(h) : budgetStopOf(h) !== null) }; // (design/budget-input.md) the environment's count (fake.mjs TRACE_GUARD) as an observation's harness words
 const harnessStop = (e) => e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop || e instanceof CallTimeout;
 // a useContext read: the value of the nearest provider element of that context above the frame in the rendered tree;
 // with none, the outside value, one fake per context, the same at every frame and every render (hooks.json, useContext)
@@ -3965,7 +3968,7 @@ async function runPairOnce(opts) {
   const diffs = [], records = []; // records: the unit's built-in calls of the library table, checked against it at the end
   const bridgeSeen = { calls: new Set(), callbacks: new Set() }; // the bridge calls the fake for an unset global answered on the parent's mounts, and the callbacks it fired, by path (exec/bridge.mjs)
   const states = []; // every state lane B reached: the input as drawn and, for a rendered unit, the tree it rendered (bound.states)
-  let harnessAsk = null, loadDiffers = null, sawJsx = false, timeoutAt = null; const skipped = [], oneSided = [], escaped = [], budgetSkipped = [], clockCuts = []; // budgetSkipped (design/budget-input.md): inputs both sides stopped at the environment's count // escaped (design/escaped-input.md): the inputs lean's own observation failed on // timeoutAt: where the first timed-out input stood (stoppedAt)
+  let harnessAsk = null, loadDiffers = null, sawJsx = false, timeoutAt = null; const skipped = [], oneSided = [], escaped = [], budgetSkipped = [], budgetStops = [], clockCuts = []; // budgetSkipped (design/budget-input.md): inputs both sides stopped at the environment's count // escaped (design/escaped-input.md): the inputs lean's own observation failed on // timeoutAt: where the first timed-out input stood (stoppedAt)
   const reached = { body: 0, guard: 0 }; let firstGuard = null; // per input: whether the call got past its guards (atGuard), the bound's count
   const knownRun = spec.known ? { inputs: 0, body: 0 } : null; // the inputs of the known phase (the project's listed values) and how many of them reached the body
   let recorderRetries = 0; // inputs re-run without the recorder after a harness stop under it (its wrapper deepens the stack and costs a little time); the verdict never depends on the recorder
@@ -4185,7 +4188,7 @@ async function runPairOnce(opts) {
     // at the count, the other complete, stays ASK as before; so does a stop before any input completed on both sides (a
     // unit whose first draw already asks without end would spin through every input to its CPU bound: measured, a React
     // hook's reconnect effect, ASK at once became 120 s spin-bound). LEAN_BREAK=budget-input: the first such input ends the unit
-    if (BUDGET_STOP.test(oP.harness ?? '') && BUDGET_STOP.test(oC.harness ?? '') && states.length > 0 && !broken('budget-input')) { skipped.push(i); budgetSkipped.push(i); return null; }
+    if (BUDGET_STOP.test(oP.harness ?? '') && BUDGET_STOP.test(oC.harness ?? '') && states.length > 0 && !broken('budget-input')) { skipped.push(i); budgetSkipped.push(i); budgetStops.push(((sp, sc) => (sp === sc || broken('budget-stop-pair') ? sp : `${sp} / ${sc}`))(budgetStopOf(oP.harness) ?? 'environment operations', budgetStopOf(oC.harness) ?? 'environment operations')); return null; } // (m-hard-ask, the lead's repair (a) of 23 Nov) two sides at two different stops: byStop names the pair, parent's / candidate's. LEAN_BREAK=budget-stop-pair: the parent's stop only
     if (oP.harness || oC.harness) { harnessAsk = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; return STOP; }
     states.push({ input: i, args: sides.parent.drawn, ...(sides.parent.observed ? { observed: sides.parent.observed } : {}), ...(sides.parent.sawJsx && oP.outcome && Object.hasOwn(oP.outcome, 'returned') ? { tree: oP.outcome.returned } : {}) }); // the state reached on input i, as both sides started it
     { const b = bridgeCounts(sides.parent.env); b.calls.forEach((x) => bridgeSeen.calls.add(x)); b.callbacks.forEach((x) => bridgeSeen.callbacks.add(x)); }
@@ -4619,7 +4622,7 @@ async function runPairOnce(opts) {
   Object.defineProperty(bound, 'library', { enumerable: true, get: () => { const sm = summarizeRecords(records, libraryTableOf()); libraryCases(sm); if (recorderRetries) sm.retriedWithoutRecorder = recorderRetries; return sm; } }); // read when the result is written, after every rung
   if (escaped.length) bound.escaped = { inputs: escaped.length, first: escaped[0], reason: 'an error escaped lean\'s own observation of that input (not the unit\'s outcome): the input proves nothing' };
   if (escaped.length && !diffs.length && escaped.length + skipped.length >= n + k) return { verdict: 'ASK', reason: `harness: pending: ${escaped[0].phase} (input ${escaped[0].input}): ${escaped[0].error}; every other input was skipped`, unit, bound, ran: 0 };
-  if (budgetSkipped.length) bound.budgetSkipped = { inputs: budgetSkipped.length, first: budgetSkipped[0], reason: 'both sides stopped at the environment\'s count of operations on that input: the input proves nothing' };
+  if (budgetSkipped.length) { const byStop = {}; for (const s of budgetStops) byStop[s] = (byStop[s] ?? 0) + 1; bound.budgetSkipped = { inputs: budgetSkipped.length, first: budgetSkipped[0], ...(broken('budget-stops') ? {} : { byStop, compared: states.length, drawn: drawCount }), reason: 'both sides stopped at a budget of lean\'s on that input: the input proves nothing' }; } // (m-hard-ask) byStop, compared and drawn: the inputs skipped by their stop, beside the inputs compared
   { const hn = takeHostNotes(); if (hn.length && !broken('host-truth')) bound.hostNotes = hn; } // (lane m-hard-survivors-host-truth, design/host-truth.md) each held value a guard found changed at its start: its state, stage, owner, count
   if (!broken('clock-cuts')) bound.clockCuts = clockCutsRecord(clockCuts, drawCount, states.length); // (design/clock-cuts.md) the inputs a clock cut, with the inputs the draws ran
   if (skipped.length) bound.skipped = { inputs: skipped.length, oneSided: oneSided.length, reason: 'a side timed out on that input (an unbounded loop), both sides exhausted the call stack, or both stopped at the environment\'s count (budgetSkipped); the input proves nothing', ...(timeoutAt ? { at: timeoutAt } : {}) };
@@ -4768,8 +4771,18 @@ async function runPairOnce(opts) {
   { const ib = iteratorBounds(); if (ib.length) bound.iterators = { notDone: ib.length, steps: Math.min(...ib.map((x) => x.steps)), where: [...new Set(ib.map((x) => x.where))].sort(), read: 'every step read was equal on both sides; what an iterator yields past its steps is not read, so no same is claimed' }; } // (lane m-hard-ask-driven-iterator) the row keeps the bound
   { const un = broken('render-total') ? [] : unreadableKinds(); if (un.length) return { verdict: 'ASK', unit, reason: `what lane B compares holds ${un.join(', ')}, which lean cannot read without changing it: no same is claimed${bound.iterators ? `; every step read was equal (the first ${bound.iterators.steps} steps of ${bound.iterators.notDone} iterator run(s) not done, ${bound.iterators.where.join(', ')})` : ''}`, unreadable: un, bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }; } // (lane m-merge-lean-render-total) no PASS-bounded while the render met a kind it cannot show
   const agreement = agreementReason(bound.behaviour); // (lane w9ct) the records agree on the inputs that complete the changed statements, or no input completes one and why
+  const sameWords = broken('one-argument') ? null : oneArgumentWords(sameArg); // (design/one-argument.md) the words say the number compared
+  // (m-hard-ask, design/budget-input.md) a same-verdict with inputs skipped at a budget says on how many it compared
+  const skippedWords = bound.budgetSkipped?.compared !== undefined ? `compared on ${bound.budgetSkipped.compared} of ${bound.budgetSkipped.drawn} inputs (${bound.budgetSkipped.inputs} skipped: both sides stopped at lean's budget: ${Object.keys(bound.budgetSkipped.byStop).join(', ')})` : null;
+  // (m-hard-ask, design/budget-input.md, the lead's word of 22 Nov) the inputs compared after the budget skips must reach the
+  // floor of the inputs drawn (COMPARED_FLOOR, read by comparedFloorOf: the one floor of "inputs really compared"); under it
+  // the unit asks, naming K. LEAN_BREAK=budget-skips-floor: PASS-bounded at any count, as before
+  if (skippedWords && !broken('budget-skips-floor') && bound.budgetSkipped.compared < comparedFloorOf(bound.budgetSkipped.drawn)) {
+    const s = bound.budgetSkipped;
+    return { verdict: 'ASK', unit, reason: `compared on ${s.compared} of ${s.drawn} inputs, under the floor of ${comparedFloorOf(s.drawn)}: ${s.inputs} skipped: both sides stopped at lean's budget: ${Object.keys(s.byStop).join(', ')}`, bound };
+  }
   const handedWords = handedDriven.drives && !broken('handed-out-drive') ? `lean drove ${handedDriven.fns.size} function(s) the unit handed out and the run never called, ${handedDriven.drives} drive(s) on the two sides${handedDriven.notMade ? `; ${handedDriven.notMade} not driven: their own declaration is not read in that run` : ''}` : null; // (m-hard-ask, design/handed-out.md)
-  const sameWords = broken('one-argument') ? null : oneArgumentWords(sameArg), passReason = [agreement, sameWords, handedWords].filter(Boolean).join('; ') || null; // (design/one-argument.md) the words say the number compared
+  const passReason = [agreement, sameWords, skippedWords, handedWords].filter(Boolean).join('; ') || null; // (m-hard-ask) the floor's words and the handed-out drives' words
   return { verdict: 'PASS-bounded', unit, ...(passReason ? { reason: passReason } : {}), bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
 }
 // the sides differ only in requests to a same-package module whose load failed (sandbox: the alias fallback): with those

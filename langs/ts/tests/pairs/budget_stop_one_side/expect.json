@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/budget-input.md) the control: only the candidate stops at a budget of lean's (a timer polled without end on the inputs above 40); the parent completes: the input is not skipped, and the unit stays ASK, before and after the table.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "g": "ASK"
+ }
+}

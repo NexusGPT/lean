@@ -1,0 +1,17 @@
+{
+ "why": "(m-hard-ask, design/import-bind.md, the lead's ruling (c) of 23 Nov) a function moved to another file with the same text, but a constant it reads (RATE) is 2 in the parent's file and 3 in the module it moved to: equal text is not the same binding. On a3a58ad2a7: PASS-bounded (the text alone compared). After: ASK, the why naming RATE. Under LEAN_BREAK=import-bind-free: PASS-bounded, as before.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "(module)": "ASK"
+ },
+ "break": [
+  {
+   "mechanism": "import-bind-free",
+   "b": {
+    "(module)": "PASS-bounded"
+   }
+  }
+ ]
+}
