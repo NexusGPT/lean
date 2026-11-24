@@ -1890,7 +1890,7 @@ async function runNewInner(opts) {
   // (m-merge-lean, design/written-reach.md) what the written test reached, beside the draws: the draws' words stay true to
   // the draws, and the cases the writer's search kept that reached the body say how their input was made
   const written = broken('written-reach') ? null : book.list().find((x) => x?.kind === 'new:proposed-test' && x.written)?.written ?? null; // the written test's record, as the book holds it
-  const writtenSaid = written?.reachedBody ? `; the written test reached the body in ${written.reachedBody} of its ${written.cases} case(s) (${Object.entries(written.reachedBy).filter(([, v]) => v).map(([k, v]) => `${v} ${k}`).join(', ')})` : '';
+  const writtenSaid = written?.reachedBody ? `; the written test reached the body in ${written.reachedBody} of its ${written.cases} case(s) (${Object.entries(written.reachedBy).filter(([, v]) => v).map(([k, v]) => `${v} ${k}`).join(', ')})${written.reachedBy.stateWritten ? `; reached by a state written directly: ${(written.stateMembers ?? []).join(', ') || 'a member'}` : ''}` : '';
   // (design/guard-targets.md) the inputs made from the unit's guards: how many, how many returned, the guards' lines, and
   // how each instance was built (the runtime table, its own constructor, a real builtin, an object of its prototype: a fake)
   const guardLines = [...new Set((spec?.changed ?? []).flatMap((t) => t.lines ?? []))].sort((a, b) => a - b);
@@ -1902,9 +1902,11 @@ async function runNewInner(opts) {
   { const rows = mergeWorldRows(worldAll); if (rows) book.add({ kind: 'new:world', rows: rows.sort((a, b) => b.n - a.n).slice(0, 48), claim: 'the world values this unit\'s inputs met, by provenance kind, name, when (load, run) and what lean answered; no claim about the unit' }, 'world'); } // (lane w9cs, design/w9cs-world-model.md rule 5)
   if (realGraph() && [...linkedKept.keys()].some((m) => fakes.has(m))) book.add({ kind: 'new:kept', modules: [...linkedKept].filter(([m]) => fakes.has(m)).map(([module, reason]) => ({ module, reason })).sort((x, y) => x.module.localeCompare(y.module)), claim: 'the modules this second attempt kept as lean\'s handles: a real module that throws at load stays a handle, and so does every importer that reads it at load' }); // (m-hard-ask, design/real-or-fake.md) the keep
   if (!reach.closed) book.add({ ...coverage('draw', decl?.overloaded ? 'the unit is overloaded: its callers are admitted by its overload signatures, which this reading does not take one by one' : !declared ? 'the declaration was not read' : reach.admitted === 0 ? `no drawn input is one the declared types say they admit (${reach.notAdmitted} of ${reach.inputs}: a parameter type lean reads as opaque, a type parameter, or a draw wider than the declaration)${standInText(reach)}` : `every admitted input reached the world (${reach.world} of ${reach.admitted}): ${[...reach.worldOps.keys()].slice(0, 4).join('; ')}`), ...(reach.params ? { params: refusedSummary(reach.params) } : {}) }, 'coverage draw');
-  // (design/written-reach.md, the lead's rule) a written test whose only cases past the guards rest on a state lean wrote
-  // from outside (a field set on the receiver, a member of the world) proves nothing the program can do: ASK, said
-  const stateOnly = !!written && returnedDraws === 0 && written.reachedBody > 0 && written.reachedBody === written.reachedBy.stateWritten;
+  // (design/written-reach.md, the lead's ruling of 24 Nov) a written test that reaches the body by setting a member of the
+  // receiver pins what the code does on that state, and its planted changes prove it can fail: the row stays NEW and says
+  // how the body was reached (new:draws written and its claim). It would be open only when the value written cannot be a
+  // value of the member by its declared type; this reading cannot tell that, so no such row is open
+  const stateOnly = false;
   // (design/guard-targets.md, the wrong-decision rule) the only draws past the guards were made from them, and the written
   // test holds no case of them: it walks the refused path alone, so the row asks, naming the guard and the count
   const madeUnwritten = !stateOnly && !!madeFromGuard && madeFromGuard.returned > 0 && returnedDraws === madeFromGuard.returned && !(written?.reachedBy?.madeFromGuard > 0);

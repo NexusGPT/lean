@@ -1,0 +1,27 @@
+{
+ "why": "(m-merge-lean, the lead's word of 24 Nov) the survivor search in the configuration that runs on real code (the guard-target tier on): grade compares a value computed at run time from the score (Math.round(score) >= 90), so no draw falls on it, its boundary and operator mutants survive the draws, and the survivor search makes the threshold as the input; the written test holds that case. Red under LEAN_BREAK=hs-survivor-search. The numeric-conversion mutant of Math.round survives (no drawn score is a fraction that rounds across the threshold); the pair does not assert the survivors.",
+ "candidateOnly": [
+  {
+   "file": "candidate.ts",
+   "unit": "grade",
+   "verdict": "NEW",
+   "project": true,
+   "records": [
+    {
+     "kind": "new:proposed-test",
+     "check": {
+      "failed": 0,
+      "world": 0
+     },
+     "mutants": {
+      "searched": {
+       "told": 2,
+       "kept": 1
+      }
+     },
+     "text": "expect(grade(90)).toEqual(\"high\")"
+    }
+   ]
+  }
+ ]
+}

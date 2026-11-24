@@ -4,7 +4,7 @@
 // work folder kept); its expect.json `pr.rows` names the row's verdict and words, and `written` what the draws record
 // (new:draws) must hold: `reachedBy` at least these counts, `returned` the draws' own count, `stateMembers` these members.
 //   node tests/written-reach.mjs           each check green
-//   node tests/written-reach.mjs --break   LEAN_BREAK=written-reach: no record, the state-only row is NEW (red)
+//   node tests/written-reach.mjs --break   LEAN_BREAK=written-reach: no record (red)
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 import { prPair } from './pr-pair.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url)); const BREAK = process.argv.includes('--break');

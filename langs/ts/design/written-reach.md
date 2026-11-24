@@ -17,9 +17,12 @@ directly).
 - **The words.** new:draws' claim keeps its words true to the draws, and adds "the written test reached the body in K of
   its N case(s) (how)".
 - **The verdict.**
-  - A new unit whose draws all threw, and whose written test reached the body ONLY by a state lean wrote directly, is
-    ASK: "reached only by a state written directly: <members>".
-  - Every other row keeps its verdict. Its reach is read by the checker's new-unit rules of today.
+  - (the lead's ruling of 24 Nov) A written test that reaches the body by setting a member of the receiver pins what the
+    code does on that state, and its planted changes prove it can fail: the row stays NEW. It says how the body was
+    reached: new:draws `written`, and in its claim "reached by a state written directly: <members>". Such a row would be
+    open only when the value written cannot be a value of the member by its declared type; this reading cannot tell
+    that, so no row is open for it.
+  - Every row keeps its verdict. Its reach is read by the checker's new-unit rules of today.
 
 **Test.** tests/written-reach.mjs, with the pairs tests/fixtures/written-reach/{state-only, drawn}. Green: 4 of 4. Under
-LEAN_BREAK=written-reach: 1 of 4 (no record; the state-only row is NEW).
+LEAN_BREAK=written-reach: no record (red).

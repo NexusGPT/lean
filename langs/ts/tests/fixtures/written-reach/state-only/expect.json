@@ -4,8 +4,7 @@
    {
     "file": "u.ts",
     "unit": "Store.use",
-    "verdict": "ASK",
-    "reason": "reached only by a state written directly: held"
+    "verdict": "NEW"
    }
   ]
  },
@@ -20,7 +19,7 @@
    "stateMembers": [
     "held"
    ],
-   "claim": "the written test reached the body in"
+   "claim": "reached by a state written directly: held"
   }
  ]
 }
