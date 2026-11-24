@@ -656,6 +656,17 @@ export async function loadSettled(env, root, file) {
   if (failed) throw Object.assign(new Error(failed.message), { ownThrow: true });
   return exportsObj;
 }
+// (lane m-loadfail, design/run-ends.md) where each run of the draws ENDED, counted over the inputs: per side, the statement (its line) the run
+// ended in and why (it threw, with the error's text; it returned; a call never settled; the budget; time; an exit; another harness stop), as
+// bound.runEnds beside the reach key. Read by no verdict. LEAN_BREAK=run-ends: not recorded
+const END_CAP = 8;
+export const endOfRun = (side, o, budgetStop, own = null, root = null) => { // own, root: the side's own file and its folder: a statement of the unit's own file names no file (the side says it); another file is named by its path from the root, never by a temporary copy's name
+  const st = side?.env?.siteState, at = (x) => (x && typeof x.start === 'number' ? x.start : null), fileOf = (x) => (x && typeof x.file === 'string' && own && path.resolve(x.file) !== path.resolve(own) ? (root ? path.relative(root, x.file) : path.basename(x.file)) : null), text = (v) => String(v).replace(/\s+/g, ' ').slice(0, 120);
+  if (o?.harness) { const h = String(o.harness); const cause = h === 'timeout' ? (/unsettled/.test(String(o.cutBy ?? '')) ? 'never settled' : 'time') : budgetStop(h) ? 'budget' : /^unsettled\b/.test(h) ? 'never settled' : h === 'stack overflow' ? 'stack' : 'harness stop'; return { cause, file: fileOf(st?.current?.site) ?? fileOf(st?.completed), line: at(st?.current?.site) ?? at(st?.completed), text: cause === 'time' || cause === 'never settled' ? `cut by ${o.cutBy ?? 'the bound'}` : text(h) }; }
+  if (o?.outcome && Object.hasOwn(o.outcome, 'threw')) { const t = o.outcome.threw, m = text(typeof t?.message === 'string' ? t.message : typeof t === 'string' ? t : JSON.stringify(t)); const cause = /^unsettled\b/.test(m) ? 'never settled' : /process\.exit|\bexit\(/.test(m) ? 'exit' : /^(?:Error: )?fault: /.test(m) ? 'world fault' : 'threw'; /* world fault: the seeded fault of a call into lean's world (fake.mjs faultDraw), one call in twelve */ return { cause, file: fileOf(o.site), line: at(o.site), text: cause === 'threw' && o.raw?.threw instanceof Error ? text(`${o.raw.threw.name}: ${o.raw.threw.message}`) : m }; }
+  return { cause: 'returned', file: fileOf(st?.completed), line: at(st?.completed), text: null };
+};
+export const runEndsOf = (store) => { const byCause = { parent: {}, candidate: {} }; for (const e of store.ends.values()) byCause[e.side][e.cause] = (byCause[e.side][e.cause] ?? 0) + e.inputs; const all = [...store.ends.values()].sort((a, b) => b.inputs - a.inputs || String(a.side + a.line).localeCompare(String(b.side + b.line))); return { inputs: store.compared, byCause, ends: all.slice(0, END_CAP).map(({ side, file, line, cause, text, inputs }) => ({ side, ...(file ? { file } : {}), line, cause, ...(text ? { text } : {}), inputs })), ...(all.length > END_CAP ? { moreEnds: all.length - END_CAP } : {}) }; };
 export const loaderCounts = { texts: 0, early: 0, awaitParses: 0 }; // the loader texts computed (tests/hs-unit-load.mjs)
 function loaderText(compiled, declaredCode, replaced) {
   const memo = (compiled.loaderTexts ??= new Map());
@@ -3112,9 +3123,10 @@ async function runPairInFlight(opts) {
   if (owner) return { ...await runPairInFlight({ ...opts, unit: owner }), unit: opts.unit, 'covered-by': owner };
   const unitRecord = { schema: 'witness-record/v2', version: 2, invocation: { kind: 'unit' }, unit: opts.unit, seed: opts.seed ?? 1, leanHead: opts.recordHead ?? 'unknown', drawDomain: { parameters: [], status: 'not recorded', reason: 'input plan not reached' }, draws: [], reach: { status: 'not recorded', reason: 'sandbox statement markers retain only current/completed sites; no per-line visit accumulator or diff bitmap' } };
   beginUnitRecord(unitRecord);
-  let res;
-  try { res = annotateWitness(await withPairNames(opts.parent, opts.candidate, opts.candidateAs, () => runPairOnce({ ...opts, unitRecord })), opts.parent, opts.candidate, opts.unit); }
+  let res; const runEndsStore = { compared: 0, ends: new Map() };
+  try { res = annotateWitness(await withPairNames(opts.parent, opts.candidate, opts.candidateAs, () => runPairOnce({ ...opts, unitRecord, runEndsStore })), opts.parent, opts.candidate, opts.unit); }
   finally { finishUnitRecord(unitRecord); }
+  if (res?.bound && typeof res.bound === 'object' && runEndsStore.compared && !broken('run-ends')) res.bound = { ...res.bound, runEnds: runEndsOf(runEndsStore) }; // (lane m-loadfail, design/run-ends.md) beside the reach key, read by no verdict
   // (lane m-merge-lean, the lead's ruling of 23 Nov) a unit run on what a load that ended under lean's world defined: its
   // row says so (runPairOnce mountSides: unitRecord.loadEnded), so every such row can be counted
   if (unitRecord.loadEnded) { const e = Object.values(unitRecord.loadEnded)[0]; res.loadEnded = unitRecord.loadEnded; res.reason = [res.reason, `the module's load ended under lean's world on both sides (${e.error}); the unit ran on what the load defined before it`].filter(Boolean).join('; '); }
@@ -4187,6 +4199,7 @@ async function runPairOnce(opts) {
     if (libGuard.libWanted && !harnessAsk) { buildPlatformLib(); sides = await mountSides(i); if (!harnessAsk) [oP, oC] = await observeBoth(sides, !treeDone); }
     for (let x; !harnessAsk && (x = freeThrown(oP) ?? freeThrown(oC));) { runFree.add(x); sides = await mountSides(i); if (!harnessAsk) [oP, oC] = await observeBoth(sides, !treeDone); } // a name the host sets (sharedFreeReads): the input once more with it set
     drawCpu += boundNow() - d0; drawCount++; drawMax = Math.max(drawMax, boundNow() - d0); drawCost.set(i, Math.max(drawCost.get(i) ?? 0, boundNow() - d0)); // drawMax: the costliest input the draws ran (the gate past a witness, design/held-witness.md)
+    if (opts.runEndsStore && !broken('run-ends') && !harnessAsk) { const store = opts.runEndsStore; store.compared++; for (const [nm, o] of [['parent', oP], ['candidate', oC]]) { const e = endOfRun(sides[nm], o, BUDGET_STOP.test, nm === 'parent' ? parent : candidate, roots[nm]), key = `${nm}|${e.cause}|${e.file}|${e.line}|${e.text ?? ''}`, got = store.ends.get(key); if (got) got.inputs++; else store.ends.set(key, { side: nm, ...e, inputs: 1 }); } } // (lane m-loadfail) where each run ended
     if (harnessAsk) return STOP;
     if (!treeDone && (oP.harness === 'stack overflow' || oC.harness === 'stack overflow' || oP.harness === 'timeout' || oC.harness === 'timeout')) { // the stop may be the recorder's: once more without it, on fresh environments; a second stop stands
       recorderRetries++; sides = await mountSides(i); if (harnessAsk) return STOP; [oP, oC] = await observeBoth(sides, false);
