@@ -141,7 +141,8 @@ function freeNames(st, top) {
     ts.forEachChild(n, walk);
   };
   walk(st);
-  return used;
+  const self = new Set(st.name && ts.isIdentifier(st.name) ? [st.name.text] : ts.isVariableStatement(st) ? st.declarationList.declarations.filter((d) => ts.isIdentifier(d.name)).map((d) => d.name.text) : []); // its own name is no shadow
+  return Object.defineProperty(used, 'shadows', { value: [...own].filter((n) => top.has(n) && !self.has(n)) }); // (the lead's ruling of 23 Nov) inner names that are also module names
 }
 const readSf = (f) => { try { return ts.createSourceFile(f, fs.readFileSync(f, 'utf8'), ts.ScriptTarget.Latest, true, kindOf(f)); } catch { return null; } };
 // what a name binds, read for the comparison: a declaration (its file's text of it), a package's export, or nothing found
@@ -154,8 +155,12 @@ function boundTo(sf, b, name) {
 }
 // every free name the two statements read binds the same on both sides; the first that does not is named
 function freeSame(a, b, depth = 0) {
-  const ta = topBindings(a.sf), tb = topBindings(b.sf);
-  for (const n of [...new Set([...freeNames(a.st, ta), ...freeNames(b.st, tb)])]) {
+  const ta = topBindings(a.sf), tb = topBindings(b.sf), fa = freeNames(a.st, ta), fb = freeNames(b.st, tb);
+  // (the lead's ruling of 23 Nov) a name declared inside that its module also binds: read by name, it hides the module's
+  // name in the whole statement, so the comparison cannot tell which one a use reads: not the same. LEAN_BREAK=import-bind-shadow: as before
+  const sh = broken('import-bind-shadow') ? [] : [...new Set([...fa.shadows, ...fb.shadows])];
+  if (sh.length) return { same: false, why: `moved: it declares ${sh[0]} inside, a name its module also binds (names are read by name, not by scope): not compared` };
+  for (const n of [...new Set([...fa, ...fb])]) {
     const x = ta.get(n), y = tb.get(n);
     if (!x || !y) return { same: false, why: `moved: it reads ${n}, which ${!x ? 'the file it moved from' : 'the module it moved to'} does not bind` };
     if (depth + 1 > FREE_DEPTH) return { same: false, why: `moved: its free names nest past ${FREE_DEPTH} levels (at ${n}): not compared` };
