@@ -329,6 +329,9 @@ export const JOINED = [
   'tests/writer-jest-test-form.mjs',
   'tests/writer-node-module-type.mjs',
   'tests/zero-fill-memory.mjs',
+  'tests/written-reach.mjs',
+  'tests/guard-targets.mjs',
+  'tests/import-binding.mjs',
 ];
 export const EXPECTED_RED = [
   'tests/observed-two-form.mjs',
@@ -336,7 +339,4 @@ export const EXPECTED_RED = [
   'tests/w9ab-world-calls.mjs',
   'tests/w9cx-cpu-bounds.mjs',
   'tests/w9ey-hunk-sites.mjs',
-  'tests/written-reach.mjs',
-  'tests/guard-targets.mjs',
-  'tests/import-binding.mjs',
 ];
