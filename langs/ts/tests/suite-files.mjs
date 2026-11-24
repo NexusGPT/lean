@@ -170,6 +170,7 @@ export const JOINED = [
   'tests/member-writes.mjs',
   'tests/memo-slots.mjs',
   'tests/memory-stop.mjs',
+  'tests/meta-env-call.mjs',
   'tests/meta-env-runner.mjs',
   'tests/model-callable-member.mjs',
   'tests/model-lacking-member.mjs',

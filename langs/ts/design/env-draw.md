@@ -104,3 +104,29 @@ runPairConfigs`, switch `env-configs`, `exec/env-draw.mjs tiedValues`):
 
 Stand-ins joined to tests/env-draw.mjs (fixtures/env-draw/configs): `one_side` (the candidate's guard refuses a value the parent's accepts: the configuration is a difference of the two loads, the row is that ASK, `found ... a difference of the two loads under the configuration MODE="b"`: this path was right), `neither_side` (both guards refuse a value the code compares: not compared, named, the row not opened; RED before: the nested run's unit ran on what the stopped load defined (w9ep rule 6) and read a WITNESS from a state the program never reaches; the load-ended check now comes first), `time_ends` (the time seam `opts.configStepMs`: each run counts as that many ms of the unit's time: the row is open and names the configurations not compared with the unit's seconds used).
 The unit's bound is CPU time of the whole worker (design/w9cx-cpu-bounds.md) and covers the first assignment's run and every configuration together; they are not a share of it each. A configuration takes the unit's whole input set (about as much CPU as the first run). Before each configuration runPairConfigs stops when the CPU spent plus the last run's CPU passes the bound: the rest are `not compared: the unit's time ended` and open the row. Measured (out/cost-share.log, a unit of about 53 s a configuration, 200 inputs, bound 120 s): one configuration 53 s; two 112 s; four configurations: before the repair 131 s and the worker killed by the bound at the third (ASK spin-bound: the first assignment's pass lost too: the check measured wall time from after the first run, a defect of this lane); after it 106 s, two configurations compared, two not compared, the row open. So a unit that fits its time with one configuration ends on time with four, but compares only as many as fit; a unit using over half its time with one cannot be compared under a second. No change of the bound without the lead's word.
+
+## A read at a call (the lead's ruling of 24 Nov)
+
+**The fault.** The join made `import.meta.env.<name>` on the pair path a read of the process model. The model draws a
+value at each call for a name nothing sets (undefined on 4 inputs of 10, a string on 6). A unit that reads such a name
+at a call then ran under values that changed from input to input. The input search cannot aim an environment value, so
+it lost a changed line it reached before: on the hard set one planted change (a call deleted inside an effect callback
+of a component) read "the difference needs other hunks, not the edit"; the search tried 270 inputs and kept none, where
+it kept one after 41 tries before the join. The rerun of that case on each commit of the day names the join; the rerun
+with `meta-env-pair` off finds the line again.
+
+**The rule** (exec/run.mjs sandbox, `__lean_metaEnv`). A name is the process model's only when something set or fixed it:
+- the load read it (the piece's own aim: a load that stops on an environment value; a call then reads what the load read);
+- the environment sets it (installEnvironment), or lean drew it for the load (`envDraws`);
+- the program itself wrote it.
+Any other name read at a call is undefined on every input, as before the join. The runner's own keys stand.
+
+**What it costs, said on the row.** A change that shows only under a value nothing sets is not reached: the row is
+open and names the condition (`the condition at line N never took its false branch`), never a pass. `process.env` at a
+call is drawn as before (lane w9eu): this ruling is about `import.meta.env` on the pair path alone.
+
+**Open.** Values of the environment at a call are an input like any other; the sound way to try them is the one the
+load has (the values the code compares the name with, as configurations), or a search that can aim them. Not built.
+
+**Switch.** `LEAN_BREAK=meta-env-call`: every read is the process model's, as the join had it.
+**Test.** tests/meta-env-call.mjs (4 checks; `--break` fails the first two).
