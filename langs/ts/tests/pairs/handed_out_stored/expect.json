@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/handed-out.md) form b: a callback register hands keep(), which stores it in its module; the changed line is inside it and the run never calls it. On 232b8160c0: PASS-bounded, 'no input completes line 5'. With the rule: driven after the run on drawn numbers (its own declaration), WITNESS; its drive says via handed-out.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "register": "WITNESS"
+ }
+}

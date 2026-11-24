@@ -779,6 +779,9 @@ export function specOf(file, unitName, opts = {}) {
   // reads the route again, as before
   const handedAnswers = new Map();
   const handedParams = (route, hint = null) => {
+    // (m-hard-ask, design/handed-out.md) HANDED_OWN: the parameters the function declares itself, read at the unit's one
+    // expression of it (a function stored by the program, reached by no route of the returned value); none or two: null
+    if (route === HANDED_OWN) { if (broken('handed-out-drive') || typeof hint !== 'function') return null; const key = functionKey(hint); const all = []; const w = (n) => { if ((ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && n.parameters) all.push({ node: n, wrapped: true, key: paramsKey(n.parameters.map((q) => ({ name: q.name.getText(sf), rest: !!q.dotDotDotToken }))) }); ts.forEachChild(n, w); }; if (u.fn?.body) ts.forEachChild(u.fn.body, w); const hit = all.filter((x) => x.key === key); return new Set(hit.map((x) => x.node)).size === 1 ? declarationOf(hit[0]) : null; }
     if (broken('hs-drive-handed-once')) return handedRead(route, hint);
     const key = JSON.stringify(route.map((x) => (x === HANDED_CALL ? { call: true } : x))) + '|' + (typeof hint === 'function' ? functionKey(hint) : typeof hint === 'string' ? hint : '');
     if (!handedAnswers.has(key)) handedAnswers.set(key, handedRead(route, hint));
@@ -841,6 +844,7 @@ export function specOf(file, unitName, opts = {}) {
   return Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, ...(patternsNotRead.length ? { patternsNotRead } : {}), shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), ...(paths ? { paths: { keys: paths.keys, params: jsThis ? paths.params.map((i) => i + 1) : paths.params, strings: PATH_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}), ...(constructed ? { constructed } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }), 'meets', { value: meets }), 'jsonTexts', { value: jsonTextsOf(u) }); // not enumerable: a spec's serialised form (records, caches) is unchanged
 }
 export const HANDED_CALL = Symbol('a call of the handed-out function'); // a step of a handedParams route
+export const HANDED_OWN = Symbol('the handed-out function\'s own declaration'); // (m-hard-ask, design/handed-out.md) handedParams(HANDED_OWN, fn)
 
 // ----- (lane hs-fn-drive, design/hs-fn-drive.md) the function expressions a unit hands out, read by syntax -----
 // From each return expression of the unit's own body (not a nested function's; an arrow's expression body): a function
@@ -1352,6 +1356,32 @@ const admitsUndefined = (s, defs, d = 0) => !!s && d < 8 && (s.kind === 'undefin
 // conditions that guard its statements; with `par`, the comparisons and conditions the two versions do not share, as
 // before. One reading, one tier (gen.mjs changedTurn) and one set of search moves for both paths
 export function guardTargets(cand, constOf) { return changedTargets(cand, null, constOf); }
+// (m-hard-ask, design/drive-boundaries.md) the state a component's command sets from its event, compared with a constant:
+// `const [S, setS] = useState(...)`, a comparison of S with a numeric or string literal anywhere in the component (the
+// comparisons of COMPARE, as the changed-path tier reads them), and `setS(<p.a.b>)` inside a function expression whose
+// first parameter is p: [{ chain: ['a', 'b'], values }], the values a constant's and, for an integer, its two neighbours
+// (the tier's values). Syntax only, one component. LEAN_BREAK=rendered-state-meets: none
+export function stateMeetsOf(fn) {
+  if (!fn?.body || broken('rendered-state-meets')) return [];
+  const states = new Map(); // setter name -> state name
+  const walk = (n, f) => { f(n); ts.forEachChild(n, (c) => walk(c, f)); };
+  walk(fn.body, (n) => { if (ts.isVariableDeclaration(n) && n.name && ts.isArrayBindingPattern(n.name) && n.initializer && ts.isCallExpression(n.initializer) && /(^|\.)useState$/.test(n.initializer.expression.getText())) { const [a, b] = n.name.elements; if (a && b && !ts.isOmittedExpression(a) && !ts.isOmittedExpression(b) && ts.isIdentifier(a.name) && ts.isIdentifier(b.name)) states.set(b.name.text, a.name.text); } });
+  if (!states.size) return [];
+  const consts = new Map(); // state name -> values
+  const lit = (e) => (ts.isNumericLiteral(e) ? Number(e.text) : ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand) ? -Number(e.operand.text) : ts.isStringLiteral(e) ? e.text : undefined);
+  const stateNames = new Set(states.values());
+  walk(fn.body, (n) => { if (ts.isBinaryExpression(n) && COMPARE.has(n.operatorToken.kind)) { for (const [x, y] of [[n.left, n.right], [n.right, n.left]]) if (ts.isIdentifier(x) && stateNames.has(x.text)) { const v = lit(y); if (v !== undefined) { const vs = consts.get(x.text) ?? []; for (const w of typeof v === 'number' && Number.isInteger(v) ? [v, v - 1, v + 1] : [v]) if (!vs.includes(w)) vs.push(w); consts.set(x.text, vs); } } } });
+  const out = [];
+  walk(fn.body, (n) => {
+    if (!(ts.isCallExpression(n) && ts.isIdentifier(n.expression) && states.has(n.expression.text) && n.arguments.length === 1)) return;
+    const values = consts.get(states.get(n.expression.text)); if (!values?.length) return;
+    let h = n.parent; while (h && !(ts.isArrowFunction(h) || ts.isFunctionExpression(h))) h = h.parent;
+    const p = h?.parameters?.[0]; if (!p || !ts.isIdentifier(p.name)) return;
+    const chain = []; let e = n.arguments[0]; while (ts.isPropertyAccessExpression(e)) { chain.unshift(e.name.text); e = e.expression; }
+    if (ts.isIdentifier(e) && e.text === p.name.text && chain.length && !out.some((o) => o.chain.join('.') === chain.join('.'))) out.push({ chain, values });
+  });
+  return out;
+}
 export function changedTargets(cand, par, constOf) {
   const textOf = (side, n) => n.getText(side.sf).replace(/\s+/g, ' ');
   if (par && textOf(cand, cand.unit.node) === textOf(par, par.unit.node)) return [];

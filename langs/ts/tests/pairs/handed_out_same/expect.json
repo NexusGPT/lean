@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/handed-out.md) the stored callback's change is a refactor: the drives complete its line on both sides and agree: PASS-bounded, its words naming the drives.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "register": "PASS-bounded"
+ }
+}
