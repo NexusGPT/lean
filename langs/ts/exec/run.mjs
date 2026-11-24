@@ -32,7 +32,8 @@ import { guard as libGuard } from './guard-state.mjs'; // (design/lib-outside-ca
 import { buildPlatformLib } from './fakes/web/platform.mjs';
 import crypto from 'node:crypto';
 import { broken } from '../break.mjs';
-import { drawSearch, drawnWords, moduleTexts } from './env-draw.mjs'; // (lane m-envload, design/env-draw.md)
+import { drawSearch, drawnWords, moduleTexts, noteLoadedUnder } from './env-draw.mjs';
+import { runnerRow } from './runner-table.mjs'; // (lane m-envload) the runner's own import.meta.env keys (metaEnv) // (lane m-envload, design/env-draw.md)
 import { joinRealms } from './realm-join.mjs'; // (lane m-hard-survivors-class-identity)
 import { holdHostState, restoreHostState, setStageSource, resetHostNotes, takeHostNotes } from './host-state.mjs'; // (lane m-hard-survivors-guard-restore, m-hard-survivors-host-truth)
 import { rebindings } from './import-bind.mjs'; // (lane m-merge-lean-import-bind) a changed import reached only when what it binds is shown the same
@@ -537,6 +538,8 @@ const metaMarks = (metaUrl) => (context) => {
   const paths = broken('hs-meta-paths') ? {} : metaPaths(metaUrl);
   const visit = (n) => {
     if (ts.isPropertyAccessExpression(n) && isMeta(n.expression) && n.name.text === 'url') return f.createStringLiteral(metaUrl);
+    // (lane m-envload, design/env-draw.md) `import.meta.env` under a runner that has one (installEnvironment defines the sandbox's `__lean_metaEnv`): the runner's object, whose other keys are the process model's reads, the one reader of environment reads. LEAN_BREAK=meta-env-pair: an empty object's member, as before
+    if (ts.isPropertyAccessExpression(n) && isMeta(n.expression) && n.name.text === 'env' && !broken('meta-env-pair')) return f.createPropertyAccessExpression(f.createIdentifier('globalThis'), '__lean_metaEnv');
     if (ts.isPropertyAccessExpression(n) && isMeta(n.expression) && Object.hasOwn(paths, n.name.text)) return f.createStringLiteral(paths[n.name.text]);
     if (isMeta(n)) return f.createParenthesizedExpression(f.createObjectLiteralExpression(broken('hs-meta-paths') ? [] : [['url', metaUrl], ...Object.entries(paths)].map(([k, v]) => f.createPropertyAssignment(k, f.createStringLiteral(v))))); // the object itself (`const { dirname } = import.meta`): its members as above
     return ts.visitEachChild(n, visit, context);
@@ -1551,6 +1554,7 @@ export function sandbox(env, root) {
     if (env.environment) return env.environment;
     const reading = environmentOf(abs, { as: nameOf(abs), ...(env.environmentNamed ? { named: env.environmentNamed } : {}), ...(ownText !== null && !broken('hs-test-environment-virtual') ? { text: ownText } : {}) }); // (lane hs-eval-units) a block of tests runs under the config that collects its file; (lane hs-test-environment) a file lean holds in memory (a proposed test, the loader's `ownText`) states its docblock in its text. LEAN_BREAK=hs-test-environment-virtual: read from the disk, as before
     env.environment = reading; env.environmentDid = { setup: new Map(), aliased: new Set(), globalsRead: new Set() };
+    if (!broken('meta-env-pair') && runnerRow(reading.runner)?.metaEnv && !('__lean_metaEnv' in g)) { const fixed = runnerRow(reading.runner).metaEnv(reading); let made = null; const base = () => { try { return g.process?.env; } catch { return undefined; } }; Object.defineProperty(g, '__lean_metaEnv', { configurable: true, enumerable: false, get() { return (made ??= new Proxy({}, { get: (t, k) => (typeof k !== 'string' ? undefined : Object.hasOwn(fixed, k) ? fixed[k] : base()?.[k]), has: (t, k) => typeof k === 'string' && (Object.hasOwn(fixed, k) || (base() ? k in base() : false)), set: (t, k, v) => { const e = base(); if (typeof k === 'string' && e) e[k] = v; return true; } })); } }); } // (lane m-envload) the runner's import.meta.env, as new-unit.mjs metaEnvOf
     env.environmentEnv = !broken('w9eu-environment-vars') && reading.env && typeof reading.env === 'object' ? new Map(Object.entries(reading.env)) : null; // (lane w9eu) the variables the environment sets: the process fake's first values (exec/fakes/process.mjs), a setup file and the unit's module read them so
     // (lane w9co2, design/w9co2-platform-by-environment.md) the behavioural sets the kind holds and the sandbox does not
     // yet: under a browser kind the platform set (lib.dom's classes and typed host objects, lane w9co), under node none
@@ -3077,7 +3081,7 @@ async function runPairInFlight(opts) {
   if (unitRecord.loadEnded) { const e = Object.values(unitRecord.loadEnded)[0]; res.loadEnded = unitRecord.loadEnded; res.reason = [res.reason, `the module's load ended under lean's world on both sides (${e.error}); the unit ran on what the load defined before it`].filter(Boolean).join('; '); }
   // (lane m-envload, design/env-draw.md) a unit run after lean drew an environment value for a module whose load stopped without it: the row says which value, for which name
   if (unitRecord.envDrawn) {
-    res.envDrawn = unitRecord.envDrawn; res.reason = [res.reason, drawnWords({ draws: new Map(Object.entries(unitRecord.envDrawn.draws)) })].filter(Boolean).join('; ');
+    res.envDrawn = unitRecord.envDrawn; res.reason = [res.reason, drawnWords({ draws: new Map(Object.entries(unitRecord.envDrawn.draws)), sources: new Map(Object.entries(unitRecord.envDrawn.sources ?? {})) })].filter(Boolean).join('; ');
   }
   if (networkDenied()) unitRecord.sandbox = res.sandbox ?? sandboxEntry(deniedFrom); // the mode, what holds it, and every connection or lookup it refused, with the side that made it; a unit run in another process (new-unit.mjs) brings that process's entry
   if (opts.sandboxSpawn) res.sandboxSpawned = spawnRefusals().slice(spawnFrom); // the programs this unit's code tried and the list refused; the parent adds them to the list's rows
@@ -4029,7 +4033,8 @@ async function runPairOnce(opts) {
       mountedEnvs[name] = env; // (lane w9cp) the bound names what each side's loader took from the repository
       try { exportsObj = sandbox(env, roots[name]).load(file); realmGuard(name, `load (input ${i})`, i); } catch (e) { realmGuard(name, `load (input ${i})`, i); if (e && e.ownThrow && files.length > 1) { (ownThrows ??= []).push([name, String(e.message).slice(0, 200)]); continue; } harnessAsk = `${name}: load failed: ${String(e && e.message).slice(0, 200)}`; if (!aside) console.error(`lean: ${name}: load failed (input ${i}): ${String(e && e.stack || e).split('\n').slice(0, 6).join(' | ').slice(0, 900)}`); break; } // (lane w9g34) the stack's head on stderr, where the record keeps its tail: a load that failed once in six runs of one tree (typescript-go#4030~h1, `Unexpected token '.'`) left only its message
       // (lane m-envload, design/env-draw.md) the load stopped after it read an environment value: lean draws values of the forms the code asks for, loads both sides again with them and mounts again. LEAN_BREAK=env-draw: as before
-      if (env.loadThrew && !envPlan.tried && !aside && !broken('env-draw') && env.envReads?.size) { envPlan.tried = true; const found = await drawSearch({ names: [...env.envReads.keys()], texts: [...moduleTexts(parent), ...moduleTexts(candidate)], tryLoad: (draws) => trialLoads(files, draws) }); unitRecord.envDrawTrials = found ? found.trials : null; if (found?.draws) { envPlan.draws = found.draws; envPlan.found = found; unitRecord.envDrawn = { by: 'lean', draws: Object.fromEntries(found.draws), forms: found.forms, trials: found.trials.length }; return mountSides(i, recipe, world, files, aside); } }
+      if (envPlan.draws && unitRecord.envDrawn && !aside) noteLoadedUnder(unitRecord.envDrawn, env); // (lane m-envload) the values this input's load read of the drawn variables
+      if (env.loadThrew && !envPlan.tried && !aside && !broken('env-draw') && env.envReads?.size) { envPlan.tried = true; const found = await drawSearch({ names: [...env.envReads.keys()], texts: [...moduleTexts(parent), ...moduleTexts(candidate)], tryLoad: (draws) => trialLoads(files, draws) }); unitRecord.envDrawTrials = found ? found.trials : null; if (found?.draws) { envPlan.draws = found.draws; envPlan.found = found; unitRecord.envDrawn = { by: 'lean', draws: Object.fromEntries(found.draws), sources: Object.fromEntries(found.sources), forms: found.forms, trials: found.trials.length }; return mountSides(i, recipe, world, files, aside); } }
       env.receiverDraw = j; // (lane m-hard-ask-public-state) the draw a constructed receiver's open fields follow
       let u = pickUnit(exportsObj, spec, env);
       if (!u) { harnessAsk = env.callbackRefusal ?? `${name}: unit ${unit} not exported`; break; }

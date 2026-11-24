@@ -1607,7 +1607,7 @@ async function runNewInner(opts) {
       if (broken('env-draw') || !env0.envReads?.size) throw e0;
       const found = await drawSearch({ names: [...env0.envReads.keys()], texts: moduleTexts(abs), tryLoad: async (draws) => { const t = new Environment(seed * 7919); t.envDraws = draws; let ok = true; try { await loadCandidate(abs, t, options, ms, sources); } catch { ok = false; } return { ok, reads: t.envReads ?? new Map() }; } });
       if (!found?.draws) throw e0;
-      options.envDraws = found.draws; envDrawn = { by: 'lean', draws: Object.fromEntries(found.draws), forms: found.forms, trials: found.trials.length };
+      options.envDraws = found.draws; envDrawn = { by: 'lean', draws: Object.fromEntries(found.draws), sources: Object.fromEntries(found.sources), loadedUnder: Object.fromEntries([...found.draws].map(([k, v]) => [k, [v]])), forms: found.forms, trials: found.trials.length };
       await loadCandidate(abs, new Environment(seed * 7919), options, ms, sources);
     }
   } catch (e) { const r = loadFailure(base, e, 0, bound); return { ...r, records: [coverage('load', r.reason)] }; }
@@ -1631,7 +1631,7 @@ async function runNewInner(opts) {
   const shapes = new Map(), fakes = new Set(), faultExamples = [];
   const throwsSeen = []; // (lane m-hard-ask-first-throw) each draw's throw, read for new:draws firstThrow
   const book = recordBook();
-  if (envDrawn) book.add({ kind: 'new:env-drawn', ...envDrawn, claim: drawnWords({ draws: new Map(Object.entries(envDrawn.draws)) }) }); // (lane m-envload)
+  if (envDrawn) book.add({ kind: 'new:env-drawn', ...envDrawn, claim: drawnWords({ draws: new Map(Object.entries(envDrawn.draws)), sources: new Map(Object.entries(envDrawn.sources)) }) }); // (lane m-envload)
   resetIdentityReads(); // (m-hard-ask) the runtime's identity this unit's run reads (fakes/process.mjs)
   resetQuietCoreReads(); // (m-hard-ask) the core-object members its load reads quietly (fake.mjs)
   const worldAll = [], heldGlobals = new Set(); let lastKinds = null; // (lane w9cs) the world rows of every input's environment (new:world); the faked modules' kinds
@@ -1885,7 +1885,7 @@ async function runNewInner(opts) {
   { const rows = mergeWorldRows(worldAll); if (rows) book.add({ kind: 'new:world', rows: rows.sort((a, b) => b.n - a.n).slice(0, 48), claim: 'the world values this unit\'s inputs met, by provenance kind, name, when (load, run) and what lean answered; no claim about the unit' }, 'world'); } // (lane w9cs, design/w9cs-world-model.md rule 5)
   if (realGraph() && [...linkedKept.keys()].some((m) => fakes.has(m))) book.add({ kind: 'new:kept', modules: [...linkedKept].filter(([m]) => fakes.has(m)).map(([module, reason]) => ({ module, reason })).sort((x, y) => x.module.localeCompare(y.module)), claim: 'the modules this second attempt kept as lean\'s handles: a real module that throws at load stays a handle, and so does every importer that reads it at load' }); // (m-hard-ask, design/real-or-fake.md) the keep
   if (!reach.closed) book.add({ ...coverage('draw', decl?.overloaded ? 'the unit is overloaded: its callers are admitted by its overload signatures, which this reading does not take one by one' : !declared ? 'the declaration was not read' : reach.admitted === 0 ? `no drawn input is one the declared types say they admit (${reach.notAdmitted} of ${reach.inputs}: a parameter type lean reads as opaque, a type parameter, or a draw wider than the declaration)${standInText(reach)}` : `every admitted input reached the world (${reach.world} of ${reach.admitted}): ${[...reach.worldOps.keys()].slice(0, 4).join('; ')}`), ...(reach.params ? { params: refusedSummary(reach.params) } : {}) }, 'coverage draw');
-  return { ...base, verdict: 'NEW', ...(envDrawn ? { reason: drawnWords({ draws: new Map(Object.entries(envDrawn.draws)) }) } : {}), loaded: true, inputs: n, seed, fakes: [...fakes].sort(), faults, faultExamples, traceShape: [...shapes.values()], bound, records: book.list(), declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}), ...(tests ? { tests: tests.summary } : {}), ...(networkDenied() ? { sandbox: sandboxEntry() } : {}), ...(opts.sandboxSpawn ? { sandboxSpawned: spawnRefusals() } : {}) };
+  return { ...base, verdict: 'NEW', ...(envDrawn ? { reason: drawnWords({ draws: new Map(Object.entries(envDrawn.draws)), sources: new Map(Object.entries(envDrawn.sources)) }) } : {}), loaded: true, inputs: n, seed, fakes: [...fakes].sort(), faults, faultExamples, traceShape: [...shapes.values()], bound, records: book.list(), declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}), ...(tests ? { tests: tests.summary } : {}), ...(networkDenied() ? { sandbox: sandboxEntry() } : {}), ...(opts.sandboxSpawn ? { sandboxSpawned: spawnRefusals() } : {}) };
 }
 
 // a call as a test restates it (new-test.mjs): its input, its outcome, the statements of the probed unit it completed; the

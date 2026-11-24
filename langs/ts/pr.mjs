@@ -1106,6 +1106,7 @@ function deferredClass(ledger, rel) {
 
 export function coverageOf(result) {
   const lanes = result.certificate?.lanes ?? {};
+  if (lanes.B?.record?.envDrawn && /^PASS/.test(result.verdict) && !broken('env-draw-pass-word')) return 'failed:env-drawn-pass'; // (lane m-envload, the lead's word of 24 Nov) a pass under a value lean drew for a module whose load stopped without it is new evidence: its own coverage word, read as open until the lead rules (design/env-draw.md); the record's envDrawn is the proof it was drawn
   if (['WITNESS', 'PASS-proved', 'PASS-typed', 'PASS-decided', 'PASS-bounded', 'NEW', 'IN-SCOPE'].includes(result.verdict)) return 'checked';
   const reason = lanes.B?.reason ?? result.reason ?? '';
   if (lanes.B?.bound?.statedDifference?.kind === 'load-difference') return 'stated:load-difference';

@@ -62,16 +62,28 @@ for (const [name, env, value] of [['env_draw_present', 'SECRET_KEY', 'drawn'], [
     const test = ((row?.records ?? row?.certificate?.newUnit?.records ?? []).find((x) => x.kind === 'new:proposed-test') ?? {}).text ?? '';
     return { row, test, status: r.status, text: JSON.stringify({ verdict: row?.verdict ?? null, coverage: row?.coverage ?? null, reason: String(row?.reason ?? '').slice(0, 160) }) };
   };
+  const recordOf = (row, kind) => (row?.records ?? row?.certificate?.newUnit?.records ?? []).find((x) => x.kind === kind) ?? null;
+  const SOURCE = { 'guard-present': 'simply present', 'parse-number': 'a number the module makes of it', 'parse-address': 'an address the module makes of it', 'literal-compare': 'a literal the module compares it with', 'config-other-module': 'simply present', 'helper-other-module': 'simply present', 'meta-guard': 'simply present', 'meta-number': 'a number the module makes of it', 'meta-literal': 'a literal the module compares it with', 'unrelated-comparisons': 'a literal the module compares it with', 'big-file-beside': 'simply present' };
   for (const form of Object.keys(FORMS)) {
-    const name = FORMS[form].name;
-    const n = rowOf(form, 'new', false);
-    if (name) {
-      ok(n.row?.verdict === 'NEW' && n.row?.coverage === 'checked' && new RegExp(`environment value drawn by lean: ${name}=`).test(n.row?.reason ?? ''), `pr new ${form}: NEW, checked, the row says lean drew ${name} (got ${n.text})`);
-      ok(new RegExp(`process\\.env\\.${name} = `).test(n.test), `pr new ${form}: the written test sets ${name} before it loads the module (got ${JSON.stringify(n.test.slice(0, 200))})`);
-    } else ok(n.row?.verdict === 'NEW' && n.row?.reason === 'new file: no parent to compare with', `pr new ${form}: the control reads as before (got ${n.text})`);
+    const names = FORMS[form].names ?? (FORMS[form].name ? [FORMS[form].name] : []), name = names[0];
+    if (FORMS[form].only !== 'changed') {
+      const n = rowOf(form, 'new', false);
+      if (name) {
+        ok(n.row?.verdict === 'NEW' && n.row?.coverage === 'checked' && names.every((x) => new RegExp(`environment values? drawn by lean: .*${x}=`).test(n.row?.reason ?? '')), `pr new ${form}: NEW, checked, the row says lean drew ${names.join(' and ')} (got ${n.text})`);
+        ok(names.every((x) => new RegExp(`process\\.env\\.${x} = `).test(n.test)), `pr new ${form}: the written test sets ${names.join(' and ')} before it loads the module (got ${JSON.stringify(n.test.slice(0, 200))})`);
+        const rec = recordOf(n.row, 'new:env-drawn');
+        ok(names.every((x) => Array.isArray(rec?.loadedUnder?.[x]) && rec.loadedUnder[x].length === 1 && rec.loadedUnder[x][0] === rec.draws[x]) && (!SOURCE[form] || rec?.sources?.[name] === SOURCE[form]), `pr new ${form}: the record names the source (${SOURCE[form] ?? 'any'}) and the values the inputs loaded under (got ${JSON.stringify(rec ? { sources: rec.sources, loadedUnder: rec.loadedUnder } : null)})`);
+        if (form === 'big-file-beside') ok(rec?.forms?.filesSkipped === 1, `pr new ${form}: the file over the byte bound is not read for the forms and is counted (got ${JSON.stringify(rec?.forms)})`);
+      } else ok(n.row?.verdict === 'NEW' && n.row?.reason === 'new file: no parent to compare with' && !recordOf(n.row, 'new:env-drawn'), `pr new ${form}: the control reads as before (got ${n.text})`);
+    }
+    if (FORMS[form].only === 'new') continue;
     const c = rowOf(form, 'changed', true);
-    if (name && !['helper-other-module', 'parse-address'].includes(form)) ok(c.row?.verdict === 'WITNESS' && new RegExp(`environment value drawn by lean: ${name}=`).test(c.row?.reason ?? ''), `pr changed ${form}: WITNESS and the row says lean drew ${name} (got ${c.text})`);
-    else ok(c.row?.verdict === 'WITNESS' && !/drawn by lean/.test(c.row?.reason ?? ''), `pr changed ${form}: WITNESS, nothing drawn by lean (the world's own draws, or no variable) (got ${c.text})`);
+    const crec = c.row?.certificate?.lanes?.B?.record?.envDrawn ?? null;
+    if (form === 'number-above-bound') ok(c.row?.verdict === 'PASS-bounded' && c.row?.coverage === 'failed:env-drawn-pass' && crec?.draws?.APP_LIMIT === '1' && JSON.stringify(crec?.loadedUnder?.APP_LIMIT) === '["1"]', `pr changed ${form}: a bounded pass under a drawn value that never reaches the bound the code tests: coverage failed:env-drawn-pass, the record names the values loaded under (got ${c.text} ${JSON.stringify(crec?.loadedUnder ?? null)})`);
+    else if (name && !['helper-other-module', 'parse-address'].includes(form)) {
+      ok(c.row?.verdict === 'WITNESS' && names.every((x) => new RegExp(`environment values? drawn by lean: .*${x}=`).test(c.row?.reason ?? '')), `pr changed ${form}: WITNESS and the row says lean drew ${names.join(' and ')} (got ${c.text})`);
+      ok(names.every((x) => Array.isArray(crec?.loadedUnder?.[x]) && crec.loadedUnder[x].length >= 1) && !!crec?.sources?.[name], `pr changed ${form}: the record names the source and the values the compared inputs loaded under (got ${JSON.stringify(crec ? { sources: crec.sources, loadedUnder: crec.loadedUnder } : null)})`);
+    } else ok(c.row?.verdict === 'WITNESS' && !/drawn by lean/.test(c.row?.reason ?? ''), `pr changed ${form}: WITNESS, nothing drawn by lean (the world's own draws, or no variable) (got ${c.text})`);
   }
   fs.rmSync(tmp, { recursive: true, force: true });
 }
