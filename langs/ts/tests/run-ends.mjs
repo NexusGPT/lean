@@ -35,6 +35,11 @@ const counted = (r, s, causes) => side(r, s).filter((e) => causes.includes(e.cau
   for (const s of ['parent', 'candidate']) ok(side(r, s).length === 1 && side(r, s)[0].cause === 'returned' && side(r, s)[0].line === 2 && side(r, s)[0].inputs === N, `a guard that returns: all ${N} ${s} runs end at line 2, cause returned (got ${shown(r)})`); }
 { const r = await run('reached');
   ok(r.verdict !== 'PASS-bounded' && ['parent', 'candidate'].every((s) => counted(r, s, ['returned']) >= 1 && side(r, s).every((e) => e.cause === 'returned')), `a function that reaches its change: every run returned (the draws stop at the first difference, so one input or more), a difference found or held (got ${shown(r)})`); }
+{ const r = await run('many-calls');
+  const p = r.bound?.runEnds?.byCause?.parent ?? {}, total = Object.values(p).reduce((x, y) => x + y, 0);
+  ok(total === r.bound?.runEnds?.inputs && (p['world fault'] ?? 0) >= 1 && !p.returned, `40 calls into the world in a row: no run of the draws reaches the change, the seeded faults of the world end them (byCause sums to the inputs; world fault >= 1; none returned) (got ${shown(r)} ${JSON.stringify(p)})`);
+  const q = await run('ctor-throws');
+  ok(q.bound?.runEnds?.byCause?.parent?.threw === N && q.bound.runEnds.byCause.candidate.threw === N, `byCause: the per-side totals of the causes (got ${JSON.stringify(q.bound?.runEnds?.byCause)})`); }
 // the row pr.mjs writes: runEnds beside reach when the change was not all reached, none when it was; the verdict is the same either way
 {
   const { prReport } = await import('../pr.mjs');
