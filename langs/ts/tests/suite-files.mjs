@@ -201,6 +201,7 @@ export const JOINED = [
   'tests/own-deref-unblock.mjs',
   'tests/own-text-head.mjs',
   'tests/run-ends.mjs',
+  'tests/quiet-pass.mjs',
   'tests/own-throw-load.mjs',
   'tests/package-rows.test.mjs',
   'tests/pr-quiet-faults.mjs',

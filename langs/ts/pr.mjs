@@ -1350,6 +1350,7 @@ async function prReportRun(opts) {
     const f = !intakeRow(r) && ledger.files.find((x) => x.file === r.file), c = f && ledger.components?.get(f.id);
     if (c) mapRow(r, r.file, c, ledger.sources.get(f.id));
     const reach = !intakeRow(r) && reachOf(r, c ? (side, line) => (c[side === 'parent' ? 'old' : 'new'] ? componentLines(c[side === 'parent' ? 'old' : 'new'], line, line)[0] : line) : null); // (lane hs-reach-honest) the changed statements lane B's inputs reached, on the row (design/hs-reach-honest.md)
+    if (r.certificate?.lanes?.B?.bound?.quietPass && !broken('quiet-pass')) r.quietPass = r.certificate.lanes.B.bound.quietPass; // (lane m-loadfail, design/quiet-pass.md) the drawn inputs ran again with the seeded faults off: how many, why, how many completed the change
     if (reach) { r.reach = reach; if (r.certificate?.lanes?.B?.bound?.runEnds && !(reach.targets > 0 && reach.reached >= reach.targets) && !broken('run-ends')) r.runEnds = r.certificate.lanes.B.bound.runEnds; reachRule(r, { component: !!c }); } // (lane m-loadfail, design/run-ends.md) where the runs ended, beside the reach key of a row whose change was not all reached; read by no verdict // a bounded PASS that did not reach the whole change is ASK, components' rows as any
     else if (!intakeRow(r) && r.verdict === 'PASS-bounded') reachRule(r, { component: !!c }); // (lane m-reach-reach-agree) a bounded PASS with no reach record: lean asks (reach-row.mjs reachRule)
   }
