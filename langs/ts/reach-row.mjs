@@ -20,9 +20,10 @@ export const COMPLETING_FLOOR = 5; // the floor is the smaller of it and the inp
 export const completingFloor = () => { const v = process.env.LEAN_COMPLETING_FLOOR; return v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : COMPLETING_FLOOR; };
 function completingOf(row, mapLine) {
   const bound = row?.certificate?.lanes?.B?.bound;
-  const st = (bound?.behaviour?.statements ?? []).filter((x) => x && x.status === 'agree' && Number.isFinite(x.inputs));
+  const ms = broken('module-statement-count') ? [] : (bound?.reach?.statements ?? []).filter((x) => x && Number.isFinite(x.loads)); // (design/module-statement-count.md) a module unit: the compared loads that completed each changed statement
+  const st = ms.length ? ms.map((x) => ({ side: x.side, line: x.line, inputs: x.loads })) : (bound?.behaviour?.statements ?? []).filter((x) => x && x.status === 'agree' && Number.isFinite(x.inputs));
   if (!st.length) return null;
-  const drawn = Number(bound.behaviour?.inputs?.drawn) || Number(bound.n) || null, planned = Number(bound.n) || drawn;
+  const drawn = (ms.length ? Number(row?.clockCuts?.ran ?? bound.clockCuts?.ran) : Number(bound.behaviour?.inputs?.drawn)) || Number(bound.n) || null, planned = Number(bound.n) || drawn;
   // a cut ended the draws: fewer inputs ran than were planned, or a clock cut / a budget skipped some
   const cut = (drawn && planned && drawn < planned) || Number(row?.clockCuts?.inputs ?? bound.clockCuts?.inputs) > 0 || !!bound.budgetSkipped || Number(bound.skipped?.inputs) > 0 || !!bound.drawsCut;
   return { min: Math.min(...st.map((x) => x.inputs)), ...(drawn ? { drawn } : {}), ...(planned ? { planned } : {}), ...(cut ? { cut: true } : {}), statements: st.slice(0, LISTED).map((x) => ({ side: x.side, line: mapLine ? mapLine(x.side, x.line) : x.line, inputs: x.inputs })), ...(st.length > LISTED ? { more: st.length - LISTED } : {}) };
@@ -88,6 +89,7 @@ export function reachOf(row, mapLine = null) {
   const r = reachCore(row, mapLine);
   if (r && !broken('reach-words')) { const w = reachWords(row); if (w) r.words = w; }
   if (r && !broken('completing-floor')) { const c = completingOf(row, mapLine); if (c) r.completing = c; }
+  { const ms = row?.certificate?.lanes?.B?.bound?.reach?.statements; if (r && Array.isArray(ms) && !broken('module-statement-count')) r.statements = ms.slice(0, LISTED).map((x) => ({ ...x, line: mapLine ? mapLine(x.side, x.line) : x.line })); } // (design/module-statement-count.md) a module unit: the compared loads that completed each changed statement
   return r;
 }
 function reachCore(row, mapLine = null) {
@@ -165,9 +167,10 @@ export function reachRule(row, { component = false } = {}) {
     return row;
   }
   const lines = (r.notReached ?? []).map((x) => `${x.side} ${x.line}${x.nested ? ' (nested)' : ''}`).join(', ') + (r.moreNotReached ? ` and ${r.moreNotReached} more` : '');
+  const whys = (r.statements ?? []).filter((x) => x.why).map((x) => `${x.side} ${x.line}: ${x.why}`).join('; '); // (design/module-statement-count.md) a module unit's statement no compared load completed: why it did not run
   const why = r.measured === false ? `lane B made no count of the changed statements its inputs completed (${r.why})`
     : !(r.targets > 0) ? 'the change holds no statement lane B marks, so no run says it was evaluated'
-    : r.reached < r.targets ? `${r.reached} of ${r.targets} changed statement(s) completed on an input${lines ? `; not reached: ${lines}` : ''}${r.builtNotCalled ? ` (${r.builtNotCalled} of them build a function no run called)` : ''}`
+    : r.reached < r.targets ? `${r.reached} of ${r.targets} changed statement(s) completed on an input${lines ? `; not reached: ${lines}` : ''}${whys ? `; why: ${whys}` : ''}${r.builtNotCalled ? ` (${r.builtNotCalled} of them build a function no run called)` : ''}`
     : null;
   if (!why) return floorRule(row);
   // (m-hard-ask) the verdict before reachRule and which of its cases applied: `unmeasured` (lane B made no count),

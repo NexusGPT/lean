@@ -1,0 +1,5 @@
+{
+  "why": "(lane m-catch-deleted-change, design/module-statement-count.md) the same branch taken by one compared load: under the floor of completing inputs (5), ASK, naming the count",
+  "prOnly": true,
+  "pr": { "rows": [ { "file": "index.ts", "unit": "(module)", "verdict": "ASK", "reason": "compared on 1 input(s) that reach the change" } ] }
+}

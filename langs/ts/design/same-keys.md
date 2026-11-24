@@ -35,3 +35,7 @@ passes of named units 27 carried clockCuts and 8 did not; of 84 module units non
 ## Test
 
 tests/same-keys.mjs (suite row, and `--break` red); pair same_keys (a module unit and a named unit, both PASS-bounded).
+
+## Later (design/module-statement-count.md)
+
+A module unit whose changed statements carry per-statement counts (reach.statements) takes its K from them (the smallest count, no "of" key; the completing floor reads it). The whole-load count above stays the fallback where no statement count exists.

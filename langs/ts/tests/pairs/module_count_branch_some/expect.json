@@ -1,0 +1,5 @@
+{
+  "why": "(lane m-catch-deleted-change, design/module-statement-count.md) a change inside a top-level branch some loads take (Math.random() < 0.2): each compared load that entered the branch completed it (reach.completing.min 5, the floor); before the count the nested statement was never reached: ASK (nested)",
+  "prOnly": true,
+  "pr": { "rows": [ { "file": "index.ts", "unit": "(module)", "verdict": "PASS-bounded" } ] }
+}

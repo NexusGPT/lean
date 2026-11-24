@@ -34,7 +34,7 @@ const tmp = fs.mkdtempSync(path.join(process.env.LEAN_TEST_TMP || os.tmpdir(), '
   let rows = []; try { rows = JSON.parse(fs.readFileSync(out, 'utf8')).rows; } catch { /* the checks fail */ }
   const mod = rows.find((x) => x.unit === '(module)'), fn = rows.find((x) => x.unit === 'common');
   check(mod?.verdict === 'PASS-bounded' && fn?.verdict === 'PASS-bounded', `2. verdicts unchanged: module ${mod?.verdict}, common ${fn?.verdict} (exit ${r.status})`);
-  check(mod?.clockCuts?.inputs === 0 && mod.clockCuts.ran === 30 && (mod.reach?.completing?.min === 30 && /module evaluations/.test(mod.reach.completing.of ?? '')), `2. module unit: clockCuts ${JSON.stringify({ inputs: mod?.clockCuts?.inputs, ran: mod?.clockCuts?.ran })}, K ${JSON.stringify(mod?.reach?.completing ? { min: mod.reach.completing.min, of: mod.reach.completing.of } : null)}`);
+  check(mod?.clockCuts?.inputs === 0 && mod.clockCuts.ran === 30 && (mod.reach?.completing?.min === 30), `2. module unit: clockCuts ${JSON.stringify({ inputs: mod?.clockCuts?.inputs, ran: mod?.clockCuts?.ran })}, K ${JSON.stringify(mod?.reach?.completing ? { min: mod.reach.completing.min, of: mod.reach.completing.of } : null)}`);
   check(fn?.clockCuts?.inputs === 0 && fn.clockCuts.ran === 30 && fn.reach?.completing?.min === 30, `2. named unit: clockCuts ${JSON.stringify({ inputs: fn?.clockCuts?.inputs, ran: fn?.clockCuts?.ran })}, K ${fn?.reach?.completing?.min}`);
 }
 { // 3. the draws-only bounded PASS

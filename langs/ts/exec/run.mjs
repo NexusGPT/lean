@@ -592,7 +592,23 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
       if (!ts.isSourceFile(tree)) return tree;
       const enter = (i) => f.createExpressionStatement(f.createLogicalAnd(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'enter'),
         f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'enter'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(i), f.createIdentifier(bindingsName)])));
-      return f.updateSourceFile(tree, tree.statements.flatMap((st, i) => (moduleAt.has(i) ? [enter(i), st] : [st])));
+      // (lane m-catch-deleted-change, design/module-statement-count.md) a statement of a list nested in a top-level if, loop, try, switch or
+      // block is entered by `state.nest(file, its first line)`, a no-op unless the module unit is observed: the changed statement inside a
+      // branch has a count of its own. Functions and classes inside are left alone (they run when called, not at the load).
+      // LEAN_BREAK=module-statement-count: no mark, as before
+      const nestEnter = (line) => f.createExpressionStatement(f.createLogicalAnd(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'nest'),
+        f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'nest'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(line)])));
+      const lineAt = (n) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+      const nestVisit = (node) => {
+        if (ts.isFunctionLike(node) || ts.isClassLike(node)) return node;
+        if (ts.isBlock(node) || ts.isCaseClause(node) || ts.isDefaultClause(node)) {
+          const out = node.statements.flatMap((s) => { const v = ts.visitNode(s, nestVisit); return ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s) || ts.isEmptyStatement(s) ? [v] : [nestEnter(lineAt(s)), v]; });
+          return ts.isBlock(node) ? f.updateBlock(node, out) : ts.isCaseClause(node) ? f.updateCaseClause(node, node.expression, out) : f.updateDefaultClause(node, out);
+        }
+        return ts.visitEachChild(node, nestVisit, context);
+      };
+      const nested = (st) => (!broken('module-statement-count') && NESTING(st) ? ts.visitNode(st, nestVisit) : st);
+      return f.updateSourceFile(tree, tree.statements.flatMap((st, i) => (moduleAt.has(i) ? [enter(i), nested(st)] : [st])));
     };
   };
   const bound = [...new Set(moduleSts.flatMap((m) => m.declares))];
@@ -3224,7 +3240,8 @@ async function observeModule(side, i, seed, ms, root, vary = false, who = null) 
   const box = sandbox(env, root);
   const marks = []; let bindings = null;
   env.siteState.enter = (f, index, b) => { if (f !== side.file) return; marks.push({ index, trace: env.trace.length, pending: env.pending.length }); if (b) bindings = b; };
-  let outcome, exportsObj = null;
+  const nests = new Set(); env.siteState.nest = (f, line) => { if (f === side.file) nests.add(line); }; // (design/module-statement-count.md) the nested statements this load entered, by first line
+  let outcome, exportsObj = null, ownFailure = false; // ownFailure: the load ended in the program's own failure (a top-level throw with no call into lean's world before it)
   lateErrors.length = 0; lateKeep.during = 0;
   // (lane hs-new-code, design/hs-new-code.md) the load keeps a top-level throw of the unit's own module on the environment
   // (env.loadThrew, lane w9ep keepThrow) and returns the bindings it reached: the evaluation's outcome is that throw.
@@ -3235,8 +3252,9 @@ async function observeModule(side, i, seed, ms, root, vary = false, who = null) 
     if (e instanceof BudgetError) return { harness: `budget: ${e.message}` };
     if (harnessStop(e)) return { harness: String(e && e.message).slice(0, 200) };
     if (e && (e instanceof RangeError || e.name === 'RangeError') && /call stack/i.test(String(e.message))) return { harness: 'stack overflow' };
-    outcome = { threw: render(e) };
+    outcome = { threw: render(e) }; ownFailure = !!(e && e.ownThrow) && !broken('module-statement-count');
   }
+  if (env.loadThrew && !broken('hs-module-throw') && !broken('module-statement-count') && env.loadThrew.error?.ownThrow) ownFailure = true; // the kept top-level throw of the unit's own module
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r)); // a load-time continuation settles (or fails) now, inside this side
   for (const m of [...lateErrors.splice(0), ...notKept('during')]) env.record('late-error', 'process', [m.slice(0, 200)]);
@@ -3247,7 +3265,7 @@ async function observeModule(side, i, seed, ms, root, vary = false, who = null) 
   const exported = exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function') ? Object.fromEntries(Object.keys(exportsObj).filter((k) => !k.startsWith('__lean')).sort().map((k) => [k, read(() => exportsObj[k])])) : null;
   const statics = classStatics(getters, exportsObj, read);
   env.trace.length = trace.length; // a getter of an export (a re-export reads the other module) is the harness's read, never the module's request
-  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { recipe: { value: measuring() || !broken('one-argument') ? moduleRecipe(env) : null }, acts: { value: (env.machineActs ?? []).slice() }, marks: { value: marks }, held: { value: heldFrom(env, side.file).filter(([spec]) => askedAtLoad(trace, spec)) }, coerced: { value: env.loadCoercions.slice() } });
+  return Object.defineProperties({ outcome, trace, pending, bindings: values, exports: exported, ...(statics ? { statics } : {}) }, { recipe: { value: measuring() || !broken('one-argument') ? moduleRecipe(env) : null }, acts: { value: (env.machineActs ?? []).slice() }, marks: { value: marks }, nests: { value: nests }, ownFailure: { value: ownFailure }, held: { value: heldFrom(env, side.file).filter(([spec]) => askedAtLoad(trace, spec)) }, coerced: { value: env.loadCoercions.slice() } });
 }
 // the statement of a side for the k-th record of a list the marks count (trace, pending): the last statement entered before it
 const markedStatement = (side, obs, list, k) => { let at = null; for (const m of obs.marks ?? []) if (m[list] <= k) at = m.index; else break; return side.statements.find((s) => s.index === at) ?? null; };
@@ -3403,11 +3421,20 @@ function moduleChanged(side, changed) {
     const nested = []; if (NESTING(st)) { const kid = (n) => { if (ts.isStatement(n)) { nested.push([n.getStart(sf), n.end]); return; } ts.forEachChild(n, kid); }; ts.forEachChild(st, kid); }
     const own = new Set(), inner = new Set();
     for (let p = st.getStart(sf); p < st.end; p++) { if (/\s/.test(sf.text[p]) || cut.some(([a, b]) => p >= a && p < b)) continue; const L = lineOf(p); if (!changed.has(L)) continue; if (nested.some(([a, b]) => p >= a && p < b)) inner.add(L); else own.add(L); }
-    if (own.size || inner.size) out.push({ index: s.index, line: [...own, ...inner].sort((x, y) => x - y)[0], nested: !own.size });
+    let mark = null;
+    if (!own.size && inner.size && !broken('module-statement-count')) { // the innermost listed statement that holds the first changed line inside a nested statement: its first line is its mark (moduleMarks nestVisit)
+      const first = [...inner].sort((x, y) => x - y)[0], listed = [];
+      const list = (n) => { if (ts.isFunctionLike(n) || ts.isClassLike(n)) return; if ((ts.isBlock(n) || ts.isCaseClause(n) || ts.isDefaultClause(n)) && n !== st) for (const c of n.statements) if (!ts.isFunctionDeclaration(c) && !ts.isClassDeclaration(c) && !ts.isEmptyStatement(c)) listed.push([lineOf(c.getStart(sf)), lineOf(c.end - 1), c.end - c.getStart(sf)]); ts.forEachChild(n, list); };
+      ts.forEachChild(st, list);
+      const holds = listed.filter(([a, b]) => a <= first && first <= b).sort((x, y) => x[2] - y[2])[0];
+      if (holds) mark = holds[0];
+    }
+    if (own.size || inner.size) out.push({ index: s.index, line: [...own, ...inner].sort((x, y) => x - y)[0], nested: !own.size, ...(mark ? { mark } : {}) });
   }
   return out;
 }
-const passedOf = (obs) => { const ms = obs.marks ?? [], out = new Set(); ms.forEach((m, k) => { if (k < ms.length - 1 || Object.hasOwn(obs.outcome ?? {}, 'returned')) out.add(m.index); }); return out; };
+// (design/module-statement-count.md) a load that ended in the program's own failure reached the statement it failed in, as far as it can run: that statement counts, as the ones before it. LEAN_BREAK=module-statement-count: not
+const passedOf = (obs) => { const ms = obs.marks ?? [], out = new Set(), upToFailure = obs.ownFailure && !broken('module-statement-count'); ms.forEach((m, k) => { if (k < ms.length - 1 || Object.hasOwn(obs.outcome ?? {}, 'returned') || upToFailure) out.add(m.index); }); return out; };
 // (lane m-merge-lean) the modules one side's first load loaded and the other's did not: one entry each, with the line of
 // the side's own import it came through (null where no such line is found)
 function loadDifference(sides, P, C) {
@@ -3479,11 +3506,21 @@ async function runModuleUnitDrawn(opts) {
   const modArg = { drawn: 0, compared: 0, dropped: 0, byCause: {}, drawnApart: 0 }; if (!broken('one-argument')) bound.sameArgument = modArg; // (design/one-argument.md) the row key
   let changedOf = null; if (!broken('hs-reach-honest')) try { const ch = changedLines(fs.readFileSync(parent, 'utf8'), fs.readFileSync(candidate, 'utf8')); changedOf = { parent: moduleChanged(sides.parent, ch.parent), candidate: moduleChanged(sides.candidate, ch.candidate) }; } catch { changedOf = null; }
   const passed = { parent: new Set(), candidate: new Set() };
+  const loads = { parent: new Map(), candidate: new Map() }, ownFail = { loads: 0, error: null, last: { parent: -1, candidate: -1 } }; // (design/module-statement-count.md) the compared loads per changed statement; the loads that ended in the same own failure
   // (m-hard-ask, design/clock-cuts.md) a module unit's inputs a clock cut, as the drawn path keeps them (bound.clockCuts):
   // each input one side or both timed out on, by side and bound; the inputs run and the inputs completed on both sides.
   // LEAN_BREAK=clock-cuts: no record, as before
   const moduleCuts = []; let ranModule = 0, completedModule = 0;
-  const reachRecord = () => { if (!changedOf) return; const all = [...changedOf.parent.map((x) => ['parent', x]), ...changedOf.candidate.map((x) => ['candidate', x])], hit = ([side, x]) => !x.nested && passed[side].has(x.index); bound.reach = { source: 'module marks', targets: all.length, reached: all.filter(hit).length, notReached: all.filter((t) => !hit(t)).map(([side, x]) => ({ side, line: x.line, ...(x.nested ? { nested: true } : {}) })), ...(broken('reach-completed') ? {} : { completed: all.filter(hit).map(([side, x]) => ({ side, line: x.line })) }) }; }; // (m-hard-ask) the completed ones named too
+  const reachRecord = () => {
+    if (!changedOf) return;
+    const all = [...changedOf.parent.map((x) => ['parent', x]), ...changedOf.candidate.map((x) => ['candidate', x])], counting = !broken('module-statement-count');
+    // the compared loads that completed the statement (a nested one by its mark: null where no mark records it, and the old rule stands: never reached)
+    const countOf = ([side, x]) => (!counting ? null : x.nested ? (x.mark ? loads[side].get('n' + x.mark) ?? 0 : null) : loads[side].get(x.index) ?? 0);
+    const hit = ([side, x]) => { const c = countOf([side, x]); return c === null ? !x.nested && passed[side].has(x.index) : c > 0; };
+    // why a statement no compared load completed did not run (the row's words): a load ended in its own failure before it, a branch or loop no load entered, or no load completed it
+    const whyNot = ([side, x]) => (counting && ownFail.loads > 0 && ownFail.loads === completedModule && x.index > ownFail.last[side] ? `the loads ended in their own failure (${String(ownFail.error).slice(0, 80)}) before it` : counting && x.nested && x.mark ? 'inside a branch or loop no compared load entered' : counting ? 'no compared load completed it' : null);
+    bound.reach = { source: 'module marks', targets: all.length, reached: all.filter(hit).length, notReached: all.filter((t) => !hit(t)).map((t) => ({ side: t[0], line: t[1].line, ...(t[1].nested ? { nested: true } : {}) })), ...(broken('reach-completed') ? {} : { completed: all.filter(hit).map(([side, x]) => ({ side, line: x.line })) }), ...(counting ? { statements: all.map(([side, x]) => ({ side, line: x.line, ...(x.nested ? { nested: true } : {}), loads: countOf([side, x]), ...(!hit([side, x]) && whyNot([side, x]) ? { why: whyNot([side, x]) } : {}) })) } : {}) };
+  };
   for (let i = 0; i < n; i++) {
     if (extra.over(diffs)) break;
     step('module', i); const modMs0 = boundNow(); // (design/held-witness-first.md) this input's cost, for the control's gate
@@ -3491,7 +3528,13 @@ async function runModuleUnitDrawn(opts) {
     const oC = injectedCut('candidate', i) ?? await observeModule(sides.candidate, i, seed, ms, roots.candidate, false, 'candidate'); realmGuard('candidate', `module evaluation (input ${i})`, i, true); // (m-hard-ask, clock-cuts on module units) the tests' injected cut first
     ranModule++;
     if (oP.harness === 'timeout' || oC.harness === 'timeout') moduleCuts.push({ input: i, parent: oP.harness === 'timeout' ? oP.cutBy ?? 'unknown' : null, candidate: oC.harness === 'timeout' ? oC.cutBy ?? 'unknown' : null });
-    if (!oP.harness && !oC.harness) { completedModule++; for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x); }
+    if (!oP.harness && !oC.harness) {
+      completedModule++; for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x);
+      if (!broken('module-statement-count')) { // (design/module-statement-count.md) the compared loads that completed each statement (a nested one by its mark)
+        for (const [side, o] of [['parent', oP], ['candidate', oC]]) { for (const k of passedOf(o)) loads[side].set(k, (loads[side].get(k) ?? 0) + 1); for (const L of o.nests ?? []) loads[side].set('n' + L, (loads[side].get('n' + L) ?? 0) + 1); }
+        if (oP.ownFailure && oC.ownFailure) { const at = (o) => (o.marks?.length ? o.marks[o.marks.length - 1].index : -1), w = oP.outcome?.threw; ownFail.loads++; ownFail.error ??= typeof w === 'string' ? w : (w && typeof w.message === 'string' ? w.message : JSON.stringify(w)); ownFail.last = { parent: at(oP), candidate: at(oC) }; }
+      }
+    }
     if (i === 0) bound.coldLoad = { parent: coldLoadOf(sides.parent), candidate: coldLoadOf(sides.candidate) }; // what the warm loads paid (ms, files), outside the bound
     if (oP.recipe && oC.recipe && !oP.harness && !oC.harness) { // (design/one-argument.md) the module's input is the world: two sides answered otherwise on a path both read are dropped on both
       const d = measuring() ? compareModule({ parentFile: parent, unit, i, j: i, recipe: false, observed: false }, oP.recipe, oC.recipe) : moduleCause(oP.recipe, oC.recipe);
