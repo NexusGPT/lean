@@ -22,7 +22,7 @@
      "statements": {
       "survivors": []
      },
-     "text": "setup failed during resolve-root: fault: module:workspace-kit.resolveRoot"
+     "text": "setup failed during resolve-root: fault: module:workspace-kit\\.resolveRoot"
     }
    ]
   }

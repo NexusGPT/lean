@@ -23,7 +23,7 @@ let p = null; const walk = (x) => { if (p) return; if (Array.isArray(x)) x.forEa
 const t = p?.text ?? '';
 ok(p && p.check?.passed === p.cases, `a proposed test passes lean's runner model (${JSON.stringify(p ? { cases: p.cases, check: p.check } : null)})`);
 ok(/const input_arg0_items_0\w* = \{\};/.test(t), 'a list element the input holds as a handle is declared by its place');
-ok(/count\(\{ items: \[input_arg0_items_0\w*[^\n]*\)\)\.toThrow\(new \w+\("too many"\)\)/.test(t), 'the case holding those elements is kept: the call with them throws');
+ok(/count\(\{ items: \[input_arg0_items_0\w*[^\n]*\)\)\.toThrow\(\/\^too many\$\/\)/.test(t), 'the case holding those elements is kept: the call with them throws');
 fs.rmSync(dir, { recursive: true, force: true });
 if (failed) { console.log(`input-handle-places: ${failed} check(s) failed`); process.exit(1); }
 console.log('input-handle-places: 3 checks pass');

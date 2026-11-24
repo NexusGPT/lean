@@ -259,7 +259,7 @@ const checks = [
   }],
   ['new-test-source', 'a returned value prints as its JavaScript', (m) => {
     const t = proposed(run('bucket', calc, m)); const text = t?.text ?? '';
-    const ok = /toEqual\(":zero"\)/.test(text) && /toThrow\(new \w+\("not a number: /.test(text) && !/toEqual\(null\)/.test(text);
+    const ok = /toEqual\(":zero"\)/.test(text) && /toThrow\(\/\^not a number: /.test(text) && !/toEqual\(null\)/.test(text);
     return { ok, detail: text ? text.split('\n').filter((l) => /expect\(/.test(l)).slice(0, 2).join(' | ') : 'no text' };
   }],
   ['new-test-check', 'the text runs under the runner model against the candidate', (m) => {
@@ -509,7 +509,7 @@ const checks = [
   // (lane w9bg) a unit of a script: the script imported under the stubs of the body's runs, its requests asserted
   ['new-test-script', 'a unit of a script gets a test that imports the script under the stubs of lean\'s answers and asserts its requests', (m) => {
     const r = run('send', script, envDrawn(m)); const t = proposed(r); const text = t?.text ?? '';
-    const ok = !!t && !!t.script && /vi\.resetModules\(\);/.test(text) && /await expect\(import\('\.\/script'\)\)\.rejects\.toThrow\(new \w+\("STATUS_TOKEN is required"\)\);/.test(text) && /delete process\.env\.STATUS_TOKEN;/.test(text) && /expect\(fetchStub\)\.toHaveBeenNthCalledWith\(1, "https:\/\/status\.example\.test\/report", /.test(text) && !/import \{ send \}/.test(text) && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0;
+    const ok = !!t && !!t.script && /vi\.resetModules\(\);/.test(text) && /await expect\(import\('\.\/script'\)\)\.rejects\.toThrow\(\/\^STATUS_TOKEN is required\$\/\);/.test(text) && /delete process\.env\.STATUS_TOKEN;/.test(text) && /expect\(fetchStub\)\.toHaveBeenNthCalledWith\(1, "https:\/\/status\.example\.test\/report", /.test(text) && !/import \{ send \}/.test(text) && t.check?.passed === t.cases && t.check.world === 0 && t.statements.missed.length === 0;
     return { ok, detail: t ? `cases ${t.cases}, reached ${t.statements.reached} of ${t.statements.listed}, world ${JSON.stringify(t.world)}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
   ['new-test-script', 'a script that only defines functions and calls one: a unit its call chain reaches gets the test', (m) => {
@@ -564,7 +564,7 @@ const checks = [
   // (lane w9bj, design/w9bj-methods.md) class members on receivers a test builds (fixtures/new-unit-test/members.ts)
   ['new-test-receiver', 'a method is called on a receiver its constructor builds from a drawn config object; the outcome and the receiver\'s fields are asserted (Meter.record)', (m) => {
     const r = run('Meter.record', members, m); const t = proposed(r); const text = t?.text ?? '';
-    const ok = !!t && t.receiver?.kind === 'constructed' && t.receiver.class === 'Meter' && /^import \{ Meter \} from '\.\/members';$/m.test(text) && /const self = new Meter\(\{ [^}]*limit: [^,]+, unit: "[^"]*" \}\);/.test(text) && /expect\(self\.record\([^)]*\)\)\.toEqual\(/.test(text) && /expect\(\(\) => self\.record\([^)]*\)\)\.toThrow\(new \w+\("a negative amount"\)\);/.test(text) && /expect\(self\["used"\]\)\.toEqual\(/.test(text) && t.statements.missed.length === 0 && t.statements.reached === t.statements.listed && t.mutants?.killed >= 5 && t.check?.passed === t.cases && t.check.world === 0;
+    const ok = !!t && t.receiver?.kind === 'constructed' && t.receiver.class === 'Meter' && /^import \{ Meter \} from '\.\/members';$/m.test(text) && /const self = new Meter\(\{ [^}]*limit: [^,]+, unit: "[^"]*" \}\);/.test(text) && /expect\(self\.record\([^)]*\)\)\.toEqual\(/.test(text) && /expect\(\(\) => self\.record\([^)]*\)\)\.toThrow\(\/\^a negative amount\$\/\);/.test(text) && /expect\(self\["used"\]\)\.toEqual\(/.test(text) && t.statements.missed.length === 0 && t.statements.reached === t.statements.listed && t.mutants?.killed >= 5 && t.check?.passed === t.cases && t.check.world === 0;
     return { ok, detail: t ? `receiver ${JSON.stringify({ kind: t.receiver?.kind, kinds: t.receiver?.kinds, asserted: t.receiver?.asserted })}, reached ${t.statements.reached} of ${t.statements.listed}, mutants ${t.mutants?.killed}/${t.mutants?.planted}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
   ['new-test-receiver-need', 'a constructed receiver that completes every statement: no plain object is drawn beside it (Meter.record: half the draws)', (m) => {
@@ -600,7 +600,7 @@ const checks = [
   }],
   ['new-test-static-and-getter', 'a static member is called on its class, no receiver built (Meter.parse)', (m) => {
     const r = run('Meter.parse', members, m); const t = proposed(r); const text = t?.text ?? '';
-    const ok = !!t && t.receiver?.kind === 'static' && /expect\(\(\) => Meter\.parse\("[^"]*"\)\)\.toThrow\(new \w+\("no unit in /.test(text) && /expect\(Meter\.parse\(/.test(text) && !/self/.test(text) && t.statements.missed.length === 0 && t.check?.passed === t.cases;
+    const ok = !!t && t.receiver?.kind === 'static' && /expect\(\(\) => Meter\.parse\("[^"]*"\)\)\.toThrow\(\/\^no unit in /.test(text) && /expect\(Meter\.parse\(/.test(text) && !/self/.test(text) && t.statements.missed.length === 0 && t.check?.passed === t.cases;
     return { ok, detail: t ? `${(text.split('\n').find((l) => /Meter\.parse\(/.test(l) && /expect/.test(l)) ?? '').trim().slice(0, 120)}; check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
   ['new-test-static-and-getter', 'a getter is read as a property (Meter.remaining)', (m) => {
@@ -610,7 +610,7 @@ const checks = [
   }],
   ['new-test-static-and-getter', 'a setter is assigned; what it leaves on the receiver is asserted (Meter.allowance)', (m) => {
     const r = run('Meter.set_allowance', members, m); const t = proposed(r); const text = t?.text ?? '';
-    const ok = !!t && /^    self\.allowance = [^;]+;$/m.test(text) && /expect\(\(\) => \{ self\.allowance = [^;]+; \}\)\.toThrow\(new \w+\("a negative allowance"\)\);/.test(text) && /expect\(self\["used"\]\)\.toEqual\(/.test(text) && t.statements.missed.length === 0 && t.check?.passed === t.cases;
+    const ok = !!t && /^    self\.allowance = [^;]+;$/m.test(text) && /expect\(\(\) => \{ self\.allowance = [^;]+; \}\)\.toThrow\(\/\^a negative allowance\$\/\);/.test(text) && /expect\(self\["used"\]\)\.toEqual\(/.test(text) && t.statements.missed.length === 0 && t.check?.passed === t.cases;
     return { ok, detail: t ? `${(text.split('\n').find((l) => /self\.allowance =/.test(l)) ?? '').trim()}; asserted ${t.receiver?.asserted}; check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
   [null, 'two runs of the writer on a member are byte-equal (Meter.record; Template.fill; Shelf.count; Meter.parse; Meter.get_remaining; Session.describe)', () => {
@@ -655,7 +655,7 @@ const checks = [
   // program cannot resolve (pair new_unit_test_receiver), and a constructor unit, whose call is the construction
   ['new-test-receiver-stand-in', 'a handler taking framework types no declaration resolves: its controller built on the injected service, called with the stand-ins\' input stubs (QuotaController.update)', (m) => {
     const r = run('QuotaController.update', receiverFile, m, 30); const t = proposed(r); const text = t?.text ?? '';
-    const ok = !!t && t.receiver?.kind === 'constructed' && t.receiver.tried?.constructed?.standIn >= 1 && /const self = new QuotaController\(input_ctor0\);/.test(text) && /const input_arg0 = \{\};/.test(text) && /\)\)\.toThrow\(new \w+\("the limit is pinned"\)\);/.test(text) && t.statements.missed.length === 0 && t.mutants?.killed >= 1 && t.check?.passed === t.cases && t.check.world === 0;
+    const ok = !!t && t.receiver?.kind === 'constructed' && t.receiver.tried?.constructed?.standIn >= 1 && /const self = new QuotaController\(input_ctor0\);/.test(text) && /const input_arg0 = \{\};/.test(text) && /\)\)\.toThrow\(\/\^the limit is pinned\$\/\);/.test(text) && t.statements.missed.length === 0 && t.mutants?.killed >= 1 && t.check?.passed === t.cases && t.check.world === 0;
     return { ok, detail: t ? `tried ${JSON.stringify(t.receiver?.tried)}, mutants ${t.mutants?.killed}/${t.mutants?.planted}, check ${JSON.stringify(t.check)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
   ['new-test-receiver-stand-in', 'a constructor taking an init of a type the program cannot resolve: the method\'s receiver is built on its input stub, not an object of the prototype (Notice.describe)', (m) => {
@@ -665,7 +665,7 @@ const checks = [
   }],
   ['new-test-constructor-unit', 'a constructor unit is constructed: the instance\'s own keys and fields are asserted, and its throw (Notice.constructor)', (m) => {
     const r = run('Notice.constructor', receiverFile, m, 30); const t = proposed(r); const text = t?.text ?? '';
-    const ok = !!t && /expect\(\(\) => \{ new Notice\("", input_arg1, -?\d+\); \}\)\.toThrow\(new \w+\("a notice needs a kind"\)\);/.test(text) && /const self = new Notice\("[^"]+", input_arg1, -?\d+\);/.test(text) && /expect\(Object\.keys\(self\)\.filter\(\(k\) => \["kind", "size", "handled"\]\.includes\(k\)\)\)\.toEqual\(\["kind", "size", "handled"\]\);/.test(text) && /expect\(self\["size"\]\)\.toEqual\(/.test(text) && !/self\.constructor/.test(text) && t.statements.missed.length === 0 && t.mutants?.killed >= 1 && t.check?.passed === t.cases && t.check.world === 0;
+    const ok = !!t && /expect\(\(\) => \{ new Notice\("", input_arg1, -?\d+\); \}\)\.toThrow\(\/\^a notice needs a kind\$\/\);/.test(text) && /const self = new Notice\("[^"]+", input_arg1, -?\d+\);/.test(text) && /expect\(Object\.keys\(self\)\.filter\(\(k\) => \["kind", "size", "handled"\]\.includes\(k\)\)\)\.toEqual\(\["kind", "size", "handled"\]\);/.test(text) && /expect\(self\["size"\]\)\.toEqual\(/.test(text) && !/self\.constructor/.test(text) && t.statements.missed.length === 0 && t.mutants?.killed >= 1 && t.check?.passed === t.cases && t.check.world === 0;
     return { ok, detail: t ? `mutants ${t.mutants?.killed}/${t.mutants?.planted}, check ${JSON.stringify(t.check)}; ${text.split('\n').filter((l) => /self|toThrow/.test(l)).slice(0, 2).join(' / ').trim().slice(0, 100)}` : coverageTest(r)?.reason ?? 'no record' };
   }],
   ['new-test-constructor-unit', 'a constructor with a parameter property is constructed, never called on an instance (Meter.constructor: no `self.constructor(...)`)', (m) => {
