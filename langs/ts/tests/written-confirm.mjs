@@ -2,7 +2,7 @@
 // unit (check.mjs, the unit alone) runs its final text under lean's runner model against each planted change; the record's
 // mutants say killed (lean's replay) and confirmed (the text failed), each site its own.
 //   throws:     `if (n > 10) throw new RangeError('too big')`: 4 planted, 4 killed, 4 confirmed; the text asserts the throw
-//               as `toThrow(new RangeError("too big"))`, the whole message
+//               as `toThrow(/^too big$/)`, the whole message (a pattern anchored at both ends: the lead, 24 Nov)
 //   part:       the same with LEAN_BREAK=whole-message (the message asserted by a string, a part of it): 4 killed, 3
 //               confirmed, the string change (`"too bigx"`) not confirmed: the text passes against it
 //   delegate:   `return store.read(id)`: the two kinds planted there confirmed by the text's own assertions (2 of 2)
@@ -37,7 +37,7 @@ const ok = (name, c, x) => { checks.push(!!c); console.log(`${c ? 'ok  ' : 'FAIL
 const mu = (r) => r?.mutants && { planted: r.mutants.planted, killed: r.mutants.killed, confirmed: r.mutants.confirmed, sites: (r.mutants.sites ?? []).map((s) => `${s.kind} ${s.was} ${s.confirmed}`) };
 const passes = (r) => r?.check && r.check.selected > 0 && r.check.passed === r.check.selected;
 ok('throws: 4 planted, 4 killed, 4 confirmed; the text passes on the unit', t?.mutants?.planted === 4 && t.mutants.killed === 4 && t.mutants.confirmed === 4 && passes(t), j(mu(t)));
-ok('throws: the throw asserted whole, an error of its class with its whole message', /toThrow\(new RangeError\("too big"\)\)/.test(t?.text ?? '') && !/toThrow\("too big"\)/.test(t?.text ?? ''), j((t?.text ?? '').match(/toThrow\([^)]*\)\)?/g)));
+ok('throws: the throw asserted whole, by a pattern anchored at both ends', /toThrow\(\/\^too big\$\/\)/.test(t?.text ?? '') && !/toThrow\("too big"\)/.test(t?.text ?? '') && !/toThrow\(new /.test(t?.text ?? ''), j((t?.text ?? '').match(/toThrow\([^)]*\)\)?/g)));
 ok('part (whole-message off): 4 killed, 3 confirmed, the string change not confirmed', p?.mutants?.killed === 4 && p.mutants.confirmed === 3 && (p.mutants.sites ?? []).some((s) => s.kind === 'string' && s.confirmed === false), j(mu(p)));
 ok('delegate: the pass-through kinds confirmed by the text (2 of 2)', d?.mutants?.planted === 2 && d.mutants.confirmed === 2, j(mu(d)));
 ok('mapped: the collection-element confirmed (1 of 1)', m?.mutants?.planted === 1 && m.mutants.confirmed === 1, j(mu(m)));

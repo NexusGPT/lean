@@ -22,7 +22,7 @@
     },
     {
      "kind": "new:proposed-test",
-     "text": ".toThrow(new Error(\"no plugin named under \" + decodeURIComponent(new URL(\""
+     "text": ".toThrow(\"no plugin named under \" + decodeURIComponent(new URL(\""
     },
     {
      "kind": "new:proposed-test",

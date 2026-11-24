@@ -2440,6 +2440,9 @@ const errorText = (e) => (e && typeof e === 'object' ? String(e.message ?? '') :
 // an empty message and node:assert `{ message: '' }` as one, so an unstated message is never asserted as the empty text.
 // LEAN_BREAK=new-test-world-stubs: the text, as before
 const engineError = (e) => !broken('new-test-world-stubs') && !!e && typeof e === 'object' && Object.hasOwn(e, '$error') && !Object.hasOwn(e, 'message');
+// the whole text as a pattern literal: every character that a pattern reads specially is escaped, a character outside
+// the printable ASCII range is written by its code (a line end inside a pattern literal would end the literal)
+const wholePattern = (s) => `/^${String(s).replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&').replace(/[^\x20-\x7e]/g, (ch) => (ch === '\n' ? '\\n' : ch === '\r' ? '\\r' : ch === '\t' ? '\\t' : '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')))}$/`;
 function thrownMatcher(err, c = null) {
   if (c?.thrownMade?.expr) return { expect: c.thrownMade.expr, assert: c.thrownMade.expr }; // (lane hs-thrown-class) the mocked class the unit constructed and threw
   if (engineError(err)) { const cls = ERRORS.has(err.$error) ? err.$error : null; return { expect: cls ?? '', assert: cls ?? 'Error' }; }
@@ -2447,7 +2450,11 @@ function thrownMatcher(err, c = null) {
   // (design/written-kills.md) the whole message, under the expect dialects as under node:assert: an error of the thrown class
   // (Error where lean holds no builtin class of it) whose message the runners compare whole; a string matcher is a part of
   // the message and passes against a changed one. LEAN_BREAK=whole-message: the string, as before
-  if (!broken('whole-message')) { const cls = err && typeof err === 'object' && ERRORS.has(err.$error) ? err.$error : 'Error'; return { expect: `new ${cls}(${m})`, assert: `{ message: ${m} }` }; }
+  // (the lead's ruling of 24 Nov, design/written-kills.md "The whole message, as a pattern") the form of 23 Nov, an error
+  // object (`new <Class>(<message>)`), is compared by more than its message under a real runner: the written test failed
+  // there for an error of the program's own class. A pattern anchored at both ends is read the same by every runner. A
+  // message whose source is an expression (a place of lean's own copy, hs-own-location) keeps the string
+  if (!broken('whole-message')) { const text = errorText(err); if (m === JSON.stringify(text)) return { expect: wholePattern(text), assert: `{ message: ${m} }` }; }
   return { expect: m, assert: `{ message: ${m} }` };
 }
 // the lines of one handed case, in the dialect; throws `refuse(why)` when the case is one the test cannot restate
