@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/drive-boundaries.md) a state set from a command's event and compared with 3 in another handler (>= against >): only the state 3 shows the change. On 2ec57b6156: PASS-bounded (the event's number is drawn; never 3). With the build the event answers the comparison's values (3, 2, 4 by turn): WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "Setter": "WITNESS"
+ }
+}

@@ -47,7 +47,7 @@ import { asRunnerReads } from './entry-guard.mjs'; // (lane w9dl) the run-as-mai
 import { flowStripped, holdsJsx } from './flow-syntax.mjs'; // (lane w9ea) a JavaScript file's Flow annotations, read as TypeScript reads a JavaScript file (design/w9ea-loader-failures.md)
 import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, unitNamed, aliasTarget, literalMemberUnits, enclosingUnitName, MODULE_UNIT, moduleStatements, fileClassFieldsDefine, literalMethod } from '../common.mjs';
 import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, resetUnreadable, countWeak, renderStepped, noteUnreadable, noteIteratorBound, iteratorBounds, markStepped, unreadableKinds, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout, worldDeadline, FAULT_ENDED, FAULT_RATION } from './fake.mjs';
-import { specOf, findValues, readValues, argsFor, fits, HANDED_OWN } from './spec.mjs';
+import { specOf, findValues, readValues, argsFor, fits, HANDED_OWN, stateMeetsOf } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
 import { standInShape } from './declared.mjs'; // (lane hs-search-depth) a handle change's shape, as gen.mjs draws a service
 import { attachFixtures, guardLiterals, templateInputs, MAX_CALLS as FIXTURE_CALLS } from './fixtures.mjs'; // (lane hs-fixture-inputs) the package's tests' and fixtures' literal values (design/hs-fixture-inputs.md)
@@ -2145,6 +2145,7 @@ async function driveQueue(env, ms, queue, out, spent) {
     if (entry.handedOut && !(env.handedOwn && env.handedOwn(entry.fn))) { handedDriven.notMade++; continue; } // (m-hard-ask, design/handed-out.md) not typed in this run: no drive, so no argument outside its declared type; counted, never an undecided drive
     spent++; openEscapes(env);
     const rec = await driveOne(env, entry.fn, k, ms, !!entry.handedOut);
+    if (env.heapAfterDrive) rec.heap = env.heapAfterDrive(); // (m-hard-ask) the unit's handed-in objects after this drive
     if (entry.handedOut) { rec.via = 'handed-out'; handedDriven.drives++; handedDriven.fns.add(String(k)); } // (m-hard-ask, design/handed-out.md) lean drove a function the unit handed out and the run never called
     for (const j of closeEscapes(env)) queue.push({ k: j, depth: depth + 1 });
     out.push(rec);
@@ -2415,7 +2416,8 @@ async function observeWindow(side, spec, args, ms) {
   const written = moduleChange(stateBefore, moduleAfter); if (written) result.module = written; // what the call left in the module's own bindings
   if (env.handedAt) env.handedRoot = hasOutcome ? outcomeValue : undefined; // (lane w9am) what the unit returned: a drive's typed draws find the function in it (new-unit.mjs handedDraws)
   if (env.callEndAt === undefined) env.callEndAt = env.cache.size; // (design/call-answers-first.md) the answers past this mark are the drives'
-  const drives = await driveWindow(env, ms); if (drives.length) result.drives = drives; // every function the observation shows, driven (design/callbacks.md)
+  env.heapAfterDrive = broken('drive-heap') ? null : () => { try { return graph.after(args, own, outcomeValue, hasOutcome); } catch (e) { if (e instanceof BudgetError) return { budget: e.message }; throw e; } }; // (m-hard-ask, design/drive-boundaries.md) the handed-in objects, observed again after each drive
+  let drives; try { drives = await driveWindow(env, ms); } finally { env.heapAfterDrive = null; } if (drives.length) result.drives = drives; // every function the observation shows, driven (design/callbacks.md)
   Object.defineProperty(result, 'raw', { value: hasOutcome ? { returned: outcomeValue } : { threw: thrownValue } }); // the values themselves, not their renderings: a unit no parent holds is checked against its declared types (new-unit.mjs)
   return Object.defineProperty(result, 'site', { value: outcomeSite });
 }
@@ -2512,6 +2514,9 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
     openEscapes(s.env); // the path is one observation window: every function its observations show is driven after the unmount (design/callbacks.md)
     try { return await runPathIn(s, labels, name); } finally { if (s.env.escapes?.window) closeEscapes(s.env); if (!broken('realm-phase-guards')) realmGuard(name === 'parent' ? 'parent' : 'candidate', `command sequences (input ${inputIndex})`, `sequences ${inputIndex}`, true); } // a path the harness stopped closes its window; (the phase guards) the path's additions away before the other side's
   };
+  // (m-hard-ask, design/drive-boundaries.md) the chains of an event a command's handler sets a compared state from, with the
+  // comparison's values, read from both sides' component (spec.mjs stateMeetsOf); a fired handler's event answers them
+  const stateMeets = (() => { if (broken('rendered-state-meets')) return []; const out = []; for (const f of [files.parent, files.candidate]) { try { const sf = ts.createSourceFile(f, fs.readFileSync(f, 'utf8'), ts.ScriptTarget.Latest, true, /x$/.test(f) ? ts.ScriptKind.TSX : ts.ScriptKind.TS); const u = topLevelFunctions(sf).get(unit); for (const m of stateMeetsOf(u?.fn ?? u?.node)) { const o = out.find((x) => x.chain.join('.') === m.chain.join('.')); if (o) { for (const v of m.values) if (!o.values.includes(v)) o.values.push(v); } else out.push({ chain: m.chain, values: [...m.values] }); } } catch { /* unread: none from this side */ } } return out; })();
   const runPathIn = async (s, labels, name) => {
     const obs = [];
     const harness = (e) => e instanceof BudgetError || isTimeout(e) || e instanceof Suspended || e instanceof RenderLoop || e instanceof CallTimeout; // the harness's own stops end the sequence run as ASK; anything else a render throws is an observation
@@ -2530,6 +2535,7 @@ async function runSequences({ files, roots, spec, unit, seed, inputIndex, ms, de
       }
       const h = treeHandlers(tree).find((x) => x.label === label);
       if (!h) { obs.push({ command: label, missing: true, handlers: treeHandlers(tree).map((x) => x.label) }); return { obs, s }; }
+      if (stateMeets.length) { s.env.worldSet ??= new Map(); const t = inputIndex + labels.indexOf(label); for (const m of stateMeets) s.env.worldSet.set(`react:event:${label}.${m.chain.join('.')}`, `lit:${JSON.stringify(m.values[t % m.values.length])}`); } // (m-hard-ask, design/drive-boundaries.md) the event answers the compared state's values, turn t
       const event = s.env.fake(`react:event:${label}`), slotsBefore = (s.env.hookSlots ?? []).slice(); let threw = false;
       try { const r = guardedCall(s.env, () => h.fn(event), ms); if (r && typeof r.then === 'function') await awaitUnit(s.env, r, ms); } catch (e) { if (harness(e)) throw e; threw = true; s.env.record('handler-throw', label, [render(e)]); }
       if (handlers) interpretFire(handlers.stats, handlers.models[name], { fn: h.fn, label, args: [event], env: s.env, slotsBefore, props: s.inputs[0], threw }); // a readable descriptor applied to the slots before the handler must give the slots the handler left

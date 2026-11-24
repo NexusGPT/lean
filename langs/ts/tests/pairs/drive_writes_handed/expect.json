@@ -1,0 +1,9 @@
+{
+ "why": "(m-hard-ask, design/drive-boundaries.md, the lead's row of 24 Nov) make(st) returns a closure that writes st; the candidate deletes the write. The drive's return is the same on both sides; only the handed-in record after the drive differs. On 2ec57b6156: PASS-bounded (the record is observed once, before the drives). With the repair the unit's handed-in objects are observed again after each drive, by the same graph observation: WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "make": "WITNESS"
+ }
+}
