@@ -55,7 +55,8 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
       if (replay?.vary) { env.replaySalt = 0x2d1f5a5a; env.replayRng = makeRng(((seed * 7919 + 4242) ^ 0x2d1f5a5a) >>> 0); } // (design/witness-replay.md) the replay's clock and Math.random moved
       if (program.some((c) => c.later)) env.quietFaults = true; // (lane hs-state) a later step reads what a completed unit left: no seeded fault ends the unit early (the drawn programs and the draws keep theirs)
       let exportsObj;
-      try { exportsObj = rt.sandbox(env, roots[name]).load(files[name]); } catch (e) { return { harness: `${name}: load failed: ${String(e && e.message).slice(0, 160)}` }; }
+      try { exportsObj = await (await import('./run.mjs')).loadSettled(env, roots[name], files[name]); } catch (e) { // (lane m-loadfail) the load settled: a rejected top-level await is a failed load, as a top-level throw is
+         return { harness: `${name}: load failed: ${String(e && e.message).slice(0, 160)}` }; }
       const Cls = (exportsObj.__lean_units ?? {})[className] ?? exportsObj[className];
       if (typeof Cls !== 'function') return { harness: `${name}: class ${className} not exported` };
       let inst = null, constructorArgs;

@@ -1,0 +1,8 @@
+{
+ "why": "lane m-loadfail (exec/run.mjs loadInner, mountSides). A control of world_load_await_reject: the answer is the one the rule of the top-level await leaves as it was (a WITNESS on the changed function).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": { "scaled": "WITNESS" },
+ "break": []
+}

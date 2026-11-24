@@ -2,7 +2,7 @@
 // seeded draws), input i drawn on a fresh environment seeded as lane B seeds it, the side's file loaded in lane B's
 // sandbox with its fakes, and the unit observed by lane B's observe. Nothing here reads a value its own way: the
 // outcome is lane B's rendering. A third copy of input i, drawn the same way and never run, is what the model reads.
-import { inputPlan, sandbox, pickUnit, observe, findRoot, sideLocations, setFieldsProject } from '../exec/run.mjs';
+import { inputPlan, sandbox, pickUnit, observe, findRoot, sideLocations, setFieldsProject, loadFailureOf } from '../exec/run.mjs';
 import { Environment, renderDrawn, render, setRoots } from '../exec/fake.mjs';
 import { expandRefs } from './bridge.mjs';
 
@@ -38,6 +38,7 @@ export async function nodeRun(plan, file, i, { seed = 1, ms = 2000 } = {}) {
   try { u = pickUnit(sandbox(env, findRoot(file)).load(file), plan.spec, env); } catch (e) { return { harness: `load: ${String(e && e.message).slice(0, 160)}` }; }
   if (!u) return { harness: 'unit not found' };
   await new Promise((r) => setImmediate(r));
+  { const failed = loadFailureOf(env); if (failed) return { harness: `load: ${failed.message.slice(0, 160)}` }; } // (lane m-loadfail) the load settled
   env.trace.length = 0; env.pending.length = 0; env.calls.clear(); // as run.mjs mountSides: what the module did while loading is not the unit's
   const inputs = plan.draw(i, env);
   env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);

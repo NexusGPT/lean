@@ -1,0 +1,23 @@
+{
+ "why": "lane m-loadfail (exec/run.mjs loadInner, mountSides). The twin of world_load_throw_own for a top-level await: both sides' body rejects with the same error and no call into lean's world came before it, so in reality the module never loads on either side and its function is never called: ASK, load failed on both sides. Before: the rejection was kept on the module (lateError), the unit ran and its change was a WITNESS. LEAN_BREAK=own-throw-load-await or await-source: WITNESS, as before (the emitted `await (...)` is a call of a function named await in a script; await-source reads the source).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "scaled": "ASK"
+ },
+ "break": [
+  {
+   "mechanism": "own-throw-load-await",
+   "b": {
+    "scaled": "WITNESS"
+   }
+  },
+  {
+   "mechanism": "await-source",
+   "b": {
+    "scaled": "WITNESS"
+   }
+  }
+ ]
+}

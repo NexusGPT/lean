@@ -627,7 +627,36 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
 // __dirname, read once per compile and mode, not at every load (each input mounts each side's module graph afresh), as
 // is the early unit surface (compiled.early: a parse of the whole source). The text is the same string each time.
 // LEAN_BREAK=hs-unit-loader-text: read again at every load, as before
-export const loaderCounts = { texts: 0, early: 0 }; // the loader texts computed (tests/hs-unit-load.mjs)
+// (lane m-loadfail, design/own-throw-await.md) whether the module's SOURCE awaits at its top level (an await outside every function, a
+// `for await`), read as an ES module is read. The emitted CommonJS text cannot say: `await (f())` and `await f(x)` are, in a script, a
+// call of a function named await, which compiles, and the free name `await` was then answered by lean's world, so the module's
+// top-level await was never one. LEAN_BREAK=await-source: the compile's own syntax error decides, as before
+const sourceAwaitsAtTop = (text) => {
+  loaderCounts.awaitParses++;
+  try {
+    const sf = ts.createSourceFile('m.ts', text, { languageVersion: ts.ScriptTarget.Latest, setExternalModuleIndicator: (file) => { file.externalModuleIndicator = file; } }, true, ts.ScriptKind.TS);
+    const walk = (n) => { if (ts.isFunctionLike(n) || ts.isClassStaticBlockDeclaration(n)) return false; if (ts.isAwaitExpression(n) || (ts.isForOfStatement(n) && n.awaitModifier) || (ts.isVariableDeclarationList(n) && (n.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.AwaitUsing)) return true; return !!ts.forEachChild(n, (c) => walk(c) || undefined); }; // the three node kinds of an await at the top of a module: an await expression, `for await`, and the declaration list `await using` (flags, no AwaitExpression node)
+    return !!ts.forEachChild(sf, (c) => walk(c) || undefined);
+  } catch { return false; }
+};
+// (lane m-loadfail) the error every side's top-level await rejected with, when each rejected with the same one and no call into lean's world came
+// before it (loadInner lateOwnThrow, read once the loads have settled), else null: the module never loads on any side. Every reader of a pair's
+// two loads (mountSides, the doubles replay in solve/fp.mjs) asks this one function. LEAN_BREAK=own-throw-load-await: always null
+export const lateOwnThrowOf = (envs) => { if (broken('own-throw-load-await') || envs.length < 2 || !envs.every((e) => e?.lateOwnThrow)) return null; const shown = new Set(envs.map((e) => e.lateOwnThrow.shown)); return shown.size === 1 ? envs[0].lateOwnThrow.message : null; }; // compared by what the rejection renders (a value that is no Error has no message: two different ones are two failures)
+// (lane m-loadfail, the lead's ruling of 23 Nov) ONE place where a load's own failure is settled: what the load of a module ended in, once its
+// continuations have run. loadFailureOf(env): the rejection of the unit's own module's top-level await (loadInner lateOwnThrow), or null;
+// loadSettled(env, root, file): the load, then its continuations, then the exports, or the failure as an ownThrow error (as a top-level throw
+// is raised by the load itself). Every reader of a pair's load asks one of the two where its load has settled: a reader that goes on with a
+// half-loaded module after a failed load is the defect. LEAN_BREAK=own-throw-load-await: never a failure
+export const loadFailureOf = (env) => (env?.lateOwnThrow && !broken('own-throw-load-await') ? env.lateOwnThrow : null);
+export async function loadSettled(env, root, file) {
+  const exportsObj = sandbox(env, root).load(file);
+  await new Promise((r) => setImmediate(r));
+  const failed = loadFailureOf(env);
+  if (failed) throw Object.assign(new Error(failed.message), { ownThrow: true });
+  return exportsObj;
+}
+export const loaderCounts = { texts: 0, early: 0, awaitParses: 0 }; // the loader texts computed (tests/hs-unit-load.mjs)
 function loaderText(compiled, declaredCode, replaced) {
   const memo = (compiled.loaderTexts ??= new Map());
   if (memo.has(declaredCode) && !broken('hs-unit-loader-text')) return memo.get(declaredCode);
@@ -1672,7 +1701,8 @@ export function sandbox(env, root) {
     const declares = loaderOut.declares;
     let wrapper, awaits = false;
     const params = ['exports', 'require', 'module', declares ? '__lean_filename' : '__filename', declares ? '__lean_dirname' : '__dirname', compiled.stateName, compiled.callbackName, compiled.globalName];
-    try { wrapper = vm.compileFunction(js, params, { parsingContext: ctx, filename: abs }); }
+    const awaitSource = !broken('await-source') && !broken('module-await') && (compiled.awaitsTop ??= sourceAwaitsAtTop(src2)); // the source's own top-level await, read once per compile (as compiled.early is), never at every load
+    try { if (awaitSource) throw Object.assign(new SyntaxError('await is only valid in async functions and the top level bodies of modules'), { awaitSource: true }); wrapper = vm.compileFunction(js, params, { parsingContext: ctx, filename: abs }); }
     catch (e) {
       // a module whose top level awaits (`if (isMain) await main()`, an ES module's top-level await, which the CommonJS
       // emit keeps as written): its body runs as an async function's, so what it defines before its first await (its
@@ -1744,7 +1774,8 @@ export function sandbox(env, root) {
         Object.defineProperty(C, field, { enumerable: d.enumerable, configurable: true, get() { if (!written && !env.loading && value === loaded) return env.answer(`state:${rel}.${cls}.${field}`); return value; }, set(v) { written = true; value = v; } });
       }
     }
-    if (awaits && evaluated && typeof evaluated.then === 'function') { const paused = (env.pausedBodies ??= new Set()); paused.add(mod); evaluated.then(() => paused.delete(mod), (e) => { mod.lateError = e; paused.delete(mod); }); } // a body still waiting at an await is paused (dropLoadTimers)
+    if (awaits && evaluated && typeof evaluated.then === 'function') { const paused = (env.pausedBodies ??= new Set()); paused.add(mod); evaluated.then(() => paused.delete(mod), (e) => { mod.lateError = e; paused.delete(mod); // (lane m-loadfail, design/own-throw-await.md) the unit's own module whose top-level await rejects with no call into lean's world since its evaluation began (env.worldOpCount did not move) is the program's own rejection, as a top-level throw with none is: kept on the environment (lateOwnThrow), which mountSides reads once both sides' loads have settled. LEAN_BREAK=own-throw-load-await: the rejection stays on the module alone, as before
+      if (own && (env.worldOpCount ?? 0) === opsFrom && !broken('own-throw-load-await')) { let shown; try { shown = JSON.stringify(render(e)); } catch { shown = String(e); } env.lateOwnThrow = { message: (e && typeof e.message === 'string' ? e.message : String(shown)).slice(0, 200), shown, error: e }; } }); } // a body still waiting at an await is paused (dropLoadTimers)
     (env.callbackUnits ??= new Map()).set(mod.exports, callbacks);
     // (lane w9cz) the classes the loader met, by export name and own name: an observed instance of one is made on its prototype (observed.mjs revive)
     if (mod.exports && (typeof mod.exports === 'object' || typeof mod.exports === 'function')) for (const key of Object.keys(mod.exports)) { let v; try { v = mod.exports[key]; if (typeof v !== 'function' || !v.prototype || !/^class\b/.test(Function.prototype.toString.call(v))) continue; } catch { continue; } const m = (env.loadedClasses ??= new Map()); if (!m.has(key)) m.set(key, v); if (v.name && !m.has(v.name)) m.set(v.name, v); }
@@ -3252,6 +3283,10 @@ async function observeModule(side, i, seed, ms, root, vary = false, who = null) 
   }
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r)); // a load-time continuation settles (or fails) now, inside this side
+  // (lane m-loadfail) the module's own top-level await rejected with no call into lean's world before it (loadInner lateOwnThrow): the load's
+  // outcome is that rejection and the module defines nothing anyone can read, as after a top-level throw with none. A rejection on one side alone
+  // is then a difference of the two outcomes. LEAN_BREAK=own-throw-load-await: the module counted as evaluated
+  if (env.lateOwnThrow && !env.loadThrew && !broken('own-throw-load-await')) { outcome = { threw: render(env.lateOwnThrow.error) }; bindings = null; exportsObj = null; }
   for (const m of [...lateErrors.splice(0), ...notKept('during')]) env.record('late-error', 'process', [m.slice(0, 200)]);
   const trace = env.trace.slice(), pending = env.pending.map(({ id, ...rest }) => rest); // a timer id is an arm counter, not an observation
   const read = (get) => { try { return render(get()); } catch { return { $uninitialized: true }; } };
@@ -4075,6 +4110,8 @@ async function runPairOnce(opts) {
     }
     // (lane m-merge-lean, the lead's ruling of 23 Nov) a side whose own module threw with no call into lean's world: the
     // load failed; on every side alike, named so: the module never loads on either side and its function is never called
+    // (lane m-loadfail) a top-level await that rejected on every side alike, no call into lean's world before it (loadInner lateOwnThrow), is the same load failure: the module never loads on either side. One side alone, or another error on each, keeps the answer it had
+    if (!ownThrows && !harnessAsk && files.length > 1) { const m = lateOwnThrowOf(files.map(([nm]) => mountedEnvs[nm])); if (m !== null) harnessAsk = `load failed on both sides: ${m}`; }
     if (ownThrows) { const m = ownThrows[0][1]; harnessAsk = ownThrows.length === files.length && ownThrows.every(([, x]) => x === m) ? `load failed on both sides: ${m}` : `${ownThrows[0][0]}: load failed: ${m}`; }
     // (lane w9ep) a load that threw (loadInner keepThrow) is the load's outcome: the unit runs when every side's load ended
     // the same (both threw the same rendered error); a side whose load threw alone, or threw otherwise, is the load's failure

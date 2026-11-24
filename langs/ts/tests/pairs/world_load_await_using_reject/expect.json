@@ -1,0 +1,23 @@
+{
+ "why": "lane m-loadfail (lead, 23 Nov, point 3). `await using` at the top level is an await of the module body (a declaration, no AwaitExpression node): its rejection on both sides is the load failure on both sides.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "scaled": "ASK"
+ },
+ "break": [
+  {
+   "mechanism": "own-throw-load-await",
+   "b": {
+    "scaled": "WITNESS"
+   }
+  },
+  {
+   "mechanism": "await-source",
+   "b": {
+    "scaled": "WITNESS"
+   }
+  }
+ ]
+}
