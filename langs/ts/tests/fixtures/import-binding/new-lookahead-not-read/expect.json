@@ -1,0 +1,18 @@
+{
+ "pr": {
+  "rows": [
+   {
+    "file": "u.ts",
+    "unit": "tokenTail",
+    "verdict": "NEW"
+   }
+  ]
+ },
+ "draws": [
+  {
+   "file": "u.ts",
+   "unit": "tokenTail",
+   "claim": "not read: the guard's pattern /^(?=.*[0-9])[a-z0-9]{8}$/ (imported as TOKEN) holds a construct the pattern sampler does not read"
+  }
+ ]
+}

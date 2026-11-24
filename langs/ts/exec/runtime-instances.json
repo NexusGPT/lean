@@ -1,0 +1,29 @@
+{
+ "about": "(m-merge-lean, design/guard-targets.md, the lead's ruling of 23 Nov) the runtime classes lean builds a REAL instance of when a guard tests a value with `instanceof` that class (instances.mjs tableInstance): each its maker, an expression the side's realm evaluates. A class not here is made as before (realInstance, else an object of its prototype, said as a fake on the row). Counted by tests/toolcount.mjs.",
+ "classes": {
+  "AbortController": {
+   "make": "new AbortController()"
+  },
+  "AbortSignal": {
+   "make": "new AbortController().signal"
+  },
+  "Event": {
+   "make": "new Event('lean')"
+  },
+  "EventTarget": {
+   "make": "new EventTarget()"
+  },
+  "Headers": {
+   "make": "new Headers()"
+  },
+  "ReadableStream": {
+   "make": "new ReadableStream({ start(c) { c.enqueue('lean'); c.close(); } })"
+  },
+  "URL": {
+   "make": "new URL('https://lean.invalid/')"
+  },
+  "URLSearchParams": {
+   "make": "new URLSearchParams('lean=1')"
+  }
+ }
+}

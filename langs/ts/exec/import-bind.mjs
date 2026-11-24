@@ -58,7 +58,7 @@ function sideOf(file, text, changed) {
   return { file, sf, binds, unchangedUses, units, changed };
 }
 const EXTS = ['', '.ts', '.tsx', '.mts', '.cts', '.d.ts', '.js', '.jsx', '.mjs', '.cjs'];
-function resolveRelative(from, spec) {
+export function resolveRelative(from, spec) { // (m-merge-lean, design/import-binding.md) shared with import-binding.mjs
   if (!spec || !/^\.\.?(\/|$)/.test(spec)) return null; // a package or an alias path: not resolved here
   const base = path.resolve(path.dirname(from), spec), tries = [];
   for (const e of EXTS) tries.push(base + e);

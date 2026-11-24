@@ -1,0 +1,27 @@
+{
+ "pr": {
+  "rows": [
+   {
+    "file": "u.ts",
+    "unit": "report",
+    "verdict": "ASK",
+    "reason": "Meter: an object of its prototype (a fake)"
+   }
+  ],
+  "project": "tsconfig.json"
+ },
+ "made": [
+  {
+   "file": "u.ts",
+   "unit": "report",
+   "made": 1,
+   "returned": 1,
+   "instances": [
+    {
+     "cls": "Meter",
+     "how": "an object of its prototype (a fake)"
+    }
+   ]
+  }
+ ]
+}

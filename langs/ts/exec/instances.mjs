@@ -12,6 +12,22 @@
 import { ts } from '../common.mjs';
 import { broken } from '../break.mjs';
 import { types as utilTypes } from 'node:util';
+import fs from 'node:fs';
+import vm from 'node:vm';
+// (m-merge-lean, design/guard-targets.md) the counted table of runtime constructors (runtime-instances.json): a class a
+// guard tests with `instanceof` that the table names is built for real in the side's realm (its maker evaluated there).
+// A project class whose constructor declares no parameter is built by its own constructor. Every other class is an
+// object of its prototype, said as a fake (env.instancesMade). LEAN_BREAK=guard-instances: as before
+const RUNTIME_INSTANCES = (() => { try { return JSON.parse(fs.readFileSync(new URL('./runtime-instances.json', import.meta.url), 'utf8')).classes ?? {}; } catch { return {}; } })();
+export const runtimeInstanceNames = () => Object.keys(RUNTIME_INSTANCES).sort();
+function tableInstance(env, C, name) {
+  if (broken('guard-instances') || !Object.hasOwn(RUNTIME_INSTANCES, name) || !env.ctx) return null;
+  try { const v = vm.runInContext(`(${RUNTIME_INSTANCES[name].make})`, env.ctx); return v && (typeof v === 'object' || typeof v === 'function') && v instanceof C ? v : null; } catch { return null; }
+}
+function ownConstructed(C) {
+  if (broken('guard-instances') || nativeCode(C) || C.length !== 0) return null; // a constructor that asks for arguments: not built from nothing
+  try { const v = Reflect.construct(C, []); return v && typeof v === 'object' && v instanceof C ? v : null; } catch { return null; }
+}
 
 export const INSTANCE_BREAK = 'reach-instanceof';
 const SHIM_KEY = '__lean_classes';
@@ -210,7 +226,9 @@ export function giveInstances(env, args, tests, at) {
     if (!ok) continue;
     const drawn = holder[key];
     try {
-      const real = realInstance(C, drawn), v = real ?? slottedInstance(C, drawn) ?? (isPlainObject(drawn) ? drawn : {});
+      const table = tableInstance(env, C, t.cls), built = table ? null : ownConstructed(C);
+      const real = table ?? built ?? realInstance(C, drawn), v = real ?? slottedInstance(C, drawn) ?? (isPlainObject(drawn) ? drawn : {});
+      if (!broken('guard-instances')) (env.instancesMade ??= []).push({ cls: t.cls, how: table ? 'runtime table' : built ? 'its own constructor' : real ? 'a real builtin' : 'an object of its prototype (a fake)' });
       if (Object.getPrototypeOf(v) !== C.prototype) Object.setPrototypeOf(v, C.prototype);
       for (const f of t.reads) if (!Object.prototype.hasOwnProperty.call(v, f) && !(real && f in v)) { /* (build B) a real builtin keeps its class's members */ const d = fill(env, at(t, f), (t.calls ?? []).includes(f)); Object.defineProperty(v, f, { value: d, writable: true, enumerable: true, configurable: true }); }
       holder[key] = v; any = true;

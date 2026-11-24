@@ -59,7 +59,7 @@ const stored = (rel) => ['/root/da-installs/oracles/539e405a51f8e2fbdb3cf582/tre
   ok((t?.check?.passed ?? 0) > 0 && (t?.check?.failed ?? 0) === 0, `vitest: lean's runner model passes it (${JSON.stringify(t?.check ?? null)})`);
   const nm = stored('vitest/vitest.mjs');
   if (t && nm) fs.writeFileSync(path.join(repo, 'by-path.vitest.config.mjs'), "import { defineConfig, mergeConfig } from 'vitest/config';\nimport base from './vitest.config.mjs';\nexport default mergeConfig(base, defineConfig({ test: { include: [" + JSON.stringify(String(t.file)) + "] } }));\n");
-  if (!nm) console.log('vitest: no vitest install stored: the run by path is skipped'); else byPath('vitest', repo, t, (rel) => [path.join(nm, 'vitest', 'vitest.mjs'), 'run', '--config', 'by-path.vitest.config.mjs', rel], /Tests\s+3 passed/, nm);
+  if (!nm) console.log('vitest: no vitest install stored: the run by path is skipped'); else byPath('vitest', repo, t, (rel) => [path.join(nm, 'vitest', 'vitest.mjs'), 'run', '--config', 'by-path.vitest.config.mjs', rel], /Tests\s+4 passed/, nm);
 }
 // node:test: the test command names built output only (dist/*.test.js), which the tree does not hold
 {
@@ -69,7 +69,7 @@ const stored = (rel) => ['/root/da-installs/oracles/539e405a51f8e2fbdb3cf582/tre
   }, 'src/clamp.mjs', CLAMP_ESM);
   ok(!!t && /^src\/clamp\.clamp\.lean\.test\.mjs$/.test(String(t.file)), `node:test: the test is written at lean's place (${t?.file})`);
   ok(!!t && /outside the package's node:test selection/.test(String(t.placement?.outside ?? '')), `node:test: the record says the test lies outside the selection (${JSON.stringify(t?.placement ?? null)})`);
-  byPath('node:test', repo, t, (rel) => ['--test', rel], /(?:# |ℹ )pass 3\b/, null);
+  byPath('node:test', repo, t, (rel) => ['--test', rel], /(?:# |ℹ )pass 4\b/, null);
 }
 // jest: its run by path keeps only selected paths, so the refusal stays
 {

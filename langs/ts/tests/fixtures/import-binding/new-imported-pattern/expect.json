@@ -1,0 +1,18 @@
+{
+ "pr": {
+  "rows": [
+   {
+    "file": "u.ts",
+    "unit": "shortSha",
+    "verdict": "NEW"
+   }
+  ]
+ },
+ "draws": [
+  {
+   "file": "u.ts",
+   "unit": "shortSha",
+   "returned": 1
+  }
+ ]
+}

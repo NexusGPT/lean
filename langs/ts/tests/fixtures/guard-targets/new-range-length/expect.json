@@ -1,0 +1,25 @@
+{
+ "pr": {
+  "rows": [
+   {
+    "file": "u.ts",
+    "unit": "portLabel",
+    "verdict": "NEW"
+   }
+  ]
+ },
+ "made": [
+  {
+   "file": "u.ts",
+   "unit": "portLabel",
+   "made": 1,
+   "returned": 1,
+   "lines": [
+    3
+   ],
+   "writtenMade": 1,
+   "bothPaths": true,
+   "claim": "made from the guards at lines 2, 3"
+  }
+ ]
+}

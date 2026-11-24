@@ -16,7 +16,10 @@ import { createHash } from 'node:crypto';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
 import { proposeParams, contractOf, withdrawnBy, untypedParams } from './proposed.mjs';
 import { writerMeets } from './compared.mjs'; // (lane hs-writer-meets) the values the unit compares a member read with
-import { constructedState } from './instances.mjs'; // (lane hs-constructed-receiver)
+import { constructedState } from './instances.mjs';
+import { importedValues } from './import-binding.mjs'; // (m-merge-lean, design/import-binding.md)
+import { sampleRegex } from './regex-sample.mjs';
+import { makeRng } from './fake.mjs'; // (lane hs-constructed-receiver)
 
 // (lane w9bm, design/w9bm-world-decided.md) a free function (a declaration or a function expression, never an arrow,
 // whose `this` is its module's) that reads `this` in its own body, outside every nested function and class: a handler
@@ -399,6 +402,10 @@ export function specOf(file, unitName, opts = {}) {
   // every regular expression of the file (a unit often parses its input with a module-level pattern)
   const walkRe = (n) => { if (ts.isRegularExpressionLiteral(n)) { const m = n.text.match(/^\/(.*)\/[a-z]*$/s); if (m && !regexes.includes(m[1])) regexes.push(m[1]); } ts.forEachChild(n, walkRe); };
   walkRe(sf);
+  // (design/import-binding.md) the values of the names the unit reads that its file imports: a pattern joins the unit's
+  // patterns, a string and a number its literals, as a constant of its own file would. LEAN_BREAK=import-binding: none
+  const patternsNotRead = []; // (design/import-binding.md) an imported pattern the sampler does not read: named, never guessed
+  if (!broken('import-binding')) { try { const names = new Set(); const walkN = (n) => { if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) names.add(n.text); ts.forEachChild(n, walkN); }; walkN(u.fn ?? u.node ?? sf); for (const name of names) for (const v of importedValues(sf, name)) { if (v.kind === 'regex') { let xs = null; try { xs = sampleRegex(v.value, makeRng(1), 1); } catch { xs = null; } if (!xs || !xs.length) { if (!patternsNotRead.some((p) => p.name === name)) patternsNotRead.push({ name, pattern: `/${v.value}/${v.flags}` }); } else if (!regexes.includes(v.value)) regexes.push(v.value); } else if (v.kind === 'string') { if (!strings.includes(v.value)) strings.push(v.value); } else if (v.kind === 'number' && !literals.includes(v.value)) literals.push(v.value); } } catch { /* a file the reading cannot parse gives none */ } }
   // and of every local file whose function the unit calls (a unit often hands a string to a parser in another file of its
   // package, which matches it against that file's pattern; design/callee-pattern.md): the unit's own file first, so a
   // file with patterns of its own keeps them in front, and a declaration file or a package gives none
@@ -707,6 +714,8 @@ export function specOf(file, unitName, opts = {}) {
   // the changed-path tier (gen.mjs changedTurn): the comparisons the two versions do not share, as targets on the inputs
   let changed = null;
   if (opts.usageFrom) { try { const o = other(); const up = topLevelFunctions(o.sf).get(unitName); if (up) changed = changedTargets({ sf, checker, unit: u }, { sf: o.sf, checker: o.checker, unit: up }, constOf); } catch { changed = null; } }
+  // (design/guard-targets.md) a new unit (opts.guardTargets): its own guards are the tier's targets. LEAN_BREAK=guard-targets: none
+  else if (opts.guardTargets && !broken('guard-targets')) { try { changed = guardTargets({ sf, checker, unit: u }, constOf); if (changed && !changed.length) changed = null; } catch { changed = null; } }
   // a target keeps only the values its leaf's declared type admits (a neighbour of a literal type's member is no value
   // of it), and carries its leaf's spec, so a copied value is written only where the type admits it (gen.mjs)
   if (changed) changed = changed.map((tg) => { const leaf = tg.at.length ? null : specAtPath(params[tg.at.param], tg.at.chain, usedDefs); if (!tg.at.length && !leaf) return null; if (tg.values) { const vs = tg.at.length ? tg.values : tg.values.filter((v) => (v && typeof v === 'object' && v.t === 'undefined' ? leaf.optional || admitsUndefined(leaf.spec, usedDefs) : fits(leaf.spec, v, usedDefs))); return vs.length ? { ...tg, values: vs } : null; } return { ...tg, ...(leaf ? { leaf: leaf.spec } : {}) }; }).filter(Boolean);
@@ -829,7 +838,7 @@ export function specOf(file, unitName, opts = {}) {
   // with (compared.mjs writerMeets): the test writer's draws answer such a read with that value on some inputs (fake.mjs
   // answer). Not enumerable, as `declared` is. LEAN_BREAK=hs-writer-meets: none
   let meets = null; if (!broken('hs-writer-meets') && u.node) try { meets = writerMeets(u.node, checker); if (!meets.size) meets = null; } catch { meets = null; }
-  return Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), ...(paths ? { paths: { keys: paths.keys, params: jsThis ? paths.params.map((i) => i + 1) : paths.params, strings: PATH_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}), ...(constructed ? { constructed } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }), 'meets', { value: meets }), 'jsonTexts', { value: jsonTextsOf(u) }); // not enumerable: a spec's serialised form (records, caches) is unchanged
+  return Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, ...(patternsNotRead.length ? { patternsNotRead } : {}), shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), ...(paths ? { paths: { keys: paths.keys, params: jsThis ? paths.params.map((i) => i + 1) : paths.params, strings: PATH_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}), ...(constructed ? { constructed } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }), 'meets', { value: meets }), 'jsonTexts', { value: jsonTextsOf(u) }); // not enumerable: a spec's serialised form (records, caches) is unchanged
 }
 export const HANDED_CALL = Symbol('a call of the handed-out function'); // a step of a handedParams route
 
@@ -1338,9 +1347,14 @@ function specAtPath(param, chain, defs) {
   return cur;
 }
 const admitsUndefined = (s, defs, d = 0) => !!s && d < 8 && (s.kind === 'undefined' || s.kind === 'opaque' || (s.kind === 'ref' && admitsUndefined(defs[s.key], defs, d + 1)) || (s.kind === 'union' && s.options.some((o) => admitsUndefined(o, defs, d + 1))));
+// (m-merge-lean, design/guard-targets.md, the lead's ruling of 23 Nov) THE GUARD TARGETS: `par` null reads a NEW unit,
+// whose guards are every comparison inside a condition of its own body (an if, a loop's test, a conditional), the
+// conditions that guard its statements; with `par`, the comparisons and conditions the two versions do not share, as
+// before. One reading, one tier (gen.mjs changedTurn) and one set of search moves for both paths
+export function guardTargets(cand, constOf) { return changedTargets(cand, null, constOf); }
 export function changedTargets(cand, par, constOf) {
   const textOf = (side, n) => n.getText(side.sf).replace(/\s+/g, ' ');
-  if (textOf(cand, cand.unit.node) === textOf(par, par.unit.node)) return [];
+  if (par && textOf(cand, cand.unit.node) === textOf(par, par.unit.node)) return [];
   const collect = (side) => { // comparisons and conditions of one version, by text
     const comps = [], conds = [];
     const isCond = (n) => { const q = n.parent; return !!q && ((ts.isIfStatement(q) || ts.isWhileStatement(q) || ts.isDoStatement(q)) && q.expression === n || ts.isForStatement(q) && q.condition === n || ts.isConditionalExpression(q) && q.condition === n || ts.isBinaryExpression(q) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken].includes(q.operatorToken.kind)); };
@@ -1348,10 +1362,11 @@ export function changedTargets(cand, par, constOf) {
     if (side.unit.body) walk(side.unit.body);
     return { comps, conds };
   };
-  const C = collect(cand), P = collect(par);
+  const C = collect(cand), P = par ? collect(par) : null;
   const count = (side, xs) => { const m = new Map(); for (const x of xs) { const t = textOf(side, x); m.set(t, (m.get(t) ?? 0) + 1); } return m; };
   const picked = [];
-  for (const [side, mine, theirs] of [[cand, C, P], [par, P, C]]) {
+  if (!par) for (const c of C.conds) { const w = (n) => { if (ts.isBinaryExpression(n) && COMPARE.has(n.operatorToken.kind)) picked.push([cand, n]); ts.forEachChild(n, w); }; w(c); } // a new unit: its own guards
+  if (par) for (const [side, mine, theirs] of [[cand, C, P], [par, P, C]]) {
     const cm = count(theirs === P ? par : cand, theirs.comps), dm = count(theirs === P ? par : cand, theirs.conds);
     const usedC = new Map(), usedD = new Map();
     const unmatched = (m, used, t) => { const k = (used.get(t) ?? 0) + 1; used.set(t, k); return k > (m.get(t) ?? 0); };
@@ -1388,11 +1403,14 @@ export function changedTargets(cand, par, constOf) {
   const neighbours = (v, length) => (typeof v === 'number' && Number.isInteger(v) ? [v, v + 1, v - 1].filter((x) => !length || x >= 0) : typeof v === 'string' && !length ? [v, v + 'x', ''] : [v]);
   for (const [side, n] of picked) {
     const L = pathOf(side, n.left), R = pathOf(side, n.right);
-    if (L && R) { add(L, [], R); continue; }
+    // (design/guard-targets.md) the guard's own line, kept on the target: an input made from it says where
+    const ln = side === cand ? side.sf.getLineAndCharacterOfPosition(n.getStart(side.sf)).line + 1 : null;
+    const mark = (at, from) => { const t = targets.get(keyOf(at) + (from ? '<-' + keyOf(from) : '')); if (t && ln && !broken('guard-targets')) t.lines = [...new Set([...(t.lines ?? []), ln])]; };
+    if (L && R) { add(L, [], R); mark(L, R); continue; }
     for (const [at, other] of [[L, n.right], [R, n.left]]) {
       if (!at) continue; const c = valueOf(side, other); if (c.none) continue;
       if (at.length && typeof c.v !== 'number') continue;
-      add(at, neighbours(c.v, at.length));
+      add(at, neighbours(c.v, at.length)); mark(at);
     }
   }
   return [...targets.values()].slice(0, 8);

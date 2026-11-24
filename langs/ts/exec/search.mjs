@@ -10,6 +10,7 @@
 // left, or at its bounds (inputs tried, wall time). A divergence counts only after a second run on fresh environments
 // gives the same two observations.
 import path from 'node:path';
+import { importedValues } from './import-binding.mjs'; // (m-merge-lean, design/import-binding.md)
 import { types as utilTypes } from 'node:util'; // (lane m-hard-survivors-class-identity) the brand check of a Map or a Set
 import { ts, topLevelFunctions, sourceText, unitNamed } from '../common.mjs';
 import { makeRng, reading, objectMeetOf, OWN_INSTANCES } from './fake.mjs';
@@ -331,10 +332,21 @@ export function unitBranches(sf, unit, table, changed, reach = [], guards = fals
       ts.forEachChild(n, (m) => inside(m, hop));
     };
     const callee = (name, hop) => { const f = fns.get(name), body = f && (f.node ?? f.fn); if (!body || seen.has(body) || hop >= NEAR_CALLEE_HOPS || seen.size > NEAR_CALLEES) return; seen.add(body); inside(body, hop + 1); };
+    // (design/import-binding.md) a name in a target condition that the file imports: the values its binding holds in the
+    // module it comes from (a pattern sampled as a literal one is; one the sampler cannot read is named, never guessed)
+    const fromImport = (name) => {
+      for (const v of importedValues(sf, name)) {
+        if (v.kind === 'string') near.strings.add(v.value);
+        else if (v.kind === 'number') near.numbers.add(v.value);
+        else { let xs = null; try { xs = sampleRegex(v.value, rng, 2); } catch { xs = null; } let any = false; for (const x of xs ?? []) { let ok = false; try { ok = new RegExp(v.value, v.flags.replace(/[gy]/g, '')).test(x); } catch { ok = false; } if (ok) { near.strings.add(x); any = true; } }
+          if (!any) (near.notRead ??= []).push({ name, pattern: `/${v.value}/${v.flags}`, why: 'the pattern holds a construct the sampler does not read' }); }
+      }
+    };
     const decide = (n) => {
       if (conds.some(([a, b]) => n.pos >= a && n.end <= b)) {
         if (ts.isRegularExpressionLiteral(n)) sample(n);
         else if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) callee(n.expression.text, 0);
+        else if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) fromImport(n.text);
       }
       ts.forEachChild(n, decide);
     };

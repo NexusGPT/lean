@@ -1,0 +1,20 @@
+{
+ "pr": {
+  "rows": [
+   {
+    "file": "u.ts",
+    "unit": "zeroOnly",
+    "verdict": "NEW"
+   }
+  ]
+ },
+ "made": [
+  {
+   "file": "u.ts",
+   "unit": "zeroOnly",
+   "made": 0,
+   "twins": 1,
+   "distinctCases": true
+  }
+ ]
+}

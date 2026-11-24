@@ -61,7 +61,7 @@ const stored = (rel) => ['/root/da-installs/oracles/539e405a51f8e2fbdb3cf582/tre
   ok(!!t && /(['"])\.\.\/fixtures\/compiler\/clamp(?:\.js)?\1/.test(String(t.text)), 'jest: its import of the unit is written from its place');
   ok((t?.check?.passed ?? 0) > 0 && (t?.check?.failed ?? 0) === 0, `jest: lean's runner model passes it (${JSON.stringify(t?.check ?? null)})`);
   const nm = process.env.LEAN_JEST_MODULES ?? stored('jest/package.json');
-  if (!nm) console.log('jest: no jest install stored: the real-runner check is skipped'); else real('jest', repo, t, nm, () => [path.join(nm, 'jest', 'bin', 'jest.js'), '--ci', '--rootDir', repo], /Tests:\s+4 passed/); // the package's own run: 1 existing case and the written 3
+  if (!nm) console.log('jest: no jest install stored: the real-runner check is skipped'); else real('jest', repo, t, nm, () => [path.join(nm, 'jest', 'bin', 'jest.js'), '--ci', '--rootDir', repo], /Tests:\s+5 passed/); // the package's own run: 1 existing case and the written 3
 }
 // vitest: include only tests/**/*.test.mjs
 {
@@ -75,7 +75,7 @@ const stored = (rel) => ['/root/da-installs/oracles/539e405a51f8e2fbdb3cf582/tre
   ok(!!t && /(['"])\.\.\/src\/clamp(?:\.mjs)?\1/.test(String(t.text)), 'vitest: its import of the unit is written from its place');
   ok((t?.check?.passed ?? 0) > 0 && (t?.check?.failed ?? 0) === 0, `vitest: lean's runner model passes it (${JSON.stringify(t?.check ?? null)})`);
   const nm = stored('vitest/vitest.mjs');
-  if (!nm) console.log('vitest: no vitest install stored: the real-runner check is skipped'); else real('vitest', repo, t, nm, () => [path.join(nm, 'vitest', 'vitest.mjs'), 'run'], /Tests\s+4 passed/); // the package's own run: 1 existing case and the written 3
+  if (!nm) console.log('vitest: no vitest install stored: the real-runner check is skipped'); else real('vitest', repo, t, nm, () => [path.join(nm, 'vitest', 'vitest.mjs'), 'run'], /Tests\s+5 passed/); // the package's own run: 1 existing case and the written 3
 }
 // mocha: spec test/**/*.spec.js
 {
@@ -99,7 +99,7 @@ const stored = (rel) => ['/root/da-installs/oracles/539e405a51f8e2fbdb3cf582/tre
   ok(!!t && /^test\/clamp\.clamp\.[^/]*\.mjs$/.test(String(t.file)), `node:test: the test goes under the folder its command names (${t?.file})`);
   ok(!!t && /(['"])\.\.\/src\/clamp(?:\.mjs)?\1/.test(String(t.text)), 'node:test: its import of the unit is written from its place');
   ok((t?.check?.passed ?? 0) > 0 && (t?.check?.failed ?? 0) === 0, `node:test: lean's runner model passes it (${JSON.stringify(t?.check ?? null)})`);
-  real('node:test', repo, t, null, () => ['--test', 'test/*.test.mjs'], /(?:# |ℹ )pass 4\b/); // the package's own command: 1 existing case and the written 3
+  real('node:test', repo, t, null, () => ['--test', 'test/*.test.mjs'], /(?:# |ℹ )pass 5\b/); // the package's own command: 1 existing case and the written 3
 }
 // a config lean cannot read (a function of the mode): the place is kept, and the record says why
 {

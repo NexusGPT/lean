@@ -338,4 +338,7 @@ export const EXPECTED_RED = [
   'tests/w9ab-world-calls.mjs',
   'tests/w9cx-cpu-bounds.mjs',
   'tests/w9ey-hunk-sites.mjs',
+  'tests/written-reach.mjs',
+  'tests/guard-targets.mjs',
+  'tests/import-binding.mjs',
 ];

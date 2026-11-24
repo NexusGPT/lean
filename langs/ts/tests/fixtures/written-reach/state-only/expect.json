@@ -1,0 +1,26 @@
+{
+ "pr": {
+  "rows": [
+   {
+    "file": "u.ts",
+    "unit": "Store.use",
+    "verdict": "ASK",
+    "reason": "reached only by a state written directly: held"
+   }
+  ]
+ },
+ "written": [
+  {
+   "file": "u.ts",
+   "unit": "Store.use",
+   "reachedBy": {
+    "stateWritten": 1
+   },
+   "returned": 0,
+   "stateMembers": [
+    "held"
+   ],
+   "claim": "the written test reached the body in"
+  }
+ ]
+}
