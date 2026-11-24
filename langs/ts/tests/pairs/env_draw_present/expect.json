@@ -1,0 +1,9 @@
+{
+ "why": "lane m-envload (exec/run.mjs mountSides, exec/env-draw.mjs, design/env-draw.md). The top level stops when SECRET_KEY is absent and the unit reads the value the load made. The load read SECRET_KEY and stopped: lean draws a value of the form the code asks for (here only present), loads both sides again with it, and the unit runs: the change is a WITNESS and the row names SECRET_KEY as drawn by lean. Before, the unit ran on what the load defined before it (w9ep rule 6) and read a binding the stop had left undefined.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "scaled": "WITNESS"
+ }
+}

@@ -71,6 +71,7 @@ export const JOINED = [
   'tests/driven-iterator.mjs',
   'tests/entry-collect.mjs',
   'tests/entry-link.mjs',
+  'tests/env-draw.mjs',
   'tests/escaped-input.mjs',
   'tests/every-cause.mjs',
   'tests/extend-member.mjs',

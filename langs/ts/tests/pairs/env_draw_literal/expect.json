@@ -1,0 +1,9 @@
+{
+ "why": "lane m-envload (design/env-draw.md). The top level stops unless MODE is one of the two literals the code compares with: lean draws the first literal read from the guard (\"alpha\"), both sides load again, and the change that exists only under that literal is a WITNESS (the wrong-decision case of the design note: under \"omega\" the two sides agree).",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "scaled": "WITNESS"
+ }
+}
