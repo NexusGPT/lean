@@ -1,0 +1,10 @@
+{
+  "why": "(lane m-catch-deleted-change, design/completing-floor.md) a bounded PASS names the inputs that complete its changed statements (the row's reach.completing.min, from lane B's behaviour record) and asks when the smallest count is under the floor (COMPLETING_FLOOR, 5: the smaller of the floor and the inputs drawn). fewInputs removes the cleanup of a local that dies with the throw: the catch is entered on a single input, no difference is seen, and the old row said PASS-bounded; now ASK 'compared on 1 input(s) that reach the change'. manyInputs commutes an addition, completed by all 30 inputs: PASS-bounded. LEAN_BREAK=completing-floor: both PASS-bounded, no count on the row; LEAN_COMPLETING_FLOOR=0: no floor, the count stays.",
+  "prOnly": true,
+  "pr": {
+    "rows": [
+      { "file": "index.ts", "unit": "fewInputs", "verdict": "ASK", "reason": "compared on 1 input(s) that reach the change" },
+      { "file": "index.ts", "unit": "manyInputs", "verdict": "PASS-bounded" }
+    ]
+  }
+}

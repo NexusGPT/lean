@@ -1,0 +1,5 @@
+{
+  "why": "(lane m-catch-deleted-change, design/module-statement-count.md) the changed statement IS the statement both loads fail at (the same error): it ran as far as it can: the pass stands",
+  "prOnly": true,
+  "pr": { "rows": [ { "file": "index.ts", "unit": "(module)", "verdict": "PASS-bounded" } ] }
+}

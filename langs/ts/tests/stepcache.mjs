@@ -117,7 +117,7 @@ export const ROW_SETTINGS = [
   // the tables and stores a step reads by name
   'LEAN_LIBRARY_TABLE', 'LEAN_DECORATOR_TABLE', 'LEAN_DECORATOR_FIXTURES', 'LEAN_RECORDED_CALLS', 'LEAN_READING_STORE', 'LEAN_Z3',
   // the bounds and clocks
-  'LEAN_HEAP_WORK', 'LEAN_TYPED_CHECK_CHARS', 'LEAN_RECORD_MAX_FILE_BYTES', 'LEAN_REAL_CPU_SECONDS', 'LEAN_WORKER_HEAP_MB', 'LEAN_BUILT_WAIT_SECONDS', 'LEAN_BUDGET_CLOCK',
+  'LEAN_HEAP_WORK', 'LEAN_TYPED_CHECK_CHARS', 'LEAN_RECORD_MAX_FILE_BYTES', 'LEAN_REAL_CPU_SECONDS', 'LEAN_WORKER_HEAP_MB', 'LEAN_BUILT_WAIT_SECONDS', 'LEAN_BUDGET_CLOCK', 'LEAN_COMPLETING_FLOOR', // (lane m-catch-deleted-change, design/completing-floor.md) the floor of completing inputs changes a bounded pass
   // the platform's own: the time zone, the locale, node's flags
   'TZ', 'LC_ALL', 'LANG', 'NODE_OPTIONS',
   // a fault a test injects

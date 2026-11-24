@@ -1,0 +1,5 @@
+{
+  "why": "(lane m-catch-deleted-change, design/module-statement-count.md) a change inside a top-level branch no load takes: ASK, and the row says why (the branch no compared load entered)",
+  "prOnly": true,
+  "pr": { "rows": [ { "file": "index.ts", "unit": "(module)", "verdict": "ASK", "reason": "inside a branch or loop no compared load entered" } ] }
+}

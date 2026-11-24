@@ -226,7 +226,24 @@ export function hunkIndex(hunks) {
 }
 
 // ----- the diff: the lines of each side a line diff of the two files changes (Myers, prefix and suffix trimmed) -----
-export function changedLines(aText, bText, maxD = 4000) {
+// (lane m-catch-deleted-change, design/deleted-place.md) a side that LOST lines (a hunk that holds none of its lines) has
+// the change at the place of the loss: the gap between the line before it and the line after it, kept on the side's
+// changed set as `gaps` ([before, after] pairs, not a member of the set). `touches` reads a gap as a change inside a
+// range that holds both of its lines, so every mechanism that aims at "the lines this side changed" (the catch starts,
+// the branch arms and values the draws aim at, the functions probed) has a target for a pure deletion by one rule, and
+// a statement is never made "changed" by it (reach targets, hunks and witnesses read the lines as before).
+// LEAN_BREAK=deleted-place: no gap, as before
+function withPlaces(ch) {
+  if (broken('deleted-place')) return ch;
+  for (const side of ['parent', 'candidate']) {
+    const gaps = [];
+    for (const hk of ch.hunks) if (!hk[side] && hk.before?.[side] != null) gaps.push([hk.before[side] - 1, hk.before[side]]);
+    if (gaps.length) Object.defineProperty(ch[side], 'gaps', { value: gaps, enumerable: false });
+  }
+  return ch;
+}
+export function changedLines(aText, bText, maxD = 4000) { return withPlaces(changedLinesRaw(aText, bText, maxD)); }
+function changedLinesRaw(aText, bText, maxD = 4000) {
   const a = aText.split('\n').map((l) => l.trimEnd()), b = bText.split('\n').map((l) => l.trimEnd());
   let pre = 0; while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
   let suf = 0; while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
@@ -269,7 +286,7 @@ export function changedLines(aText, bText, maxD = 4000) {
 }
 
 // ----- the target branches of a unit on one side, and the literals of its text -----
-const touches = (r, lines) => { if (!r) return false; for (let L = r[0]; L <= r[1]; L++) if (lines.has(L)) return true; return false; };
+const touches = (r, lines) => { if (!r) return false; for (let L = r[0]; L <= r[1]; L++) if (lines.has(L)) return true; return !!lines.gaps?.some(([p, q]) => r[0] <= p && q <= r[1]); }; // a gap (withPlaces) is a change inside the range that holds the line before it and the line after it
 export const NEAR_CALLEE_HOPS = 2, NEAR_CALLEES = 6; // (the lead, design/deciding-values.md) the same-file functions a target condition calls, read for the values that decide it
 export function unitBranches(sf, unit, table, changed, reach = [], guards = false) {
   const u = (broken('implicit-ctor-plan') ? topLevelFunctions(sf).get(unit) : unitNamed(sf, unit));
@@ -745,10 +762,10 @@ function decidedMembers(sf, unit, table, targets, own, near) {
 // grows the drawn collection to those lengths (changesOf `grow`): a changed line in an iteration past the drawn length
 // runs. Syntax only. LEAN_BREAK=reach-loop-depth: no loop is read
 export function loopsOf(sf, node, changed) {
-  if (broken('reach-loop-depth') || !node || !changed || !changed.size) return [];
+  if (broken('reach-loop-depth') || !node || !changed || !(changed.size || changed.gaps?.length)) return [];
   const params = new Map((node.parameters ?? []).map((p, k) => [ts.isIdentifier(p.name) ? p.name.text : null, k]).filter(([n]) => n));
   const lineOf = (p) => sf.getLineAndCharacterOfPosition(p).line + 1;
-  const holds = (n) => { const a = lineOf(n.getStart(sf)), b = lineOf(n.end); for (const L of changed) if (L >= a && L <= b) return true; return false; };
+  const holds = (n) => { const a = lineOf(n.getStart(sf)), b = lineOf(n.end); for (const L of changed) if (L >= a && L <= b) return true; return !!changed.gaps?.some(([p, q]) => a <= p && q <= b); };
   const chainOf = (e) => { while (e && (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e))) e = e.expression; if (!e) return null; if (ts.isIdentifier(e)) return params.has(e.text) ? [params.get(e.text)] : null; if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) { const c = chainOf(e.expression); return c && c.length < 6 ? [...c, e.name.text] : null; } if (ts.isElementAccessExpression(e) && ts.isNumericLiteral(e.argumentExpression)) { const c = chainOf(e.expression); return c && c.length < 6 ? [...c, Number(e.argumentExpression.text)] : null; } return null; };
   const lengthOf = (c) => { if (!c || !ts.isBinaryExpression(c)) return null; for (const side of [c.left, c.right]) { let e = side; if (ts.isBinaryExpression(e) && [ts.SyntaxKind.MinusToken, ts.SyntaxKind.PlusToken].includes(e.operatorToken.kind)) e = e.left; if (ts.isPropertyAccessExpression(e) && e.name.text === 'length') return chainOf(e.expression); } return null; };
   const out = [];
@@ -797,7 +814,7 @@ function sideProbes(file, tag, sf, changed, reach, index = null, calleeSpans = [
 // when subscribe fails). The seeded faults reach that call by chance, one time in twelve on the even inputs.
 // Syntax only, each side its own changed lines. LEAN_BREAK=changed-statement-faults: none
 export function changedStatements(sf, changed) {
-  if (broken('changed-statement-faults') || !changed || !changed.size) return [];
+  if (broken('changed-statement-faults') || !changed || !(changed.size || changed.gaps?.length)) return [];
   const out = [], names = new Set(), lineOf = (p) => sf.getLineAndCharacterOfPosition(p).line + 1;
   // and the simple statement before and after it in its block: a line moved across a statement is a change of the
   // order of the two (the diff names the moved line alone: `store = s;` moved below `subscribe(s);`), and a line added
@@ -826,7 +843,7 @@ export function changedStatements(sf, changed) {
 // throw inside the block runs the changed handler and the seeded faults (one call in twelve) reach it by chance alone.
 // Syntax only, each side its own changed lines. LEAN_BREAK=w9eo-catch-faults: none
 export function catchTries(sf, changed) {
-  if (broken('w9eo-catch-faults') || !changed || !changed.size) return [];
+  if (broken('w9eo-catch-faults') || !changed || !(changed.size || changed.gaps?.length)) return [];
   const out = [], lineOf = (p) => sf.getLineAndCharacterOfPosition(p).line + 1;
   const walk = (n) => {
     if (ts.isTryStatement(n) && n.catchClause && touches([lineOf(n.catchClause.getStart(sf)), lineOf(n.catchClause.end)], changed)) out.push([lineOf(n.tryBlock.getStart(sf)), lineOf(n.tryBlock.end)]);

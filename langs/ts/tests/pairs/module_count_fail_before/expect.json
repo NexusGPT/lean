@@ -1,0 +1,5 @@
+{
+  "why": "(lane m-catch-deleted-change, design/module-statement-count.md) the load of both versions ends in the same top-level throw; the change sits BEFORE it: the change ran: the pass stands",
+  "prOnly": true,
+  "pr": { "rows": [ { "file": "index.ts", "unit": "(module)", "verdict": "PASS-bounded" } ] }
+}

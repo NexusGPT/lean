@@ -10,6 +10,35 @@ import { broken } from './break.mjs';
 
 const LISTED = 24; // the lines not reached a row names; the rest counted
 
+// (lane m-catch-deleted-change, design/completing-floor.md) the floor of completing inputs: a bounded PASS whose changed
+// statements were all completed, but one of them by fewer inputs than this floor (the smaller of the floor and the inputs
+// drawn), says "no difference" on a handful of runs of the change: it asks, naming the count. The count is the row's
+// reach.completing.min, read from lane B's behaviour record (the statements whose status is 'agree': the records agree on
+// the inputs that complete them); a row with no such record (a module unit, a covered-by row) has no count and no floor.
+// A constant of design/constants.md; LEAN_COMPLETING_FLOOR=<n> sets it (0: no floor). LEAN_BREAK=completing-floor: no count, no floor
+export const COMPLETING_FLOOR = 5; // the floor is the smaller of it and the inputs PLANNED (lane B's n), never the inputs that ran: a cut that ended the draws leaves it whole
+export const completingFloor = () => { const v = process.env.LEAN_COMPLETING_FLOOR; return v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : COMPLETING_FLOOR; };
+function completingOf(row, mapLine) {
+  const bound = row?.certificate?.lanes?.B?.bound;
+  const ms = broken('module-statement-count') ? [] : (bound?.reach?.statements ?? []).filter((x) => x && Number.isFinite(x.loads)); // (design/module-statement-count.md) a module unit: the compared loads that completed each changed statement
+  const st = ms.length ? ms.map((x) => ({ side: x.side, line: x.line, inputs: x.loads })) : (bound?.behaviour?.statements ?? []).filter((x) => x && x.status === 'agree' && Number.isFinite(x.inputs));
+  if (!st.length) return null;
+  const drawn = (ms.length ? Number(row?.clockCuts?.ran ?? bound.clockCuts?.ran) : Number(bound.behaviour?.inputs?.drawn)) || Number(bound.n) || null, planned = Number(bound.n) || drawn;
+  // a cut ended the draws: fewer inputs ran than were planned, or a clock cut / a budget skipped some
+  const cut = (drawn && planned && drawn < planned) || Number(row?.clockCuts?.inputs ?? bound.clockCuts?.inputs) > 0 || !!bound.budgetSkipped || Number(bound.skipped?.inputs) > 0 || !!bound.drawsCut;
+  return { min: Math.min(...st.map((x) => x.inputs)), ...(drawn ? { drawn } : {}), ...(planned ? { planned } : {}), ...(cut ? { cut: true } : {}), statements: st.slice(0, LISTED).map((x) => ({ side: x.side, line: mapLine ? mapLine(x.side, x.line) : x.line, inputs: x.inputs })), ...(st.length > LISTED ? { more: st.length - LISTED } : {}) };
+}
+function floorRule(row) {
+  const c = row.reach?.completing;
+  if (!c || c.of || broken('completing-floor') || row.verdict !== 'PASS-bounded') return row;
+  const floor = Math.min(completingFloor(), c.planned ?? c.drawn ?? Infinity);
+  if (!(c.min < floor)) { if (c.min < completingFloor() && c.min === c.planned) c.words = `all ${c.min} inputs`; return row; } // few inputs planned and every one completed it: the pass stands and says so
+  if (!broken('reach-completed')) { row.before = row.verdict; row.reachCase = 'few-inputs'; }
+  row.verdict = 'ASK';
+  row.reason = `compared on ${c.min} input(s) that reach the change (the floor is ${floor}${c.cut ? `; the draws were cut: ${c.drawn ?? '?'} of ${c.planned ?? '?'} ran` : ''}): ${c.statements.filter((x) => x.inputs < floor).map((x) => `${x.side} ${x.line}: ${x.inputs}`).join(', ')}` + (row.reason ? `; ${row.reason}` : '');
+  return row;
+}
+
 // (m-merge-lean, design/reach-words.md) the reach record says why a changed statement stayed unreached: the searches'
 // own words, read from lane B's bound (and, for a new unit, from the test writer's search record), never a new decision.
 // `words`: { search: { stop, tried, kept, resumed?, turns? (per target its tries, whether it was reached, its last stop,
@@ -59,6 +88,8 @@ export function reachWords(row) {
 export function reachOf(row, mapLine = null) {
   const r = reachCore(row, mapLine);
   if (r && !broken('reach-words')) { const w = reachWords(row); if (w) r.words = w; }
+  if (r && !broken('completing-floor')) { const c = completingOf(row, mapLine); if (c) r.completing = c; }
+  { const ms = row?.certificate?.lanes?.B?.bound?.reach?.statements; if (r && Array.isArray(ms) && !broken('module-statement-count')) r.statements = ms.slice(0, LISTED).map((x) => ({ ...x, line: mapLine ? mapLine(x.side, x.line) : x.line })); } // (design/module-statement-count.md) a module unit: the compared loads that completed each changed statement
   return r;
 }
 function reachCore(row, mapLine = null) {
@@ -78,6 +109,28 @@ function reachCore(row, mapLine = null) {
   const builtNot = built.map((x) => ({ side: x.side, line: mapLine ? mapLine(x.side, Array.isArray(x.inner) && x.inner.length ? (typeof x.inner[0] === 'object' ? x.inner[0].line : x.inner[0]) : x.line) : (Array.isArray(x.inner) && x.inner.length ? (typeof x.inner[0] === 'object' ? x.inner[0].line : x.inner[0]) : x.line), built: true }));
   if (builtNot.length) all.push(...builtNot);
   return { targets: Number(st.targets) || 0, reached: Math.max(0, (Number(st.reached) || 0) - builtNot.length), ...(builtNot.length ? { builtNotCalled: builtNot.length } : {}), ...(done ? { completed: done.slice(0, LISTED) } : {}), ...(done && done.length > LISTED ? { moreCompleted: done.length - LISTED } : {}), ...(st.notReached ? { notReached: all.slice(0, LISTED) } : {}), ...(all.length > LISTED ? { moreNotReached: all.length - LISTED } : {}), ...(bound.unreached ? (!broken('reach-norun-agree') && (Number(st.reached) || 0) > 0 ? { noRunDropped: `the changed statements' own probes completed ${Number(st.reached) || 0} of ${Number(st.targets) || 0} on an input; the exit record (no run ran the changed code) read the value sites' own evaluation (exec/run.mjs executedOf), which no run set: the probes are the record of the changed code` } : { noRun: true }) : {}) };
+}
+
+// (lane m-catch-deleted-change, design/same-keys.md) every row with a bounded PASS says what it rests on: its clock cuts
+// (clockCuts: the inputs a clock cut on a side, zero counts when nothing was cut) and its K (reach.completing: the inputs
+// that complete a changed statement; for a module unit the module evaluations both sides observed in full, `of` naming
+// them: no floor reads them), or says in words why it has none (clockCuts.recorded false with why; completingWhy). No
+// verdict changes. A PASS-typed row draws nothing and has neither. LEAN_BREAK=same-keys: as before
+export function sameKeys(row) {
+  if (!row || row.verdict !== 'PASS-bounded' || broken('same-keys')) return row;
+  const bound = row.certificate?.lanes?.B?.bound;
+  const cc = row.clockCuts;
+  if (!cc || !Number.isFinite(cc.inputs)) {
+    const why = row['covered-by'] ? `covered by ${row['covered-by']}: its enclosing unit's run decides, this unit kept no record of its own` : !bound ? 'lane B kept no bound for this row, so no count of its clock cuts' : 'lane B kept no count of the inputs a clock cut for this row';
+    row.clockCuts = { recorded: false, why, ...(cc ?? {}) };
+  }
+  const k = row.reach?.completing;
+  if (!k) {
+    const done = row.clockCuts?.completedBoth;
+    if (row.unit === '(module)' && row.reach && Number.isFinite(done)) row.reach.completing = { min: done, drawn: row.clockCuts.ran ?? null, of: 'module evaluations both sides observed in full' };
+    else row.completingWhy = row['covered-by'] ? `covered by ${row['covered-by']}: its enclosing unit's inputs decide` : !row.reach ? 'no reach record for this row' : row.unit === '(module)' ? 'the module unit kept no count of evaluations both sides observed in full' : 'lane B kept no behaviour record of the inputs that complete the changed statements (no statement of the change was marked, or the record is off)';
+  }
+  return row;
 }
 
 // reachRule(row, { component }): a PASS-bounded row whose reach record does not cover every changed statement is ASK
@@ -114,11 +167,12 @@ export function reachRule(row, { component = false } = {}) {
     return row;
   }
   const lines = (r.notReached ?? []).map((x) => `${x.side} ${x.line}${x.nested ? ' (nested)' : ''}`).join(', ') + (r.moreNotReached ? ` and ${r.moreNotReached} more` : '');
+  const whys = (r.statements ?? []).filter((x) => x.why).map((x) => `${x.side} ${x.line}: ${x.why}`).join('; '); // (design/module-statement-count.md) a module unit's statement no compared load completed: why it did not run
   const why = r.measured === false ? `lane B made no count of the changed statements its inputs completed (${r.why})`
     : !(r.targets > 0) ? 'the change holds no statement lane B marks, so no run says it was evaluated'
-    : r.reached < r.targets ? `${r.reached} of ${r.targets} changed statement(s) completed on an input${lines ? `; not reached: ${lines}` : ''}${r.builtNotCalled ? ` (${r.builtNotCalled} of them build a function no run called)` : ''}`
+    : r.reached < r.targets ? `${r.reached} of ${r.targets} changed statement(s) completed on an input${lines ? `; not reached: ${lines}` : ''}${whys ? `; why: ${whys}` : ''}${r.builtNotCalled ? ` (${r.builtNotCalled} of them build a function no run called)` : ''}`
     : null;
-  if (!why) return row;
+  if (!why) return floorRule(row);
   // (m-hard-ask) the verdict before reachRule and which of its cases applied: `unmeasured` (lane B made no count),
   // `no-targets` (the change holds no statement lane B marks), `not-all-reached` (some target no input completed).
   // LEAN_BREAK=reach-completed: neither field, as before
