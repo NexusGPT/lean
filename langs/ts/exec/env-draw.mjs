@@ -78,18 +78,22 @@ export function tiedForms(texts, name) {
   const direct = readRe.test(text);
   for (const [id, e] of [...ids]) for (const m of text.matchAll(new RegExp(String.raw`(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=\s*([^;\n]*)`, 'g'))) if (m[1] !== id && new RegExp(String.raw`(?<![\w$.])${esc(id)}(?![\w$])`).test(m[2]) && !ids.has(m[1])) { note(m[1], m[2]); const f = ids.get(m[1]); f.number ||= e.number; f.address ||= e.address; }
   const tied = direct || ids.size > 0;
-  if (!tied) return { tied: false, literals: [], number: false, address: false, bounds: [] };
+  if (!tied) return { tied: false, literals: [], alternatives: [], number: false, address: false, bounds: [] };
   const alt = [read, ...[...ids.keys()].map((i) => String.raw`(?<![\w$.])${esc(i)}(?![\w$])`)].join('|');
   const literals = [], add = (v) => { if (!literals.includes(v)) literals.push(v); };
   for (const m of text.matchAll(new RegExp(String.raw`(?:${alt})\s*\)?\s*[!=]==?\s*${LIT}`, 'g'))) add(m[2]);
   for (const m of text.matchAll(new RegExp(String.raw`${LIT}\s*[!=]==?\s*\(?\s*(?:${alt})`, 'g'))) add(m[2]);
   for (const m of text.matchAll(new RegExp(String.raw`\[([^\[\]]{1,240})\]\s*\.\s*(?:includes|indexOf|some)\s*\(\s*(?:${alt})`, 'g'))) for (const s of m[1].matchAll(/(['"])([^'"\n\\]{1,40})\1/g)) add(s[2]);
   for (const m of text.matchAll(new RegExp(String.raw`switch\s*\(\s*(?:${alt})\s*\)\s*\{([\s\S]{0,1500}?)\n\s*\}`, 'g'))) for (const s of m[1].matchAll(new RegExp(String.raw`\bcase\s+${LIT}\s*:`, 'g'))) add(s[2]);
+  // a pattern test of the value (`/^(a|b|c)$/.test(X)`, `X.match(/^(a|b)$/)`): only a plain alternation of literals, anchored at both ends, gives candidates (each alternative); any other pattern stays open
+  const alternatives = [], PAT = String.raw`\/\^\(?(?:\?:)?([\w.-]+(?:\|[\w.-]+)*)\)?\$\/[a-z]*`;
+  for (const m of text.matchAll(new RegExp(PAT + String.raw`\s*\.\s*test\s*\(\s*(?:${alt})`, 'g'))) for (const a of m[1].split('|')) if (!alternatives.includes(a)) alternatives.push(a);
+  for (const m of text.matchAll(new RegExp(String.raw`(?:${alt})\s*\.\s*match\s*\(\s*` + PAT, 'g'))) for (const a of m[1].split('|')) if (!alternatives.includes(a)) alternatives.push(a);
   const number = [...ids.values()].some((e) => e.number) || new RegExp(String.raw`\b${CONVERT}\s*\(\s*(?:${alt})|\+\s*(?:${alt})`).test(text);
   const address = [...ids.values()].some((e) => e.address) || new RegExp(String.raw`\bnew\s+URL\s*\(\s*(?:${alt})`).test(text);
   const bounds = [];
   if (number) for (const m of text.matchAll(new RegExp(String.raw`(?:${alt})\s*(?:[<>]=?|[!=]==?)\s*(\d{1,9})\b|\b(\d{1,9})\s*(?:[<>]=?|[!=]==?)\s*(?:${alt})`, 'g'))) { const k = Number(m[1] ?? m[2]); if (Number.isFinite(k)) for (const v of [k, k + 1]) if (!bounds.includes(String(v))) bounds.push(String(v)); }
-  return { tied: true, literals: literals.filter(Boolean), number, address, bounds };
+  return { tied: true, literals: literals.filter(Boolean), alternatives, number, address, bounds };
 }
 
 // the candidates for one variable, in the order tried, each { value, source }: the literals tied to it, its tied address or
@@ -98,6 +102,7 @@ export function candidatesFor(forms, tied) {
   const out = [];
   const add = (value, source) => { if (!out.some((c) => c.value === value) && out.length < ENV_DRAW_CANDIDATES) out.push({ value, source }); };
   for (const l of tied.literals.slice(0, 3)) add(l, 'a literal the module compares it with');
+  for (const l of (tied.alternatives ?? []).slice(0, 3)) add(l, 'an alternative of a pattern the module tests it with');
   if (tied.address) add('http://localhost:1', 'an address the module makes of it');
   if (tied.number) { add('1', 'a number the module makes of it'); for (const b of tied.bounds.slice(0, 2)) add(b, 'a number the module compares it with'); }
   for (const l of forms.literals.slice(0, 3)) add(l, 'a literal of another comparison in the module');

@@ -63,9 +63,16 @@ for (const [name, env, value] of [['env_draw_present', 'SECRET_KEY', 'drawn'], [
     return { row, test, status: r.status, text: JSON.stringify({ verdict: row?.verdict ?? null, coverage: row?.coverage ?? null, reason: String(row?.reason ?? '').slice(0, 160) }) };
   };
   const recordOf = (row, kind) => (row?.records ?? row?.certificate?.newUnit?.records ?? []).find((x) => x.kind === kind) ?? null;
-  const SOURCE = { 'guard-present': 'simply present', 'parse-number': 'a number the module makes of it', 'parse-address': 'an address the module makes of it', 'literal-compare': 'a literal the module compares it with', 'config-other-module': 'simply present', 'helper-other-module': 'simply present', 'meta-guard': 'simply present', 'meta-number': 'a number the module makes of it', 'meta-literal': 'a literal the module compares it with', 'unrelated-comparisons': 'a literal the module compares it with', 'big-file-beside': 'simply present' };
+  const SOURCE = { 'guard-present': 'simply present', 'parse-number': 'a number the module makes of it', 'parse-address': 'an address the module makes of it', 'literal-compare': 'a literal the module compares it with', 'config-other-module': 'simply present', 'helper-other-module': 'simply present', 'meta-guard': 'simply present', 'meta-number': 'a number the module makes of it', 'meta-literal': 'a literal the module compares it with', 'unrelated-comparisons': 'a literal the module compares it with', 'big-file-beside': 'simply present', 'pattern-alternation': 'an alternative of a pattern the module tests it with' };
   for (const form of Object.keys(FORMS)) {
     const names = FORMS[form].names ?? (FORMS[form].name ? [FORMS[form].name] : []), name = names[0];
+    if (FORMS[form].skipTest) continue; // the module unit's own path: read in out/modunit-*.log, no row of `scaled`
+    if (FORMS[form].open) { // a guard by a pattern that is no plain alternation of literals: nothing is drawn, the row stays open
+      const n = rowOf(form, 'new', false), c = rowOf(form, 'changed', true);
+      ok(n.row?.verdict === 'ASK' && n.row?.coverage === 'failed:loader' && !recordOf(n.row, 'new:env-drawn'), `pr new ${form}: a pattern that is no alternation of literals stays open (got ${n.text})`);
+      ok(!/drawn by lean/.test(c.row?.reason ?? '') && !(c.row?.certificate?.lanes?.B?.record?.envDrawn), `pr changed ${form}: nothing drawn (got ${c.text})`);
+      continue;
+    }
     if (FORMS[form].only !== 'changed') {
       const n = rowOf(form, 'new', false);
       if (name) {
