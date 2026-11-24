@@ -26,7 +26,7 @@
 // never through an assertion (`as`, `!`). A JavaScript file's types are the checker's guesses: every operand takes every
 // kind there. `document.all` (an object that is falsy) is outside the model: objects are truthy.
 // LEAN_BREAK=hs-local-equal: no proof; hs-local-equal-trust: every checker type is taken as true (an operand narrowed
-// from unknown takes its narrowed type's kinds), so n8n#42766~h1's `isNaN(value.getTime())` would be proved.
+// from unknown takes its narrowed type's kinds), so `isNaN(value.getTime())` on a value narrowed by `instanceof Date` would be proved.
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ts, loadProgram, topLevelFunctions } from './common.mjs';
