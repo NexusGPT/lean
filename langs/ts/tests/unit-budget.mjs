@@ -47,7 +47,9 @@ if (process.argv.includes('--breaks')) {
   // unread; a types file its share does not read)
   const many = await run('unit_budget_many', { LEAN_BREAK: 'unit-budget' }), typedB = await run('typed_share_many', { LEAN_BREAK: 'unit-budget' });
   // (m-hard-ask, the unit count) LEAN_BREAK=unit-budget-callers: the need counts the deciding units alone, callers never begun
-  const fitB = await run('unit_budget_callers_fit', { LEAN_BREAK: 'unit-budget-callers' });
+  // (the lead's word of 24 Nov) with the unit share on, each of the 8 units gets a first pass inside the 40 s the broken count
+  // asks for, so the callers are begun all the same: the row reads what the count decides when the share is off (both switches)
+  const fitB = await run('unit_budget_callers_fit', { LEAN_BREAK: 'unit-budget-callers,unit-share' });
   const red = [counted(many) && many.stop.reached < many.stop.total, counted(typedB) && !typedB.rows.filter((r) => r.file === 'types.ts').some((r) => r.verdict === 'PASS-typed'), counted(fitB) && fitB.stop.reached < fitB.stop.total];
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`unit-budget --breaks: unit-budget and unit-budget-callers turn ${red.filter(Boolean).length} of 3 pairs red`);
