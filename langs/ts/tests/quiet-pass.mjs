@@ -30,6 +30,21 @@ const shown = (r) => JSON.stringify({ verdict: r.verdict, reach: reach(r) ? { ta
   ok(!r.bound?.quietPass && !r.bound?.runEnds?.quiet, `5 calls in a row: a draw reaches the change, no quiet pass (got ${shown(r)})`); }
 { const r = await run('guard-after-calls'), q = r.bound?.quietPass, re = reach(r);
   ok(q && q.ran >= 1 && q.completing === 0 && re && re.reached === 0 && r.verdict !== 'WITNESS' && /guard/.test(JSON.stringify(r.bound?.runEnds?.quiet?.ends ?? [])), `a guard no answer satisfies: the quiet pass ran and also ended before the change; open as before, the row names both passes (got ${shown(r)})`); }
+// a witness of the quiet pass says it ran with the faults off and every replay path mounts the same quiet world: replay-args.mjs (the command line the
+// checker's replay step starts) and replay-witness.mjs reproduce it; the control marks it replayed
+{
+  const r = await run('many-calls'), w = r.witnesses?.[0];
+  ok(w && w.quiet?.faults === true && w.record?.quiet?.faults === true && w.replayed === true, `a quiet witness says so (quiet on the witness and on its record) and reads replayed true (got ${JSON.stringify({ input: w?.input ?? null, quiet: w?.quiet ?? null, recordQuiet: w?.record?.quiet ?? null, replayed: w?.replayed ?? null })})`);
+  if (w) {
+    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'quiet-replay-')), file = path.join(dir, 'witness.json');
+    fs.writeFileSync(file, JSON.stringify({ witness: { input: w.input, args: w.args, parent: w.parent, candidate: w.candidate, quiet: w.quiet, record: { seed: 1, quiet: w.record.quiet } }, bound: { n: N, seed: 1, ms: 2000 } }));
+    const base = path.join(fx, 'many-calls');
+    const a = spawnSync(process.execPath, [path.join(fx, '..', '..', '..', 'exec', 'replay-args.mjs'), '--parent', path.join(base, 'parent.ts'), '--candidate', path.join(base, 'candidate.ts'), '--unit', 'setup', '--result', file], { encoding: 'utf8', timeout: 120000, env: process.env });
+    ok(/"sameObservation":true/.test(a.stdout ?? '') && /"sameDraw":true/.test(a.stdout ?? ''), `replay-args.mjs reproduces the quiet witness: the same draw and the same observation (got exit ${a.status} ${(a.stdout ?? '').trim().slice(0, 300)})`);
+    const b = spawnSync(process.execPath, [path.join(fx, '..', '..', '..', 'exec', 'replay-witness.mjs'), '--parent', path.join(base, 'parent.ts'), '--candidate', path.join(base, 'candidate.ts'), '--unit', 'setup', '--witness', file, '--no-project'], { encoding: 'utf8', timeout: 300000, env: process.env });
+    ok(/"result":"repeats"/.test(b.stdout ?? ''), `replay-witness.mjs repeats the quiet witness (got exit ${b.status} ${(b.stdout ?? '').trim().slice(0, 300)})`);
+  }
+}
 // the row pr.mjs writes
 {
   const { prReport } = await import('../pr.mjs');

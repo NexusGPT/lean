@@ -20,7 +20,7 @@ process.once('message', async (m) => {
     const c0 = cpu(), r0 = programReadings.cpuMs, w0 = Date.now();
     let line;
     try {
-      const once = async (vary, field, rd) => runPair({ inProcess: true, recordHead: 'replay', parent: it.parent, candidate: it.candidate, unit: it.unit, seed: it.seed, n: it.n, ms: it.ms, project: it.project, replay: { input: it.witness?.input, vary, ...(field ? { field } : {}), ...(rd ?? {}) } });
+      const once = async (vary, field, rd) => runPair({ inProcess: true, recordHead: 'replay', parent: it.parent, candidate: it.candidate, unit: it.unit, seed: it.seed, n: it.n, ms: it.ms, project: it.project, replay: { input: it.witness?.input, ...((it.witness?.quiet ?? it.witness?.record?.quiet) ? { quiet: it.witness.quiet ?? it.witness.record.quiet } : {}), vary, ...(field ? { field } : {}), ...(rd ?? {}) } });
       line = await judgeWitness({ unit: it.unit, w: it.witness, once });
     } catch (e) { line = { result: 'cannot be replayed', why: threwLine(e) }; }
     if (realmDirty()) { process.send({ item: it.k, line: { ...line, cpuSeconds: Math.round((cpu() - c0) * 100) / 100, readingSeconds: Math.round(programReadings.cpuMs - r0) / 1000, wallSeconds: Math.round((Date.now() - w0) / 10) / 100 } }, () => process.exit(0)); return; } // (m-hard-ask, design/realm-guard.md) a changed child ends after its item

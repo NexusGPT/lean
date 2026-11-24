@@ -4024,7 +4024,7 @@ async function runPairOnce(opts) {
   // mounted on both sides (the draws and the searches' changes), those compared, those dropped by cause, and those drawn
   // apart (today's ASK, compared); an input is counted once, however often it is mounted again
   const sameArg = { drawn: 0, compared: 0, dropped: 0, byCause: {}, drawnApart: 0 }, sameArgSeen = new Set();
-  let quiet = false; // (lane m-loadfail, design/quiet-pass.md) the quiet pass is running: every environment mounted from now on draws no seeded fault
+  let quiet = false, quietHandles = false; // quietHandles: the pass also gave the world's plain answer (a handle) where a varied answer had ended a run; (lane m-loadfail, design/quiet-pass.md) the quiet pass is running: every environment mounted from now on draws no seeded fault
   const mountSides = async (i, recipe = null, world = null, files = [['parent', parent], ['candidate', candidate]], aside = false) => { // files, aside (design/w9cw-hunk-witnesses.md): a side mounted aside (the candidate with one hunk reverted) records no fact // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
     const sides = {}, recipesOf = {};
     const j = drawnIndex(i); // (lane w9cz) the drawn index; an observed input (j < 0) is seeded past the drawn ones
@@ -4039,7 +4039,7 @@ async function runPairOnce(opts) {
       // tool handler given a string for its context threw at its first guard on both sides, every call, and the call the
       // edit dropped below the guards never ran (n8n#42438~h3: ASK, now WITNESS). LEAN_BREAK=hs-pair-typed-drives: untyped
       if (!aside && !broken('hs-pair-typed-drives')) handedDraws(env, spec.handedParams);
-      if (quiet && !broken('quiet-pass')) env.quietFaults = true; // (lane m-loadfail) the quiet pass
+      if (quiet && !broken('quiet-pass')) { env.quietFaults = true; if (quietHandles) env.handlesOnly = true; } // (lane m-loadfail) the quiet pass: no seeded fault; the plain answer of the world (a handle, fake.mjs handlesOnly) where a varied answer ended a run
       if (quietInput(handedChange, i)) env.quietFaults = true; // (lane w9bf) no seeded fault on this input (drives.mjs)
       if (runFree.size) env.freeGlobals = new Set(runFree);
       let exportsObj;
@@ -4120,7 +4120,8 @@ async function runPairOnce(opts) {
   };
   // a witness's args: the input as drawn, before either call; `parent` and `candidate` keep what each call left. The two
   // sides draw their own copies from one seed, so their drawn renderings are equal; one that differs is named beside it
-  const drawnOf = (sides) => (measuring() && witnessLine({ parentFile: parent, unit, input: crumb.input }), { ...(sides.parent.parentDrawn ? { parentArgs: sides.parent.parentDrawn } : {}), record: witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: crumb.input, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } }), args: sides.parent.drawn, ...(JSON.stringify(sides.parent.drawn) !== JSON.stringify(sides.candidate.drawn) ? { drawnCandidate: sides.candidate.drawn } : {}), ...(sides.parent.observed ? { observed: sides.parent.observed } : {}) }); // (lane w9cz) a witness on an observed input names the test that made the call
+  const quietInfo = () => ({ faults: true, handles: quietHandles }); // (lane m-loadfail, design/quiet-pass.md) a witness found in the quiet pass says it: every replay mounts the same quiet world
+  const drawnOf = (sides) => (measuring() && witnessLine({ parentFile: parent, unit, input: crumb.input }), { ...(quiet && !broken('quiet-pass') ? { quiet: quietInfo() } : {}), ...(sides.parent.parentDrawn ? { parentArgs: sides.parent.parentDrawn } : {}), record: ((r) => (quiet && !broken('quiet-pass') ? { ...r, quiet: quietInfo() } : r))(witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: crumb.input, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } })), args: sides.parent.drawn, ...(JSON.stringify(sides.parent.drawn) !== JSON.stringify(sides.candidate.drawn) ? { drawnCandidate: sides.candidate.drawn } : {}), ...(sides.parent.observed ? { observed: sides.parent.observed } : {}) }); // (lane w9cz) a witness on an observed input names the test that made the call
   const observeSide = async (sides, name) => { crumb.side = name; tellCrumb(); captureActive(sides[name].env, true); try { // (m-hard-ask, design/realm-guard.md) the guard after each side's input: in the finally below
     const inj = crumb.phase === 'lane B' ? injectedCut(name, crumb.input) : null; if (inj) return inj; realmGive(sides[name].realmHeld); sides[name].realmHeld = null; return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); realmGuard(name, `input ${crumb.input}`, crumb.input, true); } }; // the side being observed joins the breadcrumb
   const observeBoth = (sides, record) => (record ? recording(records, async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')]) : (async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')])());
@@ -4137,6 +4138,7 @@ async function runPairOnce(opts) {
   }
   if (opts.replay && (Number.isInteger(opts.replay.input) || opts.replay.recipe)) {
     const rr = opts.replay.recipe ?? null, i = rr ? rr.from : opts.replay.input; harnessAsk = null;
+    if (opts.replay.quiet && !broken('quiet-pass')) { quiet = true; quietHandles = !!opts.replay.quiet.handles; } // (lane m-loadfail) a witness of the quiet pass is replayed in the quiet world
     const sides = rr ? await mountSides(i, rr, opts.replay.world ?? null) : await mountSides(i);
     if (harnessAsk) return { verdict: 'REPLAY', unit, replay: { input: i, harness: String(harnessAsk).slice(0, 300) } };
     const [oP, oC] = await observeBoth(sides, false);
@@ -4251,7 +4253,7 @@ async function runPairOnce(opts) {
   };
   let quietStart = 0, quietBudget = 0, quietFrom = 0;
   for (let pass = 0; pass < 2; pass++) {
-  if (pass === 1) { if (!quietWanted()) break; quiet = true; quietStart = boundNow(); quietBudget = Math.min(QUIET_SHARE * unitMsAll, 0.5 * (unitMsAll - (boundNow() - unitStart))); quietFrom = drawHits.length; }
+  if (pass === 1) { if (!quietWanted()) break; quiet = true; quietHandles = [...opts.runEndsStore.ends.values()].some((e) => e.cause === 'threw'); quietStart = boundNow(); quietBudget = Math.min(QUIET_SHARE * unitMsAll, 0.5 * (unitMsAll - (boundNow() - unitStart))); quietFrom = drawHits.length; }
   try { for (let i = 0; i < n + k; i++) { if (pass === 1 && boundNow() - quietStart > quietBudget) { opts.runEndsStore.quietCut = i; break; } // past the first witness, an error escaping an input ends the draws, never the WITNESS; the k calls before the draws come first
     if (!treeDone && extra.over(diffs)) { if (!sawJsx) break; treeDone = true; } // past the first witness the draws look for further sites, within their share of the unit's time
     // (lane m-tail-proof, design/escaped-input.md) before the first witness, an error that escapes lean's own observation of
@@ -4275,7 +4277,7 @@ async function runPairOnce(opts) {
       else return heldAskOf(d, 'the witness control', d.controlWhy);
     } // never a count over a difference
   } } catch (e) { if (!extra.past) throw e; extra.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; }
-  if (pass === 1) { const st = opts.runEndsStore, q = st.quiet ?? { compared: 0 }, on = runEndsOf(st); st.quietPass = { ran: q.compared, of: n + k, why: `every drawn run (${st.compared} of ${st.compared}) had ended at a seeded fault of the world, or at an answer the fault path made, before the first changed statement: the drawn inputs ran again with the seeded faults off`, completing: drawHits.slice(quietFrom).filter((x) => sPlan.statements.some((t) => x.hits.has(t))).length, faultsOn: { inputs: st.compared, byCause: on.byCause }, share: QUIET_SHARE, ...(st.quietCut !== undefined ? { cutAtInput: st.quietCut } : {}) }; }
+  if (pass === 1) { const st = opts.runEndsStore, q = st.quiet ?? { compared: 0 }, on = runEndsOf(st); st.quietPass = { ran: q.compared, of: n + k, removed: quietHandles ? ['seeded faults', 'varied answers (the plain answer of the world, a handle)'] : ['seeded faults'], why: `every drawn run (${st.compared} of ${st.compared}) had ended at a seeded fault of the world, or at an answer the fault path made, before the first changed statement: the drawn inputs ran again with the seeded faults off`, completing: drawHits.slice(quietFrom).filter((x) => sPlan.statements.some((t) => x.hits.has(t))).length, faultsOn: { inputs: st.compared, byCause: on.byCause }, share: QUIET_SHARE, ...(st.quietCut !== undefined ? { cutAtInput: st.quietCut } : {}) }; }
   }
   // the branch-guided input search (search.mjs, design/w3c-search-inputs.md): the draws agreed and reached the body; a
   // changed input runs both sides as a draw does, and a difference is a WITNESS only when a second run on fresh
@@ -4740,6 +4742,7 @@ async function runPairOnce(opts) {
     // It is kept, marked unchecked, only with LEAN_WITNESS_KEEP_UNREPLAYABLE=1, until search and world witnesses can be
     // replayed (then self-differs drops the unstable ones and the keep becomes the rule)
     const keepUnreplayable = process.env.LEAN_WITNESS_KEEP_UNREPLAYABLE === '1';
+    for (const d of diffs) if (d.quiet && d.control === 'clean') d.replayed = true; // (lane m-loadfail) the control replayed it in the quiet world it was found in
     const held = keepUnreplayable ? diffs.filter((d) => d.control !== 'self-differs') : diffs.filter((d) => d.control === 'clean' || d.control === 'inconclusive' || (d.control !== 'self-differs' && !noLine(d)));
     if (keepUnreplayable) for (const d of held) if (d.control === 'not replayable' && noLine(d)) d.note = 'unchecked: a search or world input, not replayed; its reached record names no changed line';
     for (const d of held) if (d.control === 'inconclusive') d.note = `the control could not replay this input: ${d.controlWhy}`; else if (noLine(d)) d.note = 'the witnessing input ran no changed statement; replayed twice on each version, neither differed from itself';

@@ -70,7 +70,9 @@ const runUnit = (unit, brk, tag) => {
 // a seeded fault that ended a run is drawn once per call site) a later draw passes every faulting site and reaches the
 // change; the take-back is tested where it is needed, with fault-once held off (FO). Today's label with every switch on
 // is checked beside it (3b).
-const FO = ['fault-once'];
+// (the lead's word of 24 Nov) the quiet pass (design/quiet-pass.md) is one more mechanism that reaches the change before the search: held off here too, so the take-back of the
+// search is tested where it is needed; the quiet pass has its own check below (3c), with every switch of the real run but fault-once.
+const FO = ['fault-once', 'quiet-pass'];
 {
   const on = runUnit('labels', FO, 'on'), w = on.witnesses?.[0];
   const takesFault = (i) => (i?.world ?? []).some((x) => x.startsWith('fault:')) || (i?.changes ?? []).some((x) => x.startsWith('world fault:')); // the world search's answer, or the reach search's unblock change (w9bm)
@@ -95,6 +97,11 @@ const FO = ['fault-once'];
 {
   const today = runUnit('labels', [], 'today'), w = today.witnesses?.[0], sr = today.bound?.search ?? {};
   ok(today.verdict === 'WITNESS' && Number.isInteger(w?.input) && !sr.tried, `labels with fault-once on: WITNESS from a plain draw, no search (${today.verdict}, input ${JSON.stringify(w?.input ?? null)}, search tried ${sr.tried ?? 0})`);
+}
+// 3c. fault-once off, quiet-pass ON: every drawn run ends at a seeded fault, so the quiet pass runs and its draw is the witness; the row says so
+{
+  const q = runUnit('labels', ['fault-once'], 'quiet'), w = q.witnesses?.[0], qp = q.bound?.quietPass;
+  ok(q.verdict === 'WITNESS' && w?.quiet?.faults === true && qp && qp.ran >= 1 && qp.completing >= 1 && /seeded fault/.test(qp.why) && w.replayed === true, `labels with fault-once off and the quiet pass on: a WITNESS from the quiet pass, the row naming it (${q.verdict}, quiet ${JSON.stringify(w?.quiet ?? null)}, ran ${qp?.ran ?? null}, replayed ${w?.replayed ?? null})`);
 }
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`w9bd-early-exit: ${checks} checks pass${BREAK ? ' (--break: expected to fail)' : ''}`);
