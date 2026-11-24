@@ -79,7 +79,7 @@ try {
       const mutant = path.join(work, `${p.unit}-${p.i}.ts`), out = path.join(work, `${p.unit}-${p.i}.json`);
       fs.writeFileSync(mutant, p.source);
       const r = spawnSync(process.execPath, [path.join(tsDir, 'check.mjs'), '--parent', fixture, '--candidate', mutant, '--unit', p.unit, '--n', '30', '--dafny-seconds', '30', '--no-project', '--out', out], { cwd: tsDir, encoding: 'utf8', maxBuffer: 1 << 26 });
-      let v = null; try { v = JSON.parse(fs.readFileSync(out, 'utf8')).verdict; } catch { v = `no verdict (exit ${r.status})`; }
+      let v = null; try { v = JSON.parse(fs.readFileSync(out, 'utf8')).verdict; } catch { v = `no verdict (exit ${r.status}${r.signal ? `, signal ${r.signal}` : ''}${r.error?.code ? `, spawn error ${r.error.code}` : ''}; stdout ${Buffer.byteLength(String(r.stdout ?? ''))} bytes, stderr ${Buffer.byteLength(String(r.stderr ?? ''))} bytes${r.stderr ? `, last: ${String(r.stderr).trim().split('\n').pop().slice(0, 160)}` : ''})`; } // a child with no status says how it ended
       verdicts.push(`${p.kind} ${p.unit}#${p.i} ${v}`);
     }
     const missed = verdicts.filter((v) => !v.endsWith(' WITNESS'));
