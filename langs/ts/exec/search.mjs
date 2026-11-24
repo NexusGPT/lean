@@ -801,8 +801,6 @@ function sideProbes(file, tag, sf, changed, reach, index = null, calleeSpans = [
 // shows when one of them throws (`store = s; subscribe(s)` against `subscribe(s); store = s`: the store is set or not
 // when subscribe fails). The seeded faults reach that call by chance, one time in twelve on the even inputs.
 // Syntax only, each side its own changed lines. LEAN_BREAK=changed-statement-faults: none
-// a statement that holds the line before or the line after a gap (withPlaces): the neighbour of a deletion
-const flanks = (r, lines) => !!lines.gaps?.some(([p, q]) => (r[0] <= p && p <= r[1]) || (r[0] <= q && q <= r[1]));
 export function changedStatements(sf, changed) {
   if (broken('changed-statement-faults') || !changed || !(changed.size || changed.gaps?.length)) return [];
   const out = [], names = new Set(), lineOf = (p) => sf.getLineAndCharacterOfPosition(p).line + 1;
@@ -813,7 +811,7 @@ export function changedStatements(sf, changed) {
   const took = new Set(), take = (n) => { if (took.has(n)) return; took.add(n); out.push([lineOf(n.getStart(sf)), lineOf(n.end)]); callees(n); };
   const callees = (n) => { if (ts.isCallExpression(n)) { const c = n.expression; if (ts.isIdentifier(c)) names.add(c.text); else if (ts.isPropertyAccessExpression(c) && c.expression.kind === ts.SyntaxKind.ThisKeyword) names.add(c.name.text); } ts.forEachChild(n, callees); };
   const walk = (n) => {
-    if (simple(n)) { const r = [lineOf(n.getStart(sf)), lineOf(n.end)]; if (touches(r, changed) || flanks(r, changed)) { take(n); const ss = n.parent && (ts.isBlock(n.parent) || ts.isSourceFile(n.parent) || ts.isCaseClause(n.parent) || ts.isDefaultClause(n.parent) || ts.isModuleBlock(n.parent)) ? n.parent.statements : null, k = ss ? ss.indexOf(n) : -1; if (k > 0 && simple(ss[k - 1])) take(ss[k - 1]); if (k >= 0 && k + 1 < ss.length && simple(ss[k + 1])) take(ss[k + 1]); } }
+    if (simple(n)) { const r = [lineOf(n.getStart(sf)), lineOf(n.end)]; if (touches(r, changed)) { take(n); const ss = n.parent && (ts.isBlock(n.parent) || ts.isSourceFile(n.parent) || ts.isCaseClause(n.parent) || ts.isDefaultClause(n.parent) || ts.isModuleBlock(n.parent)) ? n.parent.statements : null, k = ss ? ss.indexOf(n) : -1; if (k > 0 && simple(ss[k - 1])) take(ss[k - 1]); if (k >= 0 && k + 1 < ss.length && simple(ss[k + 1])) take(ss[k + 1]); } }
     ts.forEachChild(n, walk);
   };
   walk(sf);

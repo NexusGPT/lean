@@ -43,8 +43,9 @@ loss, the line after it], kept on that side's changed set as `gaps` (not a membe
 reads a gap as a change inside every range that holds both of its lines. One rule, so every mechanism that asks `touches`
 (the catch starts, the branch arms and weights, the values, the functions probed, the callee spans) has a target for a
 deletion. `loopsOf` and the guards `!changed.size` of `catchTries`, `changedStatements` and `loopsOf` read a gap as a
-change; `changedStatements` also takes the simple statements that hold the line before or after a gap as the neighbours of
-a change (its own comment: a line removed beside a call changes what is done when that call fails).
+change. The simple statements that flank a gap are NOT taken as changed statements (a version of this lane did, as a
+target of the statement faults; no stand-in of the sweep or the pair needed it: every verdict was the same without it,
+so it was dropped): a neighbour is never made "changed".
 
 Chosen: the gap between the two flanking lines, not the statement before or after alone and not the whole block. A
 statement after the gap is no changed statement (the reach targets, the hunks and the witnesses read the lines as before:

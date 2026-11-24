@@ -31,6 +31,13 @@ const runPr = (tag, env) => { // the pair through pr.mjs with this environment: 
   check(f0?.verdict === 'PASS-bounded' && (BREAK ? f0?.reach?.completing === undefined : f0?.reach?.completing?.min === 1), `2. LEAN_COMPLETING_FLOOR=0: fewInputs ${f0?.verdict}, count ${JSON.stringify(f0?.reach?.completing?.min ?? null)} stays on the row`);
   const { rows: hi } = runPr('floor40', { LEAN_COMPLETING_FLOOR: '40' }), h40 = hi.find((x) => x.unit === 'fewInputs'), m40 = hi.find((x) => x.unit === 'manyInputs');
   check(BREAK ? h40?.verdict === 'PASS-bounded' : h40?.verdict === 'ASK' && /\(the floor is 30\)/.test(h40?.reason ?? '') && m40?.verdict === 'PASS-bounded', `2. LEAN_COMPLETING_FLOOR=40 (above the 30 drawn): the floor is the smaller of the setting and the inputs drawn: fewInputs ${h40?.verdict} (${String(h40?.reason ?? '').slice(0, 80)}), manyInputs ${m40?.verdict}`); }
+{ // 4. the floor when the draws were cut, and few inputs planned (reachRule on rows)
+  const { reachRule } = await import('../reach-row.mjs');
+  const mk = (c) => ({ verdict: 'PASS-bounded', reach: { targets: 1, reached: 1, notReached: [], completing: { statements: [{ side: 'parent', line: 3, inputs: c.min }], ...c } } });
+  const cutRow = reachRule(mk({ min: 2, drawn: 2, planned: 30, cut: true })), fewRow = reachRule(mk({ min: 3, drawn: 3, planned: 3 })), openRow = reachRule(mk({ min: 3, drawn: 3, planned: 30 }));
+  check(cutRow.verdict === 'ASK' && /\(the floor is 5; the draws were cut: 2 of 30 ran\)/.test(cutRow.reason), '4. draws cut at 2 of 30, both complete the change: the floor stays 5: ' + cutRow.verdict + ' ' + String(cutRow.reason).slice(0, 110));
+  check(fewRow.verdict === 'PASS-bounded' && fewRow.reach.completing.words === 'all 3 inputs', '4. 3 inputs planned and all 3 complete it: the pass stands and says ' + JSON.stringify(fewRow.reach.completing.words));
+  check(openRow.verdict === 'ASK', '4. 3 of 30 planned complete it: ASK (' + openRow.verdict + ')'); }
 check(COMPLETING_FLOOR === 5 && completingFloor() === 5 && fs.readFileSync(path.join(here, '..', 'design', 'constants.md'), 'utf8').includes('`COMPLETING_FLOOR`'), `3. COMPLETING_FLOOR ${COMPLETING_FLOOR}, setting reads ${completingFloor()}, row in design/constants.md`);
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(bad ? `completing-floor: ${bad} of ${n} check(s) failed` : `completing-floor: ${n} checks pass`);

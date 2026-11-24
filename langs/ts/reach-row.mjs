@@ -16,23 +16,25 @@ const LISTED = 24; // the lines not reached a row names; the rest counted
 // reach.completing.min, read from lane B's behaviour record (the statements whose status is 'agree': the records agree on
 // the inputs that complete them); a row with no such record (a module unit, a covered-by row) has no count and no floor.
 // A constant of design/constants.md; LEAN_COMPLETING_FLOOR=<n> sets it (0: no floor). LEAN_BREAK=completing-floor: no count, no floor
-export const COMPLETING_FLOOR = 5;
+export const COMPLETING_FLOOR = 5; // the floor is the smaller of it and the inputs PLANNED (lane B's n), never the inputs that ran: a cut that ended the draws leaves it whole
 export const completingFloor = () => { const v = process.env.LEAN_COMPLETING_FLOOR; return v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : COMPLETING_FLOOR; };
 function completingOf(row, mapLine) {
   const bound = row?.certificate?.lanes?.B?.bound;
   const st = (bound?.behaviour?.statements ?? []).filter((x) => x && x.status === 'agree' && Number.isFinite(x.inputs));
   if (!st.length) return null;
-  const drawn = Number(bound.behaviour?.inputs?.drawn) || Number(bound.n) || null;
-  return { min: Math.min(...st.map((x) => x.inputs)), ...(drawn ? { drawn } : {}), statements: st.slice(0, LISTED).map((x) => ({ side: x.side, line: mapLine ? mapLine(x.side, x.line) : x.line, inputs: x.inputs })), ...(st.length > LISTED ? { more: st.length - LISTED } : {}) };
+  const drawn = Number(bound.behaviour?.inputs?.drawn) || Number(bound.n) || null, planned = Number(bound.n) || drawn;
+  // a cut ended the draws: fewer inputs ran than were planned, or a clock cut / a budget skipped some
+  const cut = (drawn && planned && drawn < planned) || Number(row?.clockCuts?.inputs ?? bound.clockCuts?.inputs) > 0 || !!bound.budgetSkipped || Number(bound.skipped?.inputs) > 0 || !!bound.drawsCut;
+  return { min: Math.min(...st.map((x) => x.inputs)), ...(drawn ? { drawn } : {}), ...(planned ? { planned } : {}), ...(cut ? { cut: true } : {}), statements: st.slice(0, LISTED).map((x) => ({ side: x.side, line: mapLine ? mapLine(x.side, x.line) : x.line, inputs: x.inputs })), ...(st.length > LISTED ? { more: st.length - LISTED } : {}) };
 }
 function floorRule(row) {
   const c = row.reach?.completing;
   if (!c || c.of || broken('completing-floor') || row.verdict !== 'PASS-bounded') return row;
-  const floor = Math.min(completingFloor(), c.drawn ?? Infinity);
-  if (!(c.min < floor)) return row;
+  const floor = Math.min(completingFloor(), c.planned ?? c.drawn ?? Infinity);
+  if (!(c.min < floor)) { if (c.min < completingFloor() && c.min === c.planned) c.words = `all ${c.min} inputs`; return row; } // few inputs planned and every one completed it: the pass stands and says so
   if (!broken('reach-completed')) { row.before = row.verdict; row.reachCase = 'few-inputs'; }
   row.verdict = 'ASK';
-  row.reason = `compared on ${c.min} input(s) that reach the change (the floor is ${floor}): ${c.statements.filter((x) => x.inputs < floor).map((x) => `${x.side} ${x.line}: ${x.inputs}`).join(', ')}` + (row.reason ? `; ${row.reason}` : '');
+  row.reason = `compared on ${c.min} input(s) that reach the change (the floor is ${floor}${c.cut ? `; the draws were cut: ${c.drawn ?? '?'} of ${c.planned ?? '?'} ran` : ''}): ${c.statements.filter((x) => x.inputs < floor).map((x) => `${x.side} ${x.line}: ${x.inputs}`).join(', ')}` + (row.reason ? `; ${row.reason}` : '');
   return row;
 }
 

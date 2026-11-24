@@ -42,6 +42,10 @@
    "class": "operator",
    "changesVerdict": true
   },
+  "LEAN_COMPLETING_FLOOR": {
+   "class": "operator",
+   "changesVerdict": true
+  },
   "LEAN_CPU_BASELINE": {
    "class": "operator",
    "changesVerdict": true,
