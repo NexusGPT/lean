@@ -28,8 +28,9 @@
 //                       literal (the literal kinds plant those): + "x", + 1, negated. Equivalent when the callee ignores it
 //                       and nothing reads the call's arguments
 //   dropped-await       `await <call>` becomes `(<call> as any)` (the promise, typed as before), except where it is equivalent: a returned await outside a try
-//                       block (an async function's return adopts the promise) and an await statement whose value nothing
-//                       reads (dropped-effect plants the statement)
+//                       block (an async function's return adopts the promise), the same bound to a name the next statement
+//                       returns and nothing else reads (`const x = await f(); return x;`), and an await statement whose value
+//                       nothing reads (dropped-effect plants the statement)
 //   collection-element  in an array literal (a built list or a map's entry), the first element, and the second of a
 //                       two-element entry, of a string, number or boolean type changed: + "x", + 1, negated; a first element
 //                       of another type swapped with the second when their texts differ. Equivalent when no input builds an
@@ -200,7 +201,10 @@ export function hardSites(sf, checker, u) {
     if (ts.isAwaitExpression(n) && ts.isCallExpression(ts.skipParentheses(n.expression))) {
       const p = n.parent, returned = ts.isReturnStatement(p) || (ts.isArrowFunction(p) && p.body === n);
       const statement = ts.isExpressionStatement(p);
-      if (!(returned && !inTry(n)) && !statement) putLate('dropped-await', n.getStart(sf), n.getEnd(), `(${n.expression.getText(sf)} as any)`);
+      // (design/written-kills.md, the lead's word of 24 Nov) `const x = await f(); return x;`: the value read only by the next
+      // statement's return, nothing between, outside a try: a returned await by another name, equivalent
+      const boundThenReturned = (() => { if (!ts.isVariableDeclaration(p) || p.initializer !== n || !ts.isIdentifier(p.name) || inTry(n)) return false; const list = p.parent, st = list?.parent; if (!list || !ts.isVariableDeclarationList(list) || list.declarations.length !== 1 || !st || !ts.isVariableStatement(st) || !ts.isBlock(st.parent)) return false; const ss = st.parent.statements, i = ss.indexOf(st), next = ss[i + 1]; if (!next || !ts.isReturnStatement(next) || !next.expression || !ts.isIdentifier(ts.skipParentheses(next.expression)) || ts.skipParentheses(next.expression).text !== p.name.text) return false; let uses = 0; const name = p.name.text, count = (x) => { if (ts.isIdentifier(x) && x.text === name && x !== p.name) uses++; ts.forEachChild(x, count); }; count(st.parent); return uses === 1; })();
+      if (!(returned && !inTry(n)) && !statement && !boundThenReturned) putLate('dropped-await', n.getStart(sf), n.getEnd(), `(${n.expression.getText(sf)} as any)`);
     }
     if (ts.isArrayLiteralExpression(n) && !inType(n) && n.elements.length) {
       const [a, b] = n.elements;
