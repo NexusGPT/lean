@@ -3068,23 +3068,29 @@ export async function runPairInProcess(opts) { { const refused = realmRefused(op
 // configurations it compared, and a tied value no input loaded under (past the bound, or the time ended) opens it, its why naming
 // the variable and the values. LEAN_BREAK=env-configs: the first assignment only, as before
 async function runPairConfigs(opts) {
+  // the unit's bound is CPU time (design/w9cx-cpu-bounds.md) and covers the first run and every configuration together: the time spent is this process's CPU since before the first run
+  const c0 = process.cpuUsage(), cpuMs = () => { const u = process.cpuUsage(c0); return (u.user + u.system) / 1000; };
   const first = await runPairInFlight(opts);
   const d = first && first.envDrawn;
   if (opts.envConfig || !d || broken('env-configs') || !/^PASS/.test(first.verdict ?? '')) return first;
-  const t0 = Date.now(), budget = unitSecondsValue(opts.unitSeconds) * 1000, tied = d.tied ?? [];
+  // opts.configStepMs: a test seam (as the injected clock cut is): every run counts as this many ms of the unit's time instead of its own
+  const step = Number(opts.configStepMs) > 0 ? Number(opts.configStepMs) : 0;
+  const budget = unitSecondsValue(opts.unitSeconds) * 1000, tied = d.tied ?? [];
+  let ran = 1; const spent = () => (step ? ran * step : cpuMs());
   const compared = [{ draws: d.draws, sources: d.sources, verdict: first.verdict, inputs: first.bound?.sameArgument?.compared ?? null, base: true }], not = [];
-  let last = Date.now() - t0;
+  let last = step || cpuMs(); // the first run's cost: a configuration costs about as much
   const say = (draws) => Object.entries(draws).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ');
   for (let i = 0; i < tied.length; i++) {
     const c = tied[i], at = { name: c.name, value: c.value, source: c.source };
     if (i >= ENV_DRAW_CANDIDATES - 1) { not.push({ ...at, why: `past the bound of ${ENV_DRAW_CANDIDATES} configurations` }); continue; }
-    if (Date.now() - t0 + last > budget) { not.push({ ...at, why: "the unit's time ended" }); continue; }
-    const t1 = Date.now(), cfg = { draws: { ...d.draws, [c.name]: c.value }, sources: { ...d.sources, [c.name]: c.source }, forms: d.forms };
+    if (spent() + last > budget) { not.push({ ...at, why: `the unit's time ended (${Math.round(spent() / 100) / 10} s of its ${budget / 1000} s used by ${compared.length} configuration${compared.length === 1 ? '' : 's'}, the next would take about ${Math.round(last / 100) / 10} s)` }); continue; }
+    const t1 = cpuMs(), cfg = { draws: { ...d.draws, [c.name]: c.value }, sources: { ...d.sources, [c.name]: c.source }, forms: d.forms };
     const r = await runPairInFlight({ ...opts, envConfig: cfg });
-    last = Date.now() - t1;
+    last = step || cpuMs() - t1; ran++;
     const found = (why) => { Object.assign(r.envDrawn, { firstAssignment: d.draws, configurationsCompared: compared }); r.reason = [r.reason, `${why} under the configuration ${c.name}=${JSON.stringify(c.value)} (${c.source}), a value lean compared after the first assignment (${say(d.draws)}), under which the unit passed`].filter(Boolean).join('; '); return r; };
-    if (r.verdict === 'WITNESS') return found('found');
+    // a load that ends on both sides is checked first: the unit would run on what the load defined before the stop (w9ep rule 6), a state the program never reaches, and a witness from it would be a difference no run can have
     if (r.record?.loadEnded) { not.push({ ...at, why: 'its load ends on both sides' }); continue; }
+    if (r.verdict === 'WITNESS') return found('found');
     if (r.verdict === 'ASK' && /load failed/.test(r.reason ?? '')) return found('a difference of the two loads');
     if (/^PASS/.test(r.verdict ?? '')) { compared.push({ draws: cfg.draws, sources: cfg.sources, verdict: r.verdict, inputs: r.bound?.sameArgument?.compared ?? null }); continue; }
     not.push({ ...at, why: `its run ended ${r.verdict}: ${String(r.reason ?? '').slice(0, 80)}` });

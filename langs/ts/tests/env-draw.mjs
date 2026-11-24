@@ -39,6 +39,18 @@ for (const [name, env, value] of [['env_draw_present', 'SECRET_KEY', 'drawn'], [
   const r = await run('env_draw_control');
   ok(r.verdict === 'WITNESS' && !r.record?.envDrawn && !/drawn by lean/.test(r.reason ?? ''), `env_draw_control: WITNESS with nothing drawn (got ${shown(r)})`);
 }
+// the three paths of a configuration (design/env-draw.md): its load ends on one side alone; on neither side; the unit's time ends before it
+{
+  const cfg = (name) => path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'env-draw', 'configs', name);
+  const runCfg = (name, extra = {}) => runPair({ parent: path.join(cfg(name), 'parent.ts'), candidate: path.join(cfg(name), 'candidate.ts'), unit: 'scaled', n: 5, seed: 1, ...extra });
+  const words = (r) => JSON.stringify({ verdict: r.verdict, reason: String(r.reason ?? '').slice(0, 420), envDrawn: r.envDrawn ? { complete: r.envDrawn.complete, compared: (r.envDrawn.configurations ?? []).length, not: r.envDrawn.notCompared ?? null } : null });
+  { const r = await runCfg('one_side');
+    ok(r.verdict === 'ASK' && /load failed/.test(r.reason ?? '') && /a difference of the two loads under the configuration MODE="b"/.test(r.reason ?? '') && r.envDrawn?.firstAssignment?.MODE === 'a', `config on one side alone: a difference of the two loads, naming the configuration (got ${words(r)})`); }
+  { const r = await runCfg('neither_side'), d = r.envDrawn;
+    ok(/^PASS/.test(r.verdict ?? '') && d?.complete === true && d.notCompared?.length === 1 && d.notCompared[0].value === 'z' && /both sides/.test(d.notCompared[0].why) && /not compared: MODE="z"/.test(r.reason ?? '') && !/the row is open/.test(r.reason ?? ''), `config on neither side: named as not compared, the row is not opened by it (got ${words(r)})`); }
+  { const r = await runCfg('time_ends', { unitSeconds: 10, configStepMs: 4000 }), d = r.envDrawn;
+    ok(/^PASS/.test(r.verdict ?? '') && d?.complete === false && d.configurations?.length === 2 && d.notCompared?.length === 2 && d.notCompared.every((x) => /the unit's time ended/.test(x.why)) && /the row is open: 2 of the 4 values/.test(r.reason ?? ''), `the unit's time ends before a configuration: the row is open and names the ones not compared (got ${words(r)})`); }
+}
 // the same forms through the pull-request driver (pr.mjs) on stand-in repositories: a NEW unit (its file added) and a CHANGED
 // unit (its text changed, its answer reading what the load made). Each form's module stops at load when its variable is absent.
 {
