@@ -22,7 +22,7 @@ const shown = (r) => JSON.stringify({ verdict: r.verdict, runEnds: r.bound?.runE
 const side = (r, s) => (r.bound?.runEnds?.ends ?? []).filter((e) => e.side === s);
 const counted = (r, s, causes) => side(r, s).filter((e) => causes.includes(e.cause)).reduce((a, e) => a + e.inputs, 0);
 { const r = await run('ctor-throws');
-  for (const s of ['parent', 'candidate']) ok(side(r, s).length === 1 && side(r, s)[0].cause === 'threw' && side(r, s)[0].file === 'kit.ts' && side(r, s)[0].inputs === N && /gate rejects the name/.test(side(r, s)[0].text), `a constructor of an imported class that throws on a drawn argument: all ${N} ${s} runs end in kit.ts, threw, the error's text (got ${shown(r)})`); }
+  for (const s of ['parent', 'candidate']) ok(side(r, s).length === 1 && side(r, s)[0].cause === 'threw' && side(r, s)[0].file === 'kit.ts' && side(r, s)[0].inputs === N && /gate rejects the name/.test(side(r, s)[0].text), `a constructor of an imported class that throws on a drawn argument: all ${N} ${s} runs end in kit.ts (named by its path from the root), threw, the error's text (got ${shown(r)})`); }
 { const r = await run('answer-unusable');
   for (const s of ['parent', 'candidate']) ok(side(r, s).length === 1 && side(r, s)[0].cause === 'threw' && side(r, s)[0].inputs === N && /TypeError: Cannot read properties of null/.test(side(r, s)[0].text) && side(r, s)[0].line === 5, `a method answering a value the next statement cannot use: all ${N} ${s} runs end at line 5, threw a TypeError with its text (got ${shown(r)})`); }
 { const r = await run('never-settles');
@@ -34,7 +34,7 @@ const counted = (r, s, causes) => side(r, s).filter((e) => causes.includes(e.cau
 { const r = await run('returned-early');
   for (const s of ['parent', 'candidate']) ok(side(r, s).length === 1 && side(r, s)[0].cause === 'returned' && side(r, s)[0].line === 2 && side(r, s)[0].inputs === N, `a guard that returns: all ${N} ${s} runs end at line 2, cause returned (got ${shown(r)})`); }
 { const r = await run('reached');
-  ok(r.verdict !== 'PASS-bounded' && ['parent', 'candidate'].every((s) => counted(r, s, ['returned']) >= 1 && side(r, s).every((e) => e.cause === 'returned')), `a function that reaches its change: every run returned (the draws stop at the first difference, so one input or more), a difference found or held (got ${shown(r)})`); }
+  ok(side(r, 'parent').every((e) => e.file === undefined) && r.verdict !== 'PASS-bounded' && ['parent', 'candidate'].every((s) => counted(r, s, ['returned']) >= 1 && side(r, s).every((e) => e.cause === 'returned')), `a function that reaches its change: every run returned (the draws stop at the first difference, so one input or more), a difference found or held (got ${shown(r)})`); }
 { const r = await run('many-calls');
   const p = r.bound?.runEnds?.byCause?.parent ?? {}, total = Object.values(p).reduce((x, y) => x + y, 0);
   ok(total === r.bound?.runEnds?.inputs && (p['world fault'] ?? 0) >= 1 && !p.returned, `40 calls into the world in a row: no run of the draws reaches the change, the seeded faults of the world end them (byCause sums to the inputs; world fault >= 1; none returned) (got ${shown(r)} ${JSON.stringify(p)})`);
