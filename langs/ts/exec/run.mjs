@@ -32,7 +32,7 @@ import { guard as libGuard } from './guard-state.mjs'; // (design/lib-outside-ca
 import { buildPlatformLib } from './fakes/web/platform.mjs';
 import crypto from 'node:crypto';
 import { broken } from '../break.mjs';
-import { drawSearch, drawnWords, moduleTexts, noteLoadedUnder } from './env-draw.mjs';
+import { drawSearch, drawnWords, moduleTexts, noteLoadedUnder, ENV_DRAW_CANDIDATES } from './env-draw.mjs';
 import { runnerRow } from './runner-table.mjs'; // (lane m-envload) the runner's own import.meta.env keys (metaEnv) // (lane m-envload, design/env-draw.md)
 import { joinRealms } from './realm-join.mjs'; // (lane m-hard-survivors-class-identity)
 import { holdHostState, restoreHostState, setStageSource, resetHostNotes, takeHostNotes } from './host-state.mjs'; // (lane m-hard-survivors-guard-restore, m-hard-survivors-host-truth)
@@ -3058,7 +3058,42 @@ export function realmResult(r) {
   return hr.ask && !keep ? { ...r, verdict: 'ASK', kind: 'host-realm-changed', reason: hr.words, hostRealm: hr.key, bound } : { ...r, hostRealm: hr.key, bound };
 }
 export const realmRefused = (opts) => { const pre = realmStart(); return pre ? { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: `host realm changed before this unit: ${pre} change(s) an earlier unit of this process made to builtins of lean's own realm; no unit runs in a changed realm`, bound: { hostRealm: { changes: [], total: pre, verdict: 'ASK: the realm was changed before the unit' } } } : null; };
-export async function runPairInProcess(opts) { { const refused = realmRefused(opts); if (refused) return refused; } runsInFlight++; let r = null; traceStart(); phaseReset(); const own0 = process.cpuUsage(); try { r = realmResult(await runPairInFlight(opts)); { const u = process.cpuUsage(own0); crumb.ownCpuSeconds = Math.round((u.user + u.system) / 1e4) / 100; tellCrumb(); } /* (design/unit-bound.md) the last snapshot of the worker's CPU per step, told on a crumb: never in the record */ /* (design/unit-bound.md) the worker's CPU per step */ if (r && typeof r === 'object' && !RUN_SETTINGS.hostRealmClosed && settingsOn()) { r.hostRealmOpen = true; if (r.bound && typeof r.bound === 'object') r.bound.hostRealmOpen = true; } return r; } /* (m-hard-ask, design/run-settings.md) a unit run where the host realm is open says so */ catch (e) { const hr = realmEnd(); if (hr && hr.ask) return (r = { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: hr.words + "; lean's own code then failed: " + String(e && e.message || e).slice(0, 160), hostRealm: hr.key, bound: { hostRealm: hr.key } }); throw e; } /* (m-hard-ask, design/realm-guard.md) a run that broke lean's own code after its realm was changed says so */ finally { runsInFlight--; unitsRan++; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
+export async function runPairInProcess(opts) { { const refused = realmRefused(opts); if (refused) return refused; } runsInFlight++; let r = null; traceStart(); phaseReset(); const own0 = process.cpuUsage(); try { r = realmResult(await runPairConfigs(opts)); { const u = process.cpuUsage(own0); crumb.ownCpuSeconds = Math.round((u.user + u.system) / 1e4) / 100; tellCrumb(); } /* (design/unit-bound.md) the last snapshot of the worker's CPU per step, told on a crumb: never in the record */ /* (design/unit-bound.md) the worker's CPU per step */ if (r && typeof r === 'object' && !RUN_SETTINGS.hostRealmClosed && settingsOn()) { r.hostRealmOpen = true; if (r.bound && typeof r.bound === 'object') r.bound.hostRealmOpen = true; } return r; } /* (m-hard-ask, design/run-settings.md) a unit run where the host realm is open says so */ catch (e) { const hr = realmEnd(); if (hr && hr.ask) return (r = { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: hr.words + "; lean's own code then failed: " + String(e && e.message || e).slice(0, 160), hostRealm: hr.key, bound: { hostRealm: hr.key } }); throw e; } /* (m-hard-ask, design/realm-guard.md) a run that broke lean's own code after its realm was changed says so */ finally { runsInFlight--; unitsRan++; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
+// (lane m-envload, the lead's word of 24 Nov, design/env-draw.md) after the first assignment under which every load ends, lean ALSO
+// loads under every other value the code compares the variable with (each tied literal, an alternative of a plain pattern, the
+// bound a number is tested against and the value past it) within ENV_DRAW_CANDIDATES configurations, and runs the unit's inputs
+// under each configuration whose loads end on both sides, while the unit's time lasts. A found difference under any of them is the
+// row (it names the configuration and where the value came from); a configuration whose load ends on one side alone is a
+// difference of the two loads; one that ends on both sides is not compared and does not open the row; a bounded pass names the
+// configurations it compared, and a tied value no input loaded under (past the bound, or the time ended) opens it, its why naming
+// the variable and the values. LEAN_BREAK=env-configs: the first assignment only, as before
+async function runPairConfigs(opts) {
+  const first = await runPairInFlight(opts);
+  const d = first && first.envDrawn;
+  if (opts.envConfig || !d || broken('env-configs') || !/^PASS/.test(first.verdict ?? '')) return first;
+  const t0 = Date.now(), budget = unitSecondsValue(opts.unitSeconds) * 1000, tied = d.tied ?? [];
+  const compared = [{ draws: d.draws, sources: d.sources, verdict: first.verdict, inputs: first.bound?.sameArgument?.compared ?? null, base: true }], not = [];
+  let last = Date.now() - t0;
+  const say = (draws) => Object.entries(draws).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ');
+  for (let i = 0; i < tied.length; i++) {
+    const c = tied[i], at = { name: c.name, value: c.value, source: c.source };
+    if (i >= ENV_DRAW_CANDIDATES - 1) { not.push({ ...at, why: `past the bound of ${ENV_DRAW_CANDIDATES} configurations` }); continue; }
+    if (Date.now() - t0 + last > budget) { not.push({ ...at, why: "the unit's time ended" }); continue; }
+    const t1 = Date.now(), cfg = { draws: { ...d.draws, [c.name]: c.value }, sources: { ...d.sources, [c.name]: c.source }, forms: d.forms };
+    const r = await runPairInFlight({ ...opts, envConfig: cfg });
+    last = Date.now() - t1;
+    const found = (why) => { Object.assign(r.envDrawn, { firstAssignment: d.draws, configurationsCompared: compared }); r.reason = [r.reason, `${why} under the configuration ${c.name}=${JSON.stringify(c.value)} (${c.source}), a value lean compared after the first assignment (${say(d.draws)}), under which the unit passed`].filter(Boolean).join('; '); return r; };
+    if (r.verdict === 'WITNESS') return found('found');
+    if (r.record?.loadEnded) { not.push({ ...at, why: 'its load ends on both sides' }); continue; }
+    if (r.verdict === 'ASK' && /load failed/.test(r.reason ?? '')) return found('a difference of the two loads');
+    if (/^PASS/.test(r.verdict ?? '')) { compared.push({ draws: cfg.draws, sources: cfg.sources, verdict: r.verdict, inputs: r.bound?.sameArgument?.compared ?? null }); continue; }
+    not.push({ ...at, why: `its run ended ${r.verdict}: ${String(r.reason ?? '').slice(0, 80)}` });
+  }
+  const open = not.filter((x) => !/both sides/.test(x.why));
+  Object.assign(d, { configurations: compared, notCompared: not, complete: open.length === 0 });
+  first.reason = [first.reason, `environment configurations compared (${compared.length}): ${compared.map((x) => `${say(x.draws)} [${x.inputs ?? '?'} inputs]`).join('; ')}`, ...(not.length ? [`not compared: ${not.map((x) => `${x.name}=${JSON.stringify(x.value)} (${x.why})`).join('; ')}`] : []), ...(open.length ? [`the row is open: ${open.length} of the ${d.tiedHeld ?? tied.length} values the code compares the drawn variables with were not compared`] : [])].join('; ');
+  return first;
+}
 async function runPairInFlight(opts) {
   readLoadFactor();
   realPaths.clear(); relatives.clear(); // (lane hs-unit-load) the loader's disk answers are one unit run's
@@ -3985,7 +4020,8 @@ async function runPairOnce(opts) {
   const mountedEnvs = {};
   // (lane m-envload, design/env-draw.md) a module whose load stopped on an environment value: the value lean drew (envPlan.draws),
   // the same on every side and every input; trialLoads loads each side once under a candidate assignment. LEAN_BREAK=env-draw: none
-  const envPlan = { tried: false, draws: null, found: null };
+  const envPlan = opts.envConfig ? { tried: true, draws: new Map(Object.entries(opts.envConfig.draws)), found: null } : { tried: false, draws: null, found: null };
+  if (opts.envConfig) unitRecord.envDrawn = { by: 'lean', draws: { ...opts.envConfig.draws }, sources: { ...opts.envConfig.sources }, configuration: true, forms: opts.envConfig.forms ?? null, trials: 0 }; // (lane m-envload, the lead's word of 24 Nov) a configuration lean compares after the first assignment: the values given, no search
   const trialLoads = async (sidesFiles, draws) => { const reads = new Map(); let ok = true; for (const [name, file] of sidesFiles) { const trial = new Environment(seed * 7919); trial.shapes = spec; trial.envDraws = draws; if (runFree.size) trial.freeGlobals = new Set(runFree); try { sandbox(trial, roots[name]).load(file); if (trial.loadThrew) ok = false; } catch { ok = false; } for (const [k, v] of trial.envReads ?? []) reads.set(k, v); dropLoadTimers(trial); } return { ok, reads }; };
   // (lane r3-replay, design/recorded-replay.md) a method's recorded call whose receiver's construction is recorded: on each
   // side the side's class builds the receiver on the recorded arguments and it takes its earlier calls in their order, so
@@ -4034,7 +4070,7 @@ async function runPairOnce(opts) {
       try { exportsObj = sandbox(env, roots[name]).load(file); realmGuard(name, `load (input ${i})`, i); } catch (e) { realmGuard(name, `load (input ${i})`, i); if (e && e.ownThrow && files.length > 1) { (ownThrows ??= []).push([name, String(e.message).slice(0, 200)]); continue; } harnessAsk = `${name}: load failed: ${String(e && e.message).slice(0, 200)}`; if (!aside) console.error(`lean: ${name}: load failed (input ${i}): ${String(e && e.stack || e).split('\n').slice(0, 6).join(' | ').slice(0, 900)}`); break; } // (lane w9g34) the stack's head on stderr, where the record keeps its tail: a load that failed once in six runs of one tree (typescript-go#4030~h1, `Unexpected token '.'`) left only its message
       // (lane m-envload, design/env-draw.md) the load stopped after it read an environment value: lean draws values of the forms the code asks for, loads both sides again with them and mounts again. LEAN_BREAK=env-draw: as before
       if (envPlan.draws && unitRecord.envDrawn && !aside) noteLoadedUnder(unitRecord.envDrawn, env); // (lane m-envload) the values this input's load read of the drawn variables
-      if (env.loadThrew && !envPlan.tried && !aside && !broken('env-draw') && env.envReads?.size) { envPlan.tried = true; const found = await drawSearch({ names: [...env.envReads.keys()], texts: [...moduleTexts(parent), ...moduleTexts(candidate)], tryLoad: (draws) => trialLoads(files, draws) }); unitRecord.envDrawTrials = found ? found.trials : null; if (found?.draws) { envPlan.draws = found.draws; envPlan.found = found; unitRecord.envDrawn = { by: 'lean', draws: Object.fromEntries(found.draws), sources: Object.fromEntries(found.sources), forms: found.forms, trials: found.trials.length }; return mountSides(i, recipe, world, files, aside); } }
+      if (env.loadThrew && !envPlan.tried && !aside && !broken('env-draw') && env.envReads?.size) { envPlan.tried = true; const found = await drawSearch({ names: [...env.envReads.keys()], texts: [...moduleTexts(parent), ...moduleTexts(candidate)], tryLoad: (draws) => trialLoads(files, draws) }); unitRecord.envDrawTrials = found ? found.trials : null; if (found?.draws) { envPlan.draws = found.draws; envPlan.found = found; unitRecord.envDrawn = { by: 'lean', draws: Object.fromEntries(found.draws), sources: Object.fromEntries(found.sources), forms: found.forms, trials: found.trials.length, tied: found.tied.list.slice(0, 40), tiedHeld: found.tied.held }; return mountSides(i, recipe, world, files, aside); } }
       env.receiverDraw = j; // (lane m-hard-ask-public-state) the draw a constructed receiver's open fields follow
       let u = pickUnit(exportsObj, spec, env);
       if (!u) { harnessAsk = env.callbackRefusal ?? `${name}: unit ${unit} not exported`; break; }

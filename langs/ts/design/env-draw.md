@@ -75,3 +75,27 @@ first; whether `alpha` is a value the deployment holds is what no run of lean re
 - **A pass under a drawn value** carries the coverage word `failed:env-drawn-pass` (pr.mjs coverageOf; switch `env-draw-pass-word`), a word the checker class `failed:*` reads as not checked, until the lead rules on the pass-side table (the number above a bound the code tests: the drawn `1` never reaches it).
 - **import.meta.env** on the pair path (`metaMarks`, `installEnvironment`; switch `meta-env-pair`) is the runner's object (new-unit.mjs `metaEnvOf`'s twin), whose other keys are the process model's reads: the one reader of environment reads. On the new-unit path it already was.
 - **The module unit's path** (the `(module)` row, `runModuleUnit`) reads WITNESS today on the stand-in at 12 of 12 seeds (out/modunit-seeds-base.log): no build.
+
+## 24 Nov, the lead's word on the pass side: every tied value is a configuration
+
+The pass-side table (out/table-pass-1.log) showed a wrong "fine": the unit's change showed only above a bound the code tests, every
+compared input loaded under the first assignment (LIMIT="1"), and the row read a bounded pass. The rule (`exec/run.mjs
+runPairConfigs`, switch `env-configs`, `exec/env-draw.mjs tiedValues`):
+
+- After the first assignment under which every load ends, lean also loads under every other value the code compares the variable
+  with (each tied literal, an alternative of a plain pattern, the bound a number is tested against and the value past it), one
+  variable at a time, within `ENV_DRAW_CANDIDATES` configurations (the first assignment counts as one), and runs the unit's inputs
+  under each configuration whose loads end on both sides (a nested run with the values given, no search: `opts.envConfig`).
+- A found difference under any configuration is the row: it says the configuration, where the value came from, and the first
+  assignment under which the unit passed (`found under the configuration LIMIT="101" (a number the module compares it with ...)`).
+- A configuration whose load ends on one side alone is a difference of the two loads (the row is that ASK). One whose load ends
+  on both sides is not compared and does not open the row by itself.
+- A bounded pass names the configurations it compared and the inputs compared under each (`envDrawn.configurations`, the row's
+  words). A tied value not compared (past the bound, or the unit's time ended before it) opens the row: coverage
+  `failed:env-drawn-pass`, its why naming the variable, the values and how many the code holds (`envDrawn.notCompared`,
+  `tiedHeld`). A pass that compared every tied configuration carries the usual coverage and the record's key
+  (`envDrawn.complete`).
+- The cost, on the stand-ins (wall seconds of a unit run alone, a loaded machine): one configuration 4.2 s, two 7.3 s, four
+  14.5 s, six 21.3 s (out/table-pass-3.log). Each configuration gets the unit's whole input set.
+- The behaviour record of the row is the first assignment's run; the configurations' counts are in `envDrawn.configurations[].inputs`
+  and are not summed into it.

@@ -112,6 +112,23 @@ export function candidatesFor(forms, tied) {
   return out;
 }
 
+
+// the values the code holds for a variable that it compares the variable with (tied literals, the alternatives of a plain
+// pattern, the bound a number is tested against and the value past it): the configurations lean compares after the first
+// assignment ends the loads. `list` leaves out the value each name was drawn as; `held` counts them with it
+export function tiedValues(texts, names, draws) {
+  const list = []; let held = 0;
+  for (const n of names) {
+    const t = tiedForms(texts, n); if (!t.tied) continue;
+    const mine = new Set();
+    const add = (v, source) => { if (mine.has(v)) return; mine.add(v); held++; if (v !== draws.get(n)) list.push({ name: n, value: v, source }); };
+    for (const l of t.literals) add(l, 'a literal the module compares it with');
+    for (const l of t.alternatives ?? []) add(l, 'an alternative of a pattern the module tests it with');
+    if (t.number) for (const b of t.bounds) add(b, 'a number the module compares it with (the bound or the value past it)');
+  }
+  return { list, held };
+}
+
 // tryLoad(draws: Map name -> text) -> { ok: boolean, reads: Map name -> value read (undefined: absent) }, every side's load
 // run once under the same draws; the search ends at the first assignment under which every load ends
 export async function drawSearch({ names: first, texts, tryLoad }) {
@@ -129,7 +146,7 @@ export async function drawSearch({ names: first, texts, tryLoad }) {
     const r = await tryLoad(draws);
     const read = [...(r.reads?.keys() ?? [])];
     trials.push({ draws: Object.fromEntries(draws), ok: r.ok, read });
-    if (r.ok) return { draws, sources: new Map(picked.map(([n, c]) => [n, c.source])), forms: { literals: forms.literals.slice(0, 3), address: forms.address, number: forms.number, filesRead: texts.length, filesSkipped: (texts.skipped ?? []).length }, trials };
+    if (r.ok) return { draws, sources: new Map(picked.map(([n, c]) => [n, c.source])), forms: { literals: forms.literals.slice(0, 3), address: forms.address, number: forms.number, filesRead: texts.length, filesSkipped: (texts.skipped ?? []).length }, trials, tied: tiedValues(texts, order, draws) };
     const more = read.filter((n) => !order.includes(n)).slice(0, ENV_DRAW_NAMES - order.length);
     if (more.length) { for (const n of more) { order.push(n); ensure(n); } continue; } // the load went further and read another variable: draw it too
     // the load stopped on the last name it read: that name takes its next candidate; one with none left starts again and the name before it advances
