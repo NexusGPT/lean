@@ -25,3 +25,20 @@
 
 **Test.** tests/import-binding.mjs, with tests/fixtures/import-binding: an imported pattern (changed and new), a pattern
 re-exported through a barrel, and an imported lookahead (changed and new). Switch: LEAN_BREAK=import-binding.
+
+## Only the names a condition reads (the lead's ruling of 24 Nov)
+
+**The fault.** The reader was asked for EVERY name the unit reads that its file imports. A unit that reads imported
+constants anywhere (an argument it passes on, a value it returns) then drew from them, so its drawn values changed
+although no guard asked for them. On the hard set a planted change of a parameter default, found before the merge,
+read "the difference needs other hunks, not the edit": the run of the planted hunk alone read PASS-bounded. The rerun
+of that case on scratch commits names this rule (found with import-binding off, lost with the three other rules of
+the merge off one by one), and finds the change again when only the names of conditions are followed.
+
+**The rule** (exec/spec.mjs specOf). The names are those a condition of the unit reads: the test of an `if`, of a loop
+(`while`, `do`, `for`), of a conditional expression, the value of a `switch` and of its cases. That is the gap this
+note opens with (a guard that tests a pattern or a value its file imports). The search's near pool already read the
+names of a target condition alone.
+
+**Switch.** `LEAN_BREAK=import-binding-guards`: every name the unit reads, as the merge had it.
+**Test.** tests/import-binding.mjs, the two checks "names".

@@ -536,14 +536,17 @@ const initMarks = (file, stateName, errName) => (context) => {
 // (`dirname(import.meta.filename)`) read undefined, and its load threw (`The "path" argument must be of type string`).
 // LEAN_BREAK=hs-meta-paths: an empty object's members, as before
 const metaPaths = (metaUrl) => { const file = broken('file-url-meta') ? metaUrl.replace(/^file:\/\//, '') : pathOfUrl(metaUrl); return { filename: file, dirname: path.dirname(file) }; };
-const metaMarks = (metaUrl) => (context) => {
+const metaMarks = (metaUrl, pairFile = true) => (context) => {
   const f = context.factory;
   const isMeta = (n) => ts.isMetaProperty(n) && n.keywordToken === ts.SyntaxKind.ImportKeyword && n.name.text === 'meta';
   const paths = broken('hs-meta-paths') ? {} : metaPaths(metaUrl);
   const visit = (n) => {
     if (ts.isPropertyAccessExpression(n) && isMeta(n.expression) && n.name.text === 'url') return f.createStringLiteral(metaUrl);
     // (lane m-envload, design/env-draw.md) `import.meta.env` under a runner that has one (installEnvironment defines the sandbox's `__lean_metaEnv`): the runner's object, whose other keys are the process model's reads, the one reader of environment reads. LEAN_BREAK=meta-env-pair: an empty object's member, as before
-    if (ts.isPropertyAccessExpression(n) && isMeta(n.expression) && n.name.text === 'env' && !broken('meta-env-pair')) return f.createPropertyAccessExpression(f.createIdentifier('globalThis'), '__lean_metaEnv');
+    // (the lead's ruling of 24 Nov, design/env-draw.md "A file of the pair") in a file of the pair alone: a module the unit imports
+    // reads `import.meta.env` as before the join (an empty object's member), so its behaviour under the unit does not change.
+    // LEAN_BREAK=meta-env-own: in every file, as the join had it
+    if (ts.isPropertyAccessExpression(n) && isMeta(n.expression) && n.name.text === 'env' && !broken('meta-env-pair') && (pairFile || broken('meta-env-own'))) return f.createPropertyAccessExpression(f.createIdentifier('globalThis'), '__lean_metaEnv');
     if (ts.isPropertyAccessExpression(n) && isMeta(n.expression) && Object.hasOwn(paths, n.name.text)) return f.createStringLiteral(paths[n.name.text]);
     if (isMeta(n)) return f.createParenthesizedExpression(f.createObjectLiteralExpression(broken('hs-meta-paths') ? [] : [['url', metaUrl], ...Object.entries(paths)].map(([k, v]) => f.createPropertyAssignment(k, f.createStringLiteral(v))))); // the object itself (`const { dirname } = import.meta`): its members as above
     return ts.visitEachChild(n, visit, context);
@@ -566,7 +569,7 @@ function compileWithSites(src, tsName, abs, metaUrl = null) {
   const old = siteCompiles.get(abs);
   const handedKey = broken('handed-out-drive') ? '' : [...(handedOutLines.get(abs) ?? [])].join(','); // (m-hard-ask, design/handed-out.md) the marks follow the side's changed lines
   if (old?.src === src && old.define === define && old.probe === probe && old.fact === fact && old.metaUrl === metaUrl && old.handedKey === handedKey) return old; // metaUrl: the name the file goes by is the paired run's (nameOf)
-  const meta = metaUrl === null ? [] : [metaMarks(metaUrl)];
+  const meta = metaUrl === null ? [] : [metaMarks(metaUrl, fact)]; // fact: a file of the pair under check (design/env-draw.md "A file of the pair"); the compiled text is kept by `fact` too (siteCompiles)
   const sites = [];
   let stateName = '__lean_site';
   while (src.includes(stateName)) stateName += '_';
@@ -1663,13 +1666,7 @@ export function sandbox(env, root) {
     if (env.environment) return env.environment;
     const reading = environmentOf(abs, { as: nameOf(abs), ...(env.environmentNamed ? { named: env.environmentNamed } : {}), ...(ownText !== null && !broken('hs-test-environment-virtual') ? { text: ownText } : {}) }); // (lane hs-eval-units) a block of tests runs under the config that collects its file; (lane hs-test-environment) a file lean holds in memory (a proposed test, the loader's `ownText`) states its docblock in its text. LEAN_BREAK=hs-test-environment-virtual: read from the disk, as before
     env.environment = reading; env.environmentDid = { setup: new Map(), aliased: new Set(), globalsRead: new Set() };
-    if (!broken('meta-env-pair') && runnerRow(reading.runner)?.metaEnv && !('__lean_metaEnv' in g)) { const fixed = runnerRow(reading.runner).metaEnv(reading); let made = null; const base = () => { try { return g.process?.env; } catch { return undefined; } };
-      // (the lead's ruling of 24 Nov, design/env-draw.md "A read at a call") a name is the process model's only when something
-      // set or fixed it: the load read it, the environment sets it, lean drew it for the load, or the program wrote it. Any
-      // other name read at a call is undefined, as before the join: the model draws a value at each call for a name nothing
-      // sets, and the input search cannot aim such a value. LEAN_BREAK=meta-env-call: every read is the process model's
-      const put = new Set(), known = (k) => broken('meta-env-call') || !!env.loading || put.has(k) || !!(env.environmentEnv && env.environmentEnv.has(k)) || !!(env.envDraws && env.envDraws.has(k)) || !!(env.envReads && env.envReads.has(k));
-      Object.defineProperty(g, '__lean_metaEnv', { configurable: true, enumerable: false, get() { return (made ??= new Proxy({}, { get: (t, k) => (typeof k !== 'string' ? undefined : Object.hasOwn(fixed, k) ? fixed[k] : known(k) ? base()?.[k] : undefined), has: (t, k) => typeof k === 'string' && (Object.hasOwn(fixed, k) || (known(k) && base() ? k in base() : false)), set: (t, k, v) => { const e = base(); if (typeof k === 'string' && e) { e[k] = v; put.add(k); } return true; } })); } }); } // (lane m-envload) the runner's import.meta.env, as new-unit.mjs metaEnvOf
+    if (!broken('meta-env-pair') && runnerRow(reading.runner)?.metaEnv && !('__lean_metaEnv' in g)) { const fixed = runnerRow(reading.runner).metaEnv(reading); let made = null; const base = () => { try { return g.process?.env; } catch { return undefined; } }; Object.defineProperty(g, '__lean_metaEnv', { configurable: true, enumerable: false, get() { return (made ??= new Proxy({}, { get: (t, k) => (typeof k !== 'string' ? undefined : Object.hasOwn(fixed, k) ? fixed[k] : base()?.[k]), has: (t, k) => typeof k === 'string' && (Object.hasOwn(fixed, k) || (base() ? k in base() : false)), set: (t, k, v) => { const e = base(); if (typeof k === 'string' && e) e[k] = v; return true; } })); } }); } // (lane m-envload) the runner's import.meta.env, as new-unit.mjs metaEnvOf
     env.environmentEnv = !broken('w9eu-environment-vars') && reading.env && typeof reading.env === 'object' ? new Map(Object.entries(reading.env)) : null; // (lane w9eu) the variables the environment sets: the process fake's first values (exec/fakes/process.mjs), a setup file and the unit's module read them so
     // (lane w9co2, design/w9co2-platform-by-environment.md) the behavioural sets the kind holds and the sandbox does not
     // yet: under a browser kind the platform set (lib.dom's classes and typed host objects, lane w9co), under node none

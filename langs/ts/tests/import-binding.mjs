@@ -25,6 +25,17 @@ for (const name of fs.readdirSync(root).sort()) {
     check(!!d && d.returned >= (want.returned ?? 0) && (!want.claim || String(d.claim).includes(want.claim)), `${name}: ${want.file} ${want.unit} new:draws | ${d ? JSON.stringify({ returned: d.returned, claim: String(d.claim).slice(-160) }) : 'no new:draws'}`);
   }
 }
+// (the lead, 24 Nov, design/import-binding.md "Only the names a condition reads") a constant a condition reads joins the
+// unit's values; one the unit only passes on does not; with import-binding-guards off both join, as the merge had it
+{
+  const { specOf } = await import('../exec/spec.mjs');
+  const put = (dir) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'consts.ts'), "export const LIMIT = 424242;\nexport const LABEL = 'zq-label';\n"); const f = path.join(dir, 'u.ts'); fs.writeFileSync(f, "import { LIMIT, LABEL } from './consts';\nexport function tag(n: number): string {\n  if (n > LIMIT) {\n    return 'big';\n  }\n  return LABEL + n;\n}\n"); return f; };
+  const vals = (s) => JSON.stringify({ literals: (s.literals ?? []).filter((x) => x === 424242), strings: (s.strings ?? []).filter((x) => x === 'zq-label') });
+  const a = specOf(put(path.join(tmp, 'guards-on')), 'tag');
+  check((a.literals ?? []).includes(424242) && !(a.strings ?? []).includes('zq-label'), `names: the constant a condition reads joins, the one only passed on does not | ${vals(a)}`);
+  if (!BREAK) { const was = process.env.LEAN_BREAK; process.env.LEAN_BREAK = [was, 'import-binding-guards'].filter(Boolean).join(','); let b; try { b = specOf(put(path.join(tmp, 'guards-off')), 'tag'); } finally { if (was === undefined) delete process.env.LEAN_BREAK; else process.env.LEAN_BREAK = was; }
+    check((b.literals ?? []).includes(424242) && (b.strings ?? []).includes('zq-label'), `names: with import-binding-guards off every name joins, as the merge had it | ${vals(b)}`); }
+}
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`import-binding: ${n - bad} of ${n} checks pass${BREAK ? ' (switch off)' : ''}`);
 process.exit(bad ? 1 : 0);
