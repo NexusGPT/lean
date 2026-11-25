@@ -9,7 +9,7 @@ async function inspect(disabled) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reach-targets-'));
   try {
     await prPair(path.join(here, 'fixtures/reach-target-record'), {tmp, env: { LEAN_W1F_KEEP: '1', LEAN_BREAK: disabled ? 'reach-target-record' : '' }});
-    const report = JSON.parse(fs.readFileSync(path.join(tmp, 'pr_reach-target-record/report.json')));
+    const report = JSON.parse(fs.readFileSync(path.join(tmp, fs.readdirSync(tmp).find(name => name.startsWith('pr_')), 'report.json')));
     return report.rows.find(row => row.unit === 'inspect');
   } finally { fs.rmSync(tmp, {recursive:true, force:true}); }
 }
