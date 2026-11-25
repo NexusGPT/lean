@@ -31,7 +31,27 @@
             }
           },
           "mutants": {
-            "confirmed": 0
+            "confirmed": 0,
+            "sites": [
+              {
+                "kind": "dropped-assignment",
+                "lines": [
+                  2,
+                  2
+                ],
+                "was": "state.ready = true;",
+                "confirmed": false
+              },
+              {
+                "kind": "boolean",
+                "lines": [
+                  2,
+                  2
+                ],
+                "was": "true",
+                "confirmed": false
+              }
+            ]
           }
         }
       ]
