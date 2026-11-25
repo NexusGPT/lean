@@ -1837,6 +1837,7 @@ export function sandbox(env, root) {
       if (worldOps === 0 && !broken('own-throw-load')) { if (e && typeof e === 'object') { try { e.ownThrow = true; } catch { /* a frozen value: a plain load failure */ } } throw e; }
       env.loadThrew = { error: e, shown: JSON.stringify(render(e)), at: env.loadAt ?? null, worldOps }; // at: the top-level statement it threw in (hs-other); worldOps: the calls into lean's world before the throw
     }
+    if (env.clockScope) env.clockScope.phase = 'loading the module';
     // (lane w9bm, design/w9bm-world-decided.md) an imported module's state cells (stateCellsOf; never the pair's own two
     // files, whose state lane B reads after the call): read at run time while the program has set none, a cell still
     // absent is answered by the world (fake.mjs answer, `state:<file>.<name>`, the untyped menu, so the reach search may
