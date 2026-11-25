@@ -2968,10 +2968,14 @@ export async function confirmWrittenChanges(planted, over, check) {
     if (!r.s.selected) { per.push('the text selected nothing against the change'); continue; }
     const failed = r.s.passed < r.s.selected; if (failed) confirmed++; per.push(failed);
   }
+  return { ran, confirmed, stop, per, ...(!broken('written-score') ? { written: writtenScore(per, confirmed, stop) } : {}) };
+}
+
+function writtenScore(per, confirmed, stop) {
   const evaluated = per.filter(value => typeof value === 'boolean').length;
   const words = !evaluated ? (stop ? 'not evaluated: time' : 'not evaluated') :
     !confirmed ? 'caught none' : 'caught changes';
-  return { ran, confirmed, stop, per, ...(!broken('written-score') ? { written: { ran: evaluated, caught: confirmed, words } } : {}) };
+  return { ran: evaluated, caught: confirmed, words };
 }
 
 function mutantsOf(kills, searched = null) {
@@ -4549,6 +4553,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
           }
           if (complete && changed && score.killed <= score.planted) {
             score.confirmed = score.sites.filter(s => s.confirmed === true).length;
+            if (score.written) score.written = writtenScore(score.sites.map(s => s.confirmed), score.confirmed, null);
+            delete score.confirmStop;
             delete score.none;
             record.mutants = score;
           } else {
