@@ -8,7 +8,7 @@
 // throws answers cannot be replayed with the error; the next item runs. At the end { done, readingSeconds }.
 import { runPair, absentOutsideReads, scrubEnv } from './run.mjs';
 import { programReadings } from '../common.mjs';
-import { judgeWitness } from './replay-judge.mjs';
+import { historySeconds, judgeWitness } from './replay-judge.mjs';
 import { realmDirty } from './realm-guard.mjs'; // (m-hard-ask, design/realm-guard.md)
 import { threwLine } from './replay-threw.mjs'; // (m-hard-ask) the throw's first frames inside lean
 scrubEnv();
@@ -20,8 +20,8 @@ process.once('message', async (m) => {
     const c0 = cpu(), r0 = programReadings.cpuMs, w0 = Date.now();
     let line;
     try {
-      const once = async (vary, field, rd) => runPair({ inProcess: true, recordHead: 'replay', parent: it.parent, candidate: it.candidate, unit: it.unit, seed: it.seed, n: it.n, ms: it.ms, project: it.project, replay: { input: it.witness?.input, ...((it.witness?.quiet ?? it.witness?.record?.quiet) ? { quiet: it.witness.quiet ?? it.witness.record.quiet } : {}), vary, ...(field ? { field } : {}), ...(rd ?? {}) } });
-      line = await judgeWitness({ unit: it.unit, w: it.witness, historyPlan: it.historyPlan, once });
+      const once = async (vary, field, rd) => runPair({ inProcess: true, recordHead: 'replay', parent: it.parent, candidate: it.candidate, unit: it.unit, seed: it.seed, n: it.n, ms: it.ms, project: it.project, ...(rd?.history ? {unitSeconds:historySeconds(it.itemSeconds,it.witness.input)} : {}), replay: { input: it.witness?.input, ...((it.witness?.quiet ?? it.witness?.record?.quiet) ? { quiet: it.witness.quiet ?? it.witness.record.quiet } : {}), vary, ...(field ? { field } : {}), ...(rd ?? {}) } });
+      line = await judgeWitness({ unit: it.unit, w: it.witness, historyPlan: it.historyPlan, checkpoint: line => new Promise((ok,fail) => process.send({history:it.k,line},e => e ? fail(e) : ok())), once });
     } catch (e) { line = { result: 'cannot be replayed', why: threwLine(e) }; }
     if (realmDirty()) { process.send({ item: it.k, line: { ...line, cpuSeconds: Math.round((cpu() - c0) * 100) / 100, readingSeconds: Math.round(programReadings.cpuMs - r0) / 1000, wallSeconds: Math.round((Date.now() - w0) / 10) / 100 } }, () => process.exit(0)); return; } // (m-hard-ask, design/realm-guard.md) a changed child ends after its item
     process.send({ item: it.k, line: { ...line, cpuSeconds: Math.round((cpu() - c0) * 100) / 100, readingSeconds: Math.round(programReadings.cpuMs - r0) / 1000, wallSeconds: Math.round((Date.now() - w0) / 10) / 100 } });

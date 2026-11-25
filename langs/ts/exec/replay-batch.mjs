@@ -25,6 +25,7 @@ import path from 'node:path';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { workerSandbox, workerFlagsFrom, workerEnv } from './run.mjs';
+import { superviseReplayChild } from './replay-child.mjs';
 import { witnessOf } from './replay-judge.mjs';
 
 const a = process.argv.slice(2);
@@ -37,7 +38,7 @@ for (const [j, l] of fs.readFileSync(listF, 'utf8').split('\n').filter((x) => x.
   let x; try { x = JSON.parse(l); } catch (e) { console.log(JSON.stringify({ error: `line ${j + 1} of the list is not JSON: ${e.message}` })); process.exit(2); }
   const doc = x.witness ?? (x.witnessFile ? JSON.parse(fs.readFileSync(x.witnessFile, 'utf8')) : null);
   const got = witnessOf(doc ?? {}, x);
-  items.push({ k: j, parent: path.resolve(x.parent), candidate: path.resolve(x.candidate), unit: x.unit, witness: got.w, historyPlan: got.historyPlan, project: x.project ?? true, seed: Number(x.seed ?? got.seed), n: Number(x.n ?? got.n), ms: Number(x.ms ?? got.ms) });
+  items.push({ k: j, parent: path.resolve(x.parent), candidate: path.resolve(x.candidate), unit: x.unit, itemSeconds, witness: got.w, historyPlan: got.historyPlan, project: x.project ?? true, seed: Number(x.seed ?? got.seed), n: Number(x.n ?? got.n), ms: Number(x.ms ?? got.ms) });
 }
 // the reads of every item's run together: the permission model's flags of each (run.mjs workerSandbox), once each
 const flags = []; for (const it of items) for (const f of workerSandbox({ parent: it.parent, candidate: it.candidate, unit: it.unit, project: it.project }).flags) if (!flags.includes(f)) flags.push(f);
@@ -46,26 +47,14 @@ const w0 = Date.now(); let readingSeconds = 0, childCpu = 0, processes = 0, prin
 const say = () => { while (printed < items.length && lines[printed]) { console.log(JSON.stringify(lines[printed])); printed++; } };
 const answer = (k, line) => { if (lines[k]) return; const it = items[k]; lines[k] = { k, unit: it.unit, input: it.witness?.input ?? null, ...line }; say(); };
 const procCpu = (pid) => { try { const f = fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' '); return (Number(f[11]) + Number(f[12])) / 100; } catch { return null; } };
-const runChild = (rest) => new Promise((resolve) => {
+const runChild = async rest => {
   processes++;
-  const child = fork(workerFile, [], { execArgv: [...workerFlagsFrom(flags), ...closedFlags(), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
-  let cur = null, c0 = 0, t0 = 0, ended = false, lastCpu = 0;
-  const end = (why) => { if (ended) return; ended = true; clearInterval(watch); try { child.kill('SIGKILL'); } catch { /* gone */ } childCpu += lastCpu; resolve(why); };
-  const watch = setInterval(() => {
-    const c = procCpu(child.pid); if (c !== null) lastCpu = c;
-    if ((Date.now() - w0) / 1000 > callSeconds) return end('call');
-    if (cur === null) return;
-    if (c !== null && c - c0 > itemSeconds) { answer(cur, { result: 'cannot be replayed', why: `the item passed its bound of ${itemSeconds} s of CPU (--item-seconds)`, cpuSeconds: Math.round((c - c0) * 100) / 100 }); return end('item'); }
-    if ((Date.now() - t0) / 1000 > itemSeconds * 3) { answer(cur, { result: 'cannot be replayed', why: `the item passed its wall guard of ${itemSeconds * 3} s (three times --item-seconds)` }); return end('item'); }
-  }, 250);
-  child.on('message', (m) => {
-    if (m && Object.hasOwn(m, 'start')) { cur = m.start; c0 = procCpu(child.pid) ?? 0; t0 = Date.now(); return; }
-    if (m && Object.hasOwn(m, 'item')) { answer(m.item, m.line); cur = null; return; }
-    if (m && m.done) { readingSeconds += m.readingSeconds ?? 0; lastCpu = m.cpuSeconds ?? lastCpu; end('done'); }
-  });
-  child.on('exit', (code, signal) => { if (cur !== null) answer(cur, { result: 'cannot be replayed', why: `the replay's process exited (${signal ?? `code ${code}`}) during the item` }); end('exit'); });
-  child.send({ items: rest });
-});
+  const startChild = () => fork(workerFile, [], { execArgv: [...workerFlagsFrom(flags), ...closedFlags(), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore','inherit','inherit','ipc'] });
+  const totals = await superviseReplayChild({rest,startChild,answer,itemSeconds,callSeconds,cpuOf:procCpu,
+    expired:(cpu,upgrading) => (Date.now()-w0)/1000 > callSeconds ||
+      (upgrading && childCpu+cpu+(process.cpuUsage().user+process.cpuUsage().system)/1e6+1 >= callSeconds)});
+  childCpu+=totals.cpuSeconds; readingSeconds+=totals.readingSeconds ?? 0;
+};
 let next = 0;
 while (next < items.length) {
   const rest = items.slice(next).filter((it) => !lines[it.k]);
@@ -78,4 +67,4 @@ for (const it of items) if (!lines[it.k]) answer(it.k, { result: 'cannot be repl
 say();
 const results = {}; for (const l of lines) results[l.result] = (results[l.result] ?? 0) + 1;
 console.log(JSON.stringify({ done: true, items: items.length, answered: lines.filter(Boolean).length, results, readingSeconds: Math.round(readingSeconds * 100) / 100, cpuSeconds: Math.round(childCpu * 100) / 100, wallSeconds: Math.round((Date.now() - w0) / 10) / 100, processes }));
-process.exit(lines.every(Boolean) ? 0 : 4);
+process.exitCode = lines.every(Boolean) ? 0 : 4;
