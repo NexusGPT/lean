@@ -16,12 +16,20 @@ checks.push({ check: 'written text ran and caught the counted changes', ok: actu
   mutants?.written?.ran === actual.length && mutants.written.caught === actual.filter(s => s.confirmed).length,
   detail: JSON.stringify({ confirmed: mutants?.confirmed, written: mutants?.written }) });
 
+const md = fs.readFileSync(path.join(tmp, 'pr_written-score', 'report.md'), 'utf8');
+checks.push({ check:'the emitted report names both written-test counts', ok:/written test ran against 4 planted changes and caught 4/.test(md) });
+const { reportMarkdown } = await import('../pr.mjs');
 for (const [name, expired, expected] of [['time expired', true, 'not evaluated: time'], ['one survived', false, 'caught none']]) {
   let calls = 0;
   const score = await writer.confirmWrittenChanges?.([{ virtual: 'changed.ts' }], () => expired, async () => {
     calls++;
     return { s: { selected: 1, passed: 1 } };
   });
+  if (expired && score?.written && mutants) {
+    const records = row.records.map(r => r.kind === 'new:proposed-test' ? { ...r, mutants:{ ...r.mutants, written:score.written } } : r);
+    const text = reportMarkdown([{ ...row, records }], 'parent', 'candidate');
+    checks.push({ check:'the time stop is readable in the report', ok:text.includes('not evaluated: time') });
+  }
   checks.push({ check: name, ok: calls === Number(!expired) && score?.written?.ran === calls &&
     score.written.caught === 0 && score.written.words === expected, detail: JSON.stringify(score?.written ?? null) });
 }
