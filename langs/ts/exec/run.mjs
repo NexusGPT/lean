@@ -1564,16 +1564,22 @@ export function sandbox(env, root) {
     defineProperty(t, p, d) { if (!Object.hasOwn(d, 'value')) return false; own.set(p, d.value); return true; },
     apply(t, receiver, args) { return new Date(epoch + env.clock('Date', args)).toString(); },
   });
+  const nanosAt = (path, args) => {
+    const ms = env.clock(path, args, 'call', true), whole = Math.floor(ms);
+    return BigInt(whole) * 1000000n + BigInt(Math.round((ms - whole) * 1000000));
+  };
   const hrtime = (...args) => {
-    const ns = BigInt(env.clock('process.hrtime', args)) * 1000000n;
+    const ns = nanosAt('process.hrtime', args);
     const previous = args[0];
     const delta = previous === undefined ? ns : ns - (BigInt(previous[0]) * 1000000000n + BigInt(previous[1]));
     const nanos = (delta % 1000000000n + 1000000000n) % 1000000000n;
     return [Number((delta - nanos) / 1000000000n), Number(nanos)];
   };
-  hrtime.bigint = (...args) => BigInt(env.clock('process.hrtime.bigint', args)) * 1000000n;
+  hrtime.bigint = (...args) => nanosAt('process.hrtime.bigint', args);
   const fakeProcess = new Proxy(env.module('process'), { get(t, p) { return p === 'hrtime' ? hrtime : Reflect.get(t, p); } });
-  const performanceNow = (...args) => env.clock('performance.now', args) / 1000;
+  const performanceNow = (...args) => broken('clock-timeline')
+    ? env.clock('performance.now', args) / 1000 : env.clock('performance.now', args, 'call', true);
+  let performanceHooks;
   const fakePerformance = new Proxy(env.module('performance'), { get(t, p) { return p === 'now' ? performanceNow : Reflect.get(t, p); } });
   if (env.environment === undefined) env.environment = null; // (lane w9co2) not read yet: the behavioural sets a browser kind holds wait for the reading (installEnvironment; exec/fakes/web/index.mjs)
   // (lane m-hard-ask-next-gates) the built-in parsers as the sandbox's globals (search.mjs PARSERS): an argument handed to
@@ -1770,6 +1776,14 @@ export function sandbox(env, root) {
       if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) { o.own = true; o.file = aliased(mapped.file); return loadedEdge(env, abs, aliased(mapped.file), out.exports); } // (lane w9g11) an alias to the side's module reads the side's copy
       if (mapped?.file && !o.own) { o.world = 'unloaded'; o.path = aliased(mapped.file); } // (the lead, 23 Nov) a mapped file of the tree that did not load
       heldEdge(env, abs, spec); // (lane m-tail-proof, design/run-held-standins.md) a bare specifier the environment answers: held
+      if (!broken('clock-timeline')) {
+        if (spec === 'process' || spec === 'node:process') return fakeProcess;
+        if (spec === 'perf_hooks' || spec === 'node:perf_hooks') {
+          return performanceHooks ??= new Proxy(env.module(spec), {
+            get(t, key) { return key === 'performance' ? fakePerformance : Reflect.get(t, key); },
+          });
+        }
+      }
       return decoratedModule(env, spec) ?? env.module(spec); // packages, builtins, aliases that leave the package or resolve to nothing the tree holds: the environment (a package of the decorator table answers its listed exports by their rows)
     };
     // (lane m-merge-lean, the lead's ruling of 23 Nov) a module the world answers (a stand-in, a builtin's model, lean's
