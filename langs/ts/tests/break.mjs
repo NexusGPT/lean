@@ -1171,6 +1171,7 @@ export const MECHANISMS = {
   'import-bind-shadow': 'exec/import-bind.mjs freeSame: a moved declaration that declares inside a name its module also binds is compared as if the inner name were not there, as before (m-hard-ask, design/import-bind.md; pair moved_fn_free_shadow)',
   'budget-skips-floor': 'exec/run.mjs (the PASS-bounded words): a unit whose inputs compared after the budget skips are under COMPARED_FLOOR of the inputs drawn is PASS-bounded, as before the floor (m-hard-ask, design/budget-input.md; pairs budget_stop_awaits, budget_stop_awaits_floor)',
   'deleted-place': 'exec/search.mjs changedLines (withPlaces): a side that lost lines has no gap, so a try whose catch lost or gained a statement on one side only is no catch start, a branch arm that lost one is no target (lane m-catch-deleted-change, design/deleted-place.md; tests/deleted-place.mjs, pair deleted_place)',
+  'replay-nonrepeat-detail': 'omit the observations and comparison route when a recorded difference fails to repeat',
   'timeout-detail': 'omit the trigger, clock limit, load factor and execution phase of a side timeout',
   'written-score': 'omit the written text run and catch counts and its evaluation words',
   'aim-floor': 'leave the completing floor to ordinary draws; no aimed input search',

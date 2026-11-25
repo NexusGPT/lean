@@ -7,6 +7,7 @@
   "runtime/separating-examples": 1,
   "runtime/written-score": 1,
   "runtime/timeout-detail": 1,
+  "runtime/replay-nonrepeat-detail": 1,
   "runtime/aim-floor": 1,
   "conformance/model numbers,clock_read": 1.06,
   "runtime/self-pair numbers,clock_read": 1.6,
