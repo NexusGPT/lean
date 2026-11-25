@@ -3738,9 +3738,9 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
            ts.isObjectLiteralExpression(arg.parent.parent)) arg = arg.parent.parent;
     const call = arg.parent;
     if (!ts.isCallExpression(call) || !call.arguments.includes(arg) || !ts.isIdentifier(call.expression)) return null;
-    const declaration = call.parent;
-    if (!ts.isVariableDeclaration(declaration) || declaration.initializer !== call ||
-        !ts.isVariableStatement(declaration.parent.parent) || !ts.isSourceFile(declaration.parent.parent.parent)) return null;
+    const bindingDeclaration = call.parent;
+    if (!ts.isVariableDeclaration(bindingDeclaration) || bindingDeclaration.initializer !== call ||
+        !ts.isVariableStatement(bindingDeclaration.parent.parent) || !ts.isSourceFile(bindingDeclaration.parent.parent.parent)) return null;
     const binding = checker.getSymbolAtLocation(call.expression)?.declarations?.find(ts.isImportSpecifier);
     if (!binding) return null;
     const spec = binding.parent.parent.parent.moduleSpecifier.text;
