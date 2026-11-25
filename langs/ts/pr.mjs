@@ -46,6 +46,7 @@ import { createRequire as createRequireForReal } from 'node:module';
 // runner cannot call, a handed-out function with no path, a world call no stub answers, the budget) does not qualify, nor
 // one whose named packages none resolves from the unit's file (the install lacks them: a second attempt reads them as
 // fakes again), asked once per package and folder
+import { matchesLoadRequest } from './exec/load-time-world.mjs';
 import { handOver, BUILT_WAIT_SECONDS } from './exec/built-handover.mjs'; // (lane m-world-restate-built) the checker's built output, handed to the second attempt
 import { workspacePaths as realWorkspacePaths } from './common.mjs';
 // (lane m-world-restate-built) set by the worker when the checker hands its built output (--built-candidate): the resolve
@@ -105,9 +106,9 @@ export function realDecidesMore(first, second, reasons) {
     const proposal = realProposed(second);
     const request = first.records?.find(r => r.kind === 'new:load-request')?.bindings;
     return !!request?.length && proposal?.mutants?.confirmed > 0 && proposal.check?.selected > 0 &&
-      proposal.check.selected === proposal.check.passed && request.every(binding => proposal.loadWorld?.some(site =>
-        site.binding === binding.binding && site.module === binding.module && site.member === binding.member &&
-        site.operation === binding.operation));
+      proposal.check.selected === proposal.check.passed && !proposal.check.world && !proposal.check.unsettled &&
+      !proposal.check.notModelled && Array.isArray(proposal.loadWorld) &&
+      request.every(binding => proposal.loadWorld.some(site => matchesLoadRequest(binding, site)));
   }
   if (!second) return false;
   const a = realProposed(first), b = realProposed(second);
