@@ -1,0 +1,1 @@
+{"prOnly":true,"pr":{"link":{"node_modules":"LEAN_COMPONENT_MODULES"},"rows":[{"file":"Card.svelte","unit":"(module)","records":[{"kind":"new:proposed-test","textLacks":["environment node"],"textHas":["Card.svelte"]}]}]}}

@@ -769,7 +769,7 @@ const readings = new Map(); // package dir + runner + named config -> reading
 // repository file's, found by that name, and the config's per-file rule is the one for that name's path
 const repositoryNames = new Map();
 export function readsAs(file, name) { if (file && name) repositoryNames.set(path.resolve(file), path.resolve(name)); }
-export function environmentOf(file, { named = null, text: ownText = null, as: sideName = null } = {}) {
+export function environmentOf(file, { named = null, text: ownText = null, as: sideName = null, serverRender = true } = {}) {
   const abs = path.resolve(file);
   if (sideName && !broken('hs-env-kind-side-name') && path.resolve(sideName) !== abs && !repositoryNames.has(abs)) readsAs(abs, sideName); // (lane hs-env-kind) a pair side's copy goes by the pair's one name (run.mjs nameOf): its tests are the repository file's, so both sides run under one kind
   const pkg = packageOf(abs);
@@ -784,7 +784,7 @@ export function environmentOf(file, { named = null, text: ownText = null, as: si
   // (m-hard-ask, design/component-render.md) a component's emitted module that holds its rendering (components.mjs RENDERED)
   // is tested through the compiler's server entry in a file pinned to node: lean reads it under node too.
   // LEAN_BREAK=component-render: the package's kind, as before
-  if (!broken('component-render') && /\.[cm]?js$/.test(abs)) { let t = ownText; if (t == null) { try { t = fs.readFileSync(abs, 'utf8'); } catch { t = ''; } } if (t.includes(`export function ${RENDERED}(`)) return as('node', `a component tested through its server render entry, in a file pinned to node`); }
+  if (serverRender && !broken('component-render') && /\.[cm]?js$/.test(abs)) { let t = ownText; if (t == null) { try { t = fs.readFileSync(abs, 'utf8'); } catch { t = ''; } } if (t.includes(`export function ${RENDERED}(`)) return as('node', `a component tested through its server render entry, in a file pinned to node`); }
   const moduleKind = perFile ? testsKind(abs, base) : null;
   if (moduleKind) return as(moduleKind.kind, moduleKind.from);
   const loadedKind = perFile ? importersKind(abs, base, pkg.dir, ownText) : null;
@@ -1442,7 +1442,18 @@ export function wholeNames(file, runner) {
   let sel = null; try { sel = testSelection(file); } catch { sel = null; }
   let named = 0, bare = 0;
   const examples = sel && !sel.unread && typeof sel.nearest === 'function' ? sel.nearest(file).slice(0, OWN_TESTS_READ).map((x) => x.example) : [];
-  for (const t of examples) for (const m of (text(t) ?? '').matchAll(OWN_RELATIVE)) { const at = path.resolve(path.dirname(t), m[2]); if (isFile(at)) named++; else if (withExt(at)) bare++; }
+  for (const t of examples) {
+    const source = text(t) ?? '';
+    // Explicit type-only declarations disappear before the native resolver sees the test.
+    const erased = broken('native-runtime-imports') ? [] : ts.createSourceFile(t, source, ts.ScriptTarget.Latest).statements
+      .filter((st) => (ts.isImportDeclaration(st) && st.importClause?.isTypeOnly) || (ts.isExportDeclaration(st) && st.isTypeOnly));
+    for (const m of source.matchAll(OWN_RELATIVE)) {
+      const atName = m.index + m[0].lastIndexOf(m[2]);
+      if (erased.some((st) => st.pos <= atName && atName < st.end)) continue;
+      const at = path.resolve(path.dirname(t), m[2]);
+      if (isFile(at)) named++; else if (withExt(at)) bare++;
+    }
+  }
   const whole = !(bare > named);
   wholeAt.set(key, whole); return whole;
 }

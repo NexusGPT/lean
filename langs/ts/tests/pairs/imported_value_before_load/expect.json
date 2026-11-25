@@ -1,0 +1,31 @@
+{
+  "candidateOnly": [
+    {
+      "file": "candidate.ts",
+      "unit": "Box.matches",
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "text": "await import('./candidate')",
+          "check": {
+            "passed": 1,
+            "failed": 0
+          },
+          "mutants": {
+            "confirmed": 1
+          },
+          "world": {
+            "linkedReferences": [
+              {
+                "spec": "adapter",
+                "name": "seed",
+                "identity": "module:adapter.seed"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

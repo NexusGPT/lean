@@ -316,9 +316,9 @@ export const moduleMocks = (runner, run) => runner === 'node:test' && !broken('h
 // kind in its own docblock, so the repository's runner runs it as lean did. A kind no docblock names (vitest's browser
 // mode, a custom environment) is never written. LEAN_BREAK=hs-test-environment-header: no docblock, as before
 const DOCBLOCK_KINDS = new Set(['node', 'jsdom', 'happy-dom', 'edge-runtime']);
-function environmentHeader(candidate, testFile, dialect) {
+function environmentHeader(candidate, testFile, dialect, options) {
   if (broken('hs-test-environment-header') || (dialect !== 'vitest' && dialect !== 'jest')) return null;
-  let lean, placed; try { lean = environmentOf(candidate); placed = environmentOf(testFile, { text: '' }); } catch { return null; }
+  let lean, placed; try { lean = environmentOf(candidate, options); placed = environmentOf(testFile, { text: '' }); } catch { return null; }
   if (!lean || lean.runner !== dialect || lean.kind === placed?.kind || !DOCBLOCK_KINDS.has(lean.kind)) return null;
   return { kind: lean.kind, from: lean.kindFrom, line: `/**\n * @${dialect}-environment ${lean.kind}\n */` };
 }
@@ -481,9 +481,9 @@ export function moduleLoadWorld(candidate) {
 // binding a scope of the file declares is none. LEAN_BREAK=global-object-names: no name stated, as before
 export const GLOBAL_OBJECT_NAMES = new Set(['window', 'self']);
 const globalObjectSeen = new Map();
-export function globalObjectLoads(candidate, testFile, dialect) {
+export function globalObjectLoads(candidate, testFile, dialect, environmentOptions) {
   if (broken('global-object-names') || !runnerRow(dialect)?.globalObjectNames) return [];
-  let kind = null; try { kind = environmentHeader(candidate, testFile, dialect)?.kind ?? environmentOf(testFile, { text: '' })?.kind ?? null; } catch { kind = null; }
+  let kind = null; try { kind = environmentHeader(candidate, testFile, dialect, environmentOptions)?.kind ?? environmentOf(testFile, { text: '' })?.kind ?? null; } catch { kind = null; }
   if (kind !== 'node') return [];
   const abs = path.resolve(candidate);
   if (globalObjectSeen.has(abs)) return globalObjectSeen.get(abs);
@@ -654,7 +654,9 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   if (!runnerRow(dialect)?.mockApi && runnerRow(dialect)?.freshProcess && !broken('module-fresh-process')) return moduleFreshText({ candidate, sourceName, keys, place, dialect, dir, run, runner, coerced, runHeld, cover });
   if (!runnerRow(dialect)?.mockApi) return cover(`no test of the module: its runner ${dialect} is not one the module test is written for (${[...runnersWith('mockApi'), ...(broken('module-fresh-process') ? [] : runnersWith('freshProcess'))].map(([n]) => n).join(', ')})`);
   const base = path.basename(sourceName ?? candidate, path.extname(candidate));
-  const header = environmentHeader(candidate, place.file, dialect);
+  // The module case inspects exports. Only a case that calls the public server renderer requires its compilation mode.
+  const environment = !broken('component-load-context') ? { serverRender: false } : undefined;
+  const header = environmentHeader(candidate, place.file, dialect, environment);
   const title = `evaluates and exports ${keys.length > 6 ? `${keys.slice(0, 6).join(', ')} and ${keys.length - 6} more` : keys.join(', ')}`;
   const assert = `    expect(Object.keys(m)).toEqual(expect.arrayContaining(${JSON.stringify(keys)}));`;
   // (lane hs-new-code-decide, design/hs-new-code-decide.md) jest: the module imported as lean's every other jest test
@@ -666,7 +668,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   // (lane hs-newunit-world, design/hs-newunit-world.md) what the load holds of the world, stated before the module evaluates:
   // its held globals (loadPreamble), a mock of each package the install lacks (handleStub; jest's virtual module)
   const typed = /\.[cm]?tsx?$/.test(place.file), world = moduleLoadWorld(candidate), D = dialect === 'jest' ? 'jest' : 'vi';
-  world.globals = [...world.globals, ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !world.globals.includes(n))]; // (lane q-runner, design/global-object-names.md)
+  world.globals = [...world.globals, ...globalObjectLoads(candidate, place.file, dialect, environment).filter((n) => !world.globals.includes(n))]; // (lane q-runner, design/global-object-names.md)
   const lacksLoad = new Map(world.lacking); // (m-hard-ask) the modules whose load fails in the runner (the install lacks them, or their own load does)
   for (const [spec, names] of world.held) if (!world.lacking.has(spec)) world.lacking.set(spec, names); // (lane q-runner, design/held-undeclared.md)
   if (Array.isArray(runHeld) && !broken('run-held-standins')) world.lacking = runHeldWorld(runHeld, world.lacking, candidate); // (lane m-tail-proof) the run's held set
@@ -1355,6 +1357,23 @@ export function loadsOf(c, dialect, mocks = false) { // `mocks` (lane hs-runner-
   if (plain && c.load?.globals?.length) return null; // (lane p-load-world, design/held-global-loads.md) a held global's requests at load are the preamble's handle's, which node:test and mocha do not write
   if (plain && c.load?.answers?.some((a) => a.kind === 'clock')) return null; // (lane p-load-world, design/load-clock.md) the clock at load is restated by vitest's and jest's fake Date only
   const specs = new Set();
+  if ([...g.load.notes.keys()].some((entry) => entry.startsWith('host argument '))) {
+    const call = c.importCall;
+    if (!call || plain || !runnerRow(dialect)?.mockApi || c.world.answers.length || c.world.trace.length ||
+        c.load?.closed?.length || c.load?.answers?.length || c.load?.globals?.length || c.load?.coerced?.length ||
+        !Object.hasOwn(c.outcome, 'returned') || holdsWorld(c.outcome.returned) || c.drives?.length) return null;
+    if ([...g.load.notes].some(([entry, dependencies]) => !dependencies?.length ||
+        dependencies.some((dep) => dep !== call.spec) ||
+        !['host argument ', 'a package binding ', 'a module binding the call reads was set at load'].some((prefix) => entry.startsWith(prefix)))) return null;
+  }
+  if ([...g.load.notes.keys()].some((e) => e.startsWith('host identity '))) {
+    if (!c.importValues?.length || !runnerRow(dialect)?.mockApi || plain || c.world.answers.length || c.world.trace.length ||
+        c.load || !Object.hasOwn(c.outcome, 'returned') || holdsWorld(c.outcome.returned) || c.drives?.length) return null;
+    // The factory below models only the distinct references actually bound at link. All other
+    // loads and world requests must have their own complete evidence before they can be restated.
+    if ([...g.load.notes].some(([entry, specs]) => !entry.startsWith('host identity ') &&
+        !(entry.startsWith('a package binding ') && specs?.length && specs.every((spec) => c.importValues.some((v) => v.spec === spec))))) return null;
+  }
   for (const [e, s] of g.load.notes) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(e); if (m && stubbedByName(m[1])) continue; if (!s && !neverRan(c, g.load, e)) return null; if (!s) { const bs = g.load.bindsOf?.get(e); if (bs?.length) { if (!Object.hasOwn(c, 'unreadBindings')) Object.defineProperty(c, 'unreadBindings', { value: [], enumerable: false }); for (const b of bs) c.unreadBindings.push({ entry: e.slice(0, 200), ...b, ran: 0 }); } continue; } /* (lane m-speed, design/load-binding-readers.md) a walk read whole: an entry at a read-only load-time declaration none of whose readers the case ran, named on the case */ if (g.load.ranOnly?.has(e) && (!c.dynamicImports || c.dynamicImports.load || c.dynamicImports.call)) return null; /* (lane hs-newunit-world3) a computed import of the reach: answered only where no dynamic import ran (new-unit.mjs unitWalk ranOnly) */ if (plain && m && LOADER_PLACE.has(m[1])) return null; /* (lane hs-newcode-load) a file's own place, which node:test's and mocha's ES modules do not name */ for (const x of s) if (!ofRunner(`module:${x}`, c.runner)) specs.add(x); } // every entry of the reach, the shown three and the rest (new-unit.mjs unitWorld); (lane w9cs3) a runner's own module is the runner's, never a stub
   // a package's member the call read and lean answered with a handle (an enum's member, a class read as a value): the
   // package is stubbed at load too, and the stub's handle answers the read
@@ -1824,6 +1843,25 @@ export function inputArgs(args, handles) {
 const TIMER_APIS = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'];
 const fakeTimerLines = (D, typed) => [D === 'jest' ? "jest.useFakeTimers({ doNotFake: ['Date', 'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback'] });" : `vi.useFakeTimers({ toFake: [${TIMER_APIS.map((x) => `'${x}'`).join(', ')}] });`,
   `${D}.spyOn(AbortSignal, 'timeout').mockImplementation((ms${typed ? ': number' : ''}) => { const c = new AbortController(); setTimeout(() => c.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), ms); return c.signal; });`];
+// Expressions that recognize the observed argument without consulting the unit.
+// A named host reference is compared by identity. Record fields must be own
+// data properties of the observed shape; an accessor is never evaluated.
+function loadArgumentGuard(args, hosts) {
+  const checks = [`args.length === ${args.length}`];
+  const read = (value, steps, expr) => {
+    const host = hosts.find((leaf) => JSON.stringify(leaf.steps) === JSON.stringify(steps));
+    if (host) { checks.push(`${expr} === ${host.host}`); return; }
+    if (value === null || typeof value !== 'object') { checks.push(`Object.is(${expr}, ${JSON.stringify(value)})`); return; }
+    checks.push(`${expr} !== null`, `typeof ${expr} === 'object'`, `isRecord(${expr})`, `Reflect.ownKeys(${expr}).length === ${Object.keys(value).length}`);
+    for (const [key, v] of Object.entries(value)) {
+      const descriptor = `Object.getOwnPropertyDescriptor(${expr}, ${JSON.stringify(key)})`;
+      checks.push(`Object.hasOwn(${descriptor} ?? {}, 'value')`);
+      read(v, [...steps, key], `${descriptor}?.value`);
+    }
+  };
+  args.forEach((v, i) => read(v, [i], `args[${i}]`));
+  return checks.join(' && ');
+}
 export function stubsOf(kept, dialect, imported = new Map(), { typed = false, links = new Map(), mocks = false, loadWorld = null, fresh = false, envDraws = null } = {}) { // `fresh` (design/fresh-load-made.md): each case loads the unit afresh (testText); `loadWorld` (lane hs-newunit-world): the load's held globals and the packages the install lacks
   const out = { imports: [], hoisted: [], hooks: [], cases: new Map(), stubs: 0, surfaces: new Set(), typed, reloads: [] };
   if (broken('new-test-stubs')) { for (const c of kept) out.cases.set(c, { before: [], targets: [], restore: [] }); return out; }
@@ -1848,6 +1886,49 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     const usesAlias = modules.has(spec) || atLoad.length > 0 || kept.some((c) => [...(c.bound?.values() ?? [])].some((b) => b.spec === spec));
     if (usesAlias && !M) out.imports.push(`import * as ${aliasOf(spec)} from ${JSON.stringify(spec)};`);
     const again = fresh && !M && atLoad.length > 0 && !broken('fresh-load-made'); // (design/fresh-load-made.md)
+    if (kept.some((c) => c.importCall)) {
+      const call = kept[0].importCall;
+      if (!call || spec !== call.spec || usesAlias || called.size || atLoad.length ||
+          [...named].some((n) => n !== call.name) || kept.some((c) => JSON.stringify(c.importCall) !== JSON.stringify(call)))
+        throw new Error('no common recorded load call for these cases');
+      const member = `${aliasOf(spec)}[${JSON.stringify(call.name)}]`;
+      const ref = typed ? `(${member} as any)` : member;
+      const guard = loadArgumentGuard(call.args, call.hosts);
+      out.imports.push(`import * as ${aliasOf(spec)} from ${JSON.stringify(spec)};`);
+      out.hoisted.push(`${D}.mock(${JSON.stringify(spec)}, () => ({ [${JSON.stringify(call.name)}]: ${D}.fn() })${mockRow(D)?.virtualMocks && lackingSet.has(spec) ? ', { virtual: true }' : ''});`);
+      const record = call.args.some((v) => v && typeof v === 'object') ? [
+        `  const isRecord = (value${typed ? ': object' : ''}) => {`,
+        '    const proto = Object.getPrototypeOf(value);',
+        "    const ctor = proto && Object.getOwnPropertyDescriptor(proto, 'constructor')?.value;",
+        "    return typeof ctor === 'function' && ctor.prototype === proto && Object.getPrototypeOf(proto) === null",
+        '      && Function.prototype.toString.call(ctor) === Function.prototype.toString.call(Object);',
+        '  };',
+      ] : [];
+      out.beforeImport = [`${ref}.mockClear();`, [
+        `${ref}.mockImplementation((...args${typed ? ': any[]' : ''}) => {`,
+        ...record,
+        `  if (!(${guard})) throw Error('unexpected import arguments');`,
+        "  const unobserved = () => { throw Error('unobserved import operation'); };",
+        '  const traps = new Proxy({}, { get: (_, trap) => trap === "getPrototypeOf" ? Reflect.getPrototypeOf : unobserved });',
+        '  return new Proxy(unobserved.bind(null), traps);',
+        '});',
+      ].join('\n')];
+      out.importCount = `expect(${ref}).toHaveBeenCalledTimes(1);`;
+      out.surfaces.add(`load:${spec}`); out.stubs++; modules.delete(spec);
+      continue;
+    }
+    if (kept.some((c) => c.importValues)) {
+      const reads = kept[0].importValues?.filter((v) => v.spec === spec);
+      if (!reads?.length || usesAlias || atLoad.length || called.size || [...named].some((n) => !reads.some((v) => v.name === n)) ||
+          kept.some((c) => JSON.stringify(c.importValues?.filter((v) => v.spec === spec)) !== JSON.stringify(reads)))
+        throw new Error('no common recorded import identity for these calls');
+      const ids = [...new Set(reads.map((v) => v.identity))];
+      const defs = ids.map((_, i) => `const v${i} = new Proxy(unobserved.bind(null), new Proxy({}, { get: () => unobserved }));`).join(' ');
+      const exports = reads.map((v) => `[${JSON.stringify(v.name)}]: v${ids.indexOf(v.identity)}`).join(', ');
+      out.hoisted.push(`${D}.mock(${JSON.stringify(spec)}, () => { const unobserved = () => { throw Error('unobserved import operation'); }; ${defs} return { ${exports} }; }${mockRow(D)?.virtualMocks && lackingSet.has(spec) ? ', { virtual: true }' : ''});`);
+      out.surfaces.add(`load:${spec}`); out.stubs++; modules.delete(spec);
+      continue;
+    }
     out.hoisted.push(handleStub(spec, named, called, D, typed, M, atLoad, lackingSet.has(spec), again, kept.find((c) => c.load?.coerced?.length)?.load.coerced ?? [])); // (lane m-tail-proof, design/load-coercions.md) the first case whose load coerced
     if (again) for (const x of [...new Set(atLoad.map((y) => y.member))].sort()) out.reloads.push(typed ? `(${aliasOf(spec)}.${x} as any)` : `${aliasOf(spec)}.${x}`); // the load-made answers started again before each case's load
     if (!M && !broken('hs-load-closers-2-load-made') && kept.some((c) => (c.load?.made ?? []).some((x) => x.spec === spec && (called.has(x.member) || atLoad.some((y) => y.member === x.member))))) out.loadCalls = true; // (lane hs-load-closers-2) a member the load called is one a case asserts: the load's calls are no request of the case
@@ -1937,6 +2018,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
   for (const c of kept) {
     const before = [], targets = [], restore = [], groups = new Map(), receiver = []; // (lane w9eq) `receiver`: lines once the receiver is built
     if (out.loadCalls && !plain) before.push(`${D}.clearAllMocks();`); // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) the records of the load's calls cleared, the answers kept
+    if (out.importCount) { before.push(out.importCount); restore.push(out.importCount); }
     const restated = inputsOf(c, plain ? null : D, before, targets, out, typed);
     // (lane w9ec) a request handed a handle the literal holds (an element the unit passes on) is asserted with that expression
     const asked = !restated.size || broken('w9ec-list-literal') ? c.worldAnswers ?? [] : (c.worldAnswers ?? []).map((a) => (a.kind === 'input' ? a : { ...a, args: (a.args ?? []).map((x) => swapIn(x, restated)) }));
@@ -2240,7 +2322,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   if (required && !stubs.requiredLine) { stubs.hoisted.push(jestRequire(vias, importFrom)); stubs.requiredLine = true; } // (lane hs-newunit-world)
   const perCase = fresh && !script; // (lane hs-call-time-load) each case its own load
   const first = lazy ? (perCase ? 'beforeEach' : dialect === 'node:test' || dialect === 'mocha' ? 'before' : 'beforeAll') : null;
-  const reset = perCase ? [`${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`, ...(stubs.reloads ?? []).map((x) => `${x}.leanLoad();`)] : []; // (design/fresh-load-made.md) each load-made mock's order started again
+  const reset = perCase ? [`${dialect === 'jest' ? 'jest' : 'vi'}.resetModules();`, ...(stubs.beforeImport ?? []), ...(stubs.reloads ?? []).map((x) => `${x}.leanLoad();`)] : []; // (design/fresh-load-made.md) each load-made mock's order started again
   const top = first && dialect !== 'mocha' ? head.replace(/ \} from '(vitest|@jest\/globals|node:test)';/, `, ${first} } from '$1';`) : head; // mocha's hooks are its globals
   // (lane hs-runner-manifest) under node:test's module mocks every import but the runner's own runs after the mocks, dynamically
   const after = stubs?.mocks ? [...(stubs?.imports ?? []), ...imports].map(dynamicImport) : [];
@@ -3677,7 +3759,11 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     if (handles && c.receiver) c.handles = handles;
     // (lane w9cq) a reach every entry of which a stub at load answers: those packages are stubbed, and the handles they make
     // that the outcome holds are stated as the bindings that hold them (loadsOf, boundOf)
-    const loads = loadsOf(c, dialect, mocks); c.loads = loads; c.bound = boundOf(c, loads, opts.binding, dialect);
+    const loads = loadsOf(c, dialect, mocks);
+    if (!loads && (c.importValues || Object.hasOwn(c, 'importCall') ||
+        [...(c.world?.graph?.load?.notes?.keys() ?? [])].some((entry) => entry.startsWith('host argument ') || entry.startsWith('host identity '))))
+      return no('stub', 'incomplete import observations');
+    c.loads = loads; c.bound = boundOf(c, loads, opts.binding, dialect);
     // (lane m-hard-ask, design/new-unit-installed.md) an outcome value the run found identical to a binding a module of the
     // repository exports (new-unit.mjs boundOutcome) is stated by importing that binding. LEAN_BREAK=new-unit-installed: none
     if (realGraph()) for (const b of c.realBound ?? []) c.bound.set(b.key, { held: { file: b.file, name: b.name }, expr: b.name === opts.binding || RESERVED.test(b.name) ? `${b.name}_held` : b.name });
@@ -3802,7 +3888,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // (lane hs-newunit-world, design/hs-newunit-world.md) what the unit's load held of the world: the globals lean answered
   // with a handle (new-unit.mjs hostGlobal), and the packages lean linked as handles that the install lacks (lacksInstall)
   const loadWorld = { from: candidate, globals: [...(heldGlobals ?? []), ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !(heldGlobals ?? []).includes(n))] /* (lane q-runner, design/global-object-names.md) */, lacking: specifiers.filter((x) => ['package', 'undeclared', ...(broken('both-unresolved') ? [] : ['both-unresolved'])].includes(specifierKinds?.get?.(x)) && /* (lane m-hard-survivors-both-unresolved) a module neither version resolves */ ((declaredUp(packageOf(x), candidate) && lacksInstall(x, candidate)) || runnerLacks(x, candidate) || !!loadsLacking(x, candidate) || heldUndeclared(x, specifierKinds, candidate)) && /* (lane q-runner, design/held-undeclared.md) or a repository module lean's loader held as a handle */ /* (lane p-runner-fail) or one no manifest declares that nothing of the runner maps (runnerLacks); otherwise a module the loader linked (fake), never a handle's path; a package a manifest declares: an undeclared specifier is one the runner can only meet through its own config (a mapper, a setup's mock), which no lean mock overrides */ !TEST_MODULES.has(x) && !TEST_MODULES.has(packageOf(x)) && !loaderModel(x)).sort() }; // a runner's own module is the runner's, never a stub
-  const textOf = (cs, { fresh = false } = {}) => { // `fresh` (lane hs-call-time-load): each case its own load of the unit
+  const textOf = (cs, { fresh = false } = {}) => {
+    if (cs.some((c) => c.importValues || c.importCall)) fresh = true; // `fresh` (lane hs-call-time-load): each case its own load of the unit
     const callers = through && !needsExport ? [...new Map(cs.map((c) => [c.via.name, c.via])).values()] : null; // (lane w9dq) no caller when the test is the unit's own
     const links = new Map(); for (const c of cs) for (const [k, v] of c.world?.graph?.load?.links ?? []) links.set(k, new Set([...(links.get(k) ?? []), ...v]));
     const heldImports = new Map(), respec = new Map();
@@ -4139,7 +4226,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     }
     const { text, stubs, callers, location, valueKinds } = built;
     const record = withAbsent(candidate, { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, ...(broken('written-reach') ? {} : { written: writtenReach(kept, (i) => !broken('guard-targets') && changedTurn(spec, i) !== null) }), mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
-      world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
+      world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, ...(kept[0].importCall ? { loadCalls: [kept[0].importCall] } : {}), ...(kept[0].importValues ? { linkedReferences: kept[0].importValues } : {}), surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
       ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
       ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
       ...(reobserved.tried || reobserved.unverified ? { reobserved: reobservedNote() } : {}), ...(tripCount.tried ? { roundTrip: tripCount } : {}), // (lane r3-round-trip) // (lane w9eb) the cases run alone on their literal inputs, those dropped, the first difference
