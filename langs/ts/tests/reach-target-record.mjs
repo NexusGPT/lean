@@ -49,3 +49,8 @@ assert.ok(partial.reach.statements.some(e => e.inputs === 0 && e.guard.origin ==
 const moduleRow = (await inspect(false, 'pairs/module_count_branch_never')).find(r => r.unit === '(module)');
 assert.ok(moduleRow.reach.statements.length && moduleRow.reach.statements.every(e => e.kind === 'ExpressionStatement' && e.inputs === 0 && e.guard.origin === 'module state' && e.guard.neverTaken.includes('T') && e.guard.unmeasured.includes('F')));
 console.log('reach-target-record: paired throws, partial completion, module marks and unmeasured branch verified');
+
+const timedModule = enabled.find(r => r.unit === '(module)');
+assert.ok(timedModule.reach.statements.some(e => e.guard?.origin === 'world call' && e.guard.call === 'Date.now' && e.guard.neverTaken.includes('T')), 'module loop guard and its observed call');
+assert.deepEqual(decision(timedModule),decision(disabled.find(r => r.unit === '(module)')));
+console.log('reach-target-record: module timer guard has an observed call and the same decision');

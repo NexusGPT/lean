@@ -58,3 +58,8 @@ export function partial(arg: boolean) {
   }
   return value;
 }
+
+export const values: number[] = [];
+while (Date.now() < 0) {
+  values.push(2);
+}
