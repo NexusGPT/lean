@@ -1785,8 +1785,9 @@ export function sandbox(env, root) {
         const key = abs + '\0' + spec;
         const file = o.own && o.file && !virtualFiles.has(o.file) ? path.resolve(o.file) : null;
         if (ls.definitions.has(key)) {
-          if (ls.definitions.get(key) !== file) ls.definitions.set(key, null);
+          if (ls.definitions.get(key) !== file) ls.definitions = null;
         } else if (ls.definitions.size < 1024) ls.definitions.set(key, file);
+        else ls.definitions = null; // A partial graph cannot exclude a second live declaration.
       }
       if (!o.own) env.worldOpCount = (env.worldOpCount ?? 0) + 1;
       // (the lead, 23 Nov) a relative request the world answers is keyed by its resolved path from the side's own folder,

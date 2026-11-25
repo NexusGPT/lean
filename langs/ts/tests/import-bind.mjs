@@ -138,7 +138,7 @@ async function definitionPairs() {
       const library = path.join(d,'core.ts');
       fs.writeFileSync(library, declaration.startsWith('export ') ? declaration : 'export '+declaration);
       fs.writeFileSync(files[side], (local ? declaration : "import {helper} from './core';") + '\nexport function read(n:number) { return helper(n); }\n');
-      loaded[side] = new Map([[files[side]+'\0./core',library]]);
+      loaded[side] = local ? new Map() : new Map([[files[side]+'\0./core',library]]);
     }
     const row = rebindings(files.parent,files.candidate,roots,loaded).find(r=>r.name==='helper');
     check(label,row?.same===expected,JSON.stringify(row));

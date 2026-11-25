@@ -253,7 +253,7 @@ function definition(side, binding, name, loaded) {
       if ((variable?.name ?? st.name).text !== key) continue;
       if (result || st.modifiers?.some(m=>m.kind === ts.SyntaxKind.DefaultKeyword) || (exported && !st.modifiers?.some(m=>m.kind === ts.SyntaxKind.ExportKeyword))) return null;
       if (variable && literal(variable.initializer)) {
-        result = ['constant', variable.initializer.getText(sf)];
+        result = { text: variable.initializer.getText(sf), reads: [] };
         continue;
       }
       const fn = variable ? variable.initializer : st;
@@ -273,19 +273,59 @@ function definition(side, binding, name, loaded) {
       }
       walk(fn.body);
       if (!ok) return null;
-      // Preserve literal contents, including whitespace within a string.
-      result = [variable ? 'arrow' : 'function', declPrinter.printNode(ts.EmitHint.Unspecified, fn, sf).replace(/^export\s+/, '')];
+      // Print the declaration too: a const arrow gets its observable name from it.
+      const text = declPrinter.printNode(ts.EmitHint.Unspecified, st, sf).replace(/^export\s+/, '');
+      result = { text, file, key, reads: [] };
       for (const n of free) {
         const dep = lookup(file,n,false,depth+1);
         if (!dep) return null;
-        result.push([n,dep]);
+        result.reads.push([n, dep]);
       }
     }
     return result;
   }
-  return binding.by === 'local' ? lookup(side.file,name,false,0) : lookup(edge(side.file,binding.spec),binding.imported,true,0);
+  const value = binding.by === 'local' ? lookup(side.file,name,false,0) : lookup(edge(side.file,binding.spec),binding.imported,true,0);
+  if (!value) return null;
+  const outgoing = new Map();
+  for (const [request, target] of loaded ?? []) {
+    if (!target) continue;
+    const from = request.slice(0, request.indexOf('\0'));
+    if (!outgoing.has(from)) outgoing.set(from, []);
+    outgoing.get(from).push(target);
+  }
+  const live = new Set([side.file]);
+  for (const file of live) {
+    for (const target of outgoing.get(file) ?? []) live.add(target);
+  }
+  function stillDeclared(file, key) {
+    if (!live.has(file)) return false;
+    const sf = read(file);
+    return !sf || !!declStatement(sf, key, null);
+  }
+  return { value, stillDeclared };
 }
 
+// Two same-text functions can be distinct objects. Preserve the aliasing of the
+// captured functions, and distinguish a relocation from two live declarations.
+function sameDefinitions(parent, candidate, roots) {
+  if (!parent || !candidate) return false;
+  const forward = new Map(), reverse = new Map();
+  function match(a, b) {
+    if (a.text !== b.text || a.reads.length !== b.reads.length) return false;
+    if (a.file || b.file) {
+      if (!a.file || !b.file || a.key !== b.key) return false;
+      const left = a.file + '\0' + a.key, right = b.file + '\0' + b.key;
+      if ((forward.has(left) && forward.get(left) !== right) || (reverse.has(right) && reverse.get(right) !== left)) return false;
+      forward.set(left, right);
+      reverse.set(right, left);
+      const oldPath = path.relative(roots.parent, a.file), newPath = path.relative(roots.candidate, b.file);
+      if (oldPath !== newPath && (parent.stillDeclared(path.resolve(roots.parent, newPath), b.key) ||
+          candidate.stillDeclared(path.resolve(roots.candidate, oldPath), a.key))) return false;
+    }
+    return a.reads.every(([name, dep], i) => name === b.reads[i][0] && match(dep, b.reads[i][1]));
+  }
+  return match(parent.value, candidate.value);
+}
 
 export function rebindings(parent, candidate, roots, loaded = {}) {
   typeOnlyOut = !broken('import-bind-type-only');
@@ -311,7 +351,7 @@ export function rebindings(parent, candidate, roots, loaded = {}) {
     else if (!broken('import-bind-moved') && pb?.by === 'import' && cb?.by === 'local' && pb.spec) ({ same, why } = movedText(C.sf, name, parent, pb.spec, pb.imported)); // (m-hard-ask) moved into the file
     if (!same && !broken('bound-definition') && pb && cb && !broken('import-bind-moved')) {
       const a = definition(P,pb,name,loaded.parent), b = definition(C,cb,name,loaded.candidate);
-      if (a && b && JSON.stringify(a) === JSON.stringify(b)) {
+      if (sameDefinitions(a, b, roots)) {
         same = true;
         definitionCompared = true;
         why = 'the loaded named exports resolve to equal definitions and equal free bindings';
