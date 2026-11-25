@@ -557,6 +557,7 @@ let newProbes = null;
 // a file given by its text, under a path that holds no file: a proposed test (new-test.mjs), compiled as a module beside the unit
 const virtualFiles = new Map();
 export const setVirtual = (abs, text) => { virtualFiles.set(path.resolve(abs), text); };
+export const sourceText = (abs) => virtualFiles.get(path.resolve(abs)) ?? fs.readFileSync(abs, 'utf8');
 export const hasVirtual = (abs) => virtualFiles.has(path.resolve(abs)); // (m-reach, node-import-form) new-tests.mjs unwrittenSpec
 // (lane hs-new-code, design/hs-new-code.md) the PR's own test files lean ran for the unit, each with its tests that named the
 // unit, those that completed a statement of the unit (reached it, under lean's model) and those that passed there: DA
@@ -1163,7 +1164,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     const sourceKey = plainEmit ? `plain:${abs}` : abs; // (lane r3-round-trip) the plain emit is cached apart from the marked one
     let compiled = sources.get(sourceKey);
     if (!compiled) {
-      const src = asRunnerReads(flowStripped(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs), abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs); (lane w9ea) a Flow file's annotations TypeScript rejects are blanked (exec/flow-syntax.mjs)
+      const src = asRunnerReads(flowStripped(sourceText(abs), abs), abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs); (lane w9ea) a Flow file's annotations TypeScript rejects are blanked (exec/flow-syntax.mjs)
       compiled = compileText(abs, src, options, virtualFiles.has(abs) || broken('compiled-graph') ? null : graphLookup);
       sources.set(sourceKey, compiled);
     }

@@ -25,7 +25,7 @@ import { HANDED_CALL } from './spec.mjs';
 import { pickUnit, observe, treeOf, registerSide } from './run.mjs'; // (lane w9g11) registerSide: a mutant's or a sibling's copy stands for the candidate
 import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
-import { setVirtual, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
+import { setVirtual, sourceText, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
 import { ts, loadProgramOptions, pathsKeyMatches } from '../common.mjs';
 import { jestModuleKind, jestTestForm, testSelection, launcherOf, wholeNames, nodeTypeRefusal } from './environment.mjs'; import { runnerRow, runnersWith, mockRow } from './runner-table.mjs'; // (m-hard-ask, design/jest-module-kind.md); (lane m-reach) the runner dialect table
 import { CLOCK_EPOCH } from './record.mjs';
@@ -3009,10 +3009,22 @@ export function applyExport(source, edits) {
   return lines.join('\n');
 }
 // a virtual sibling of the candidate holding the export edits, for lean's runner model (new-tests.mjs runTests)
-function exportedSibling(candidate, unit, edits) {
-  const abs = path.resolve(candidate), ext = path.extname(abs) || '.ts';
-  const virtual = path.join(path.dirname(abs), `.lean_export_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}${ext}`);
-  setVirtual(virtual, applyExport(fs.readFileSync(abs, 'utf8'), edits)); registerSide(virtual, abs); // (lane w9g11) the sibling stands for the candidate within its own graph
+function exportedSibling(candidate, proposal, against) {
+  const abs = path.resolve(against ?? candidate), ext = path.extname(abs) || '.ts';
+  const source = sourceText(abs);
+  let edits = proposal.edits;
+  if (against) {
+    // A mutation can change the body on the declaration's own line. Locate the
+    // same export insertion in that text, preserving every byte of the mutation.
+    const sf = ts.createSourceFile(abs, source, ts.ScriptTarget.Latest, true);
+    edits = exportEdits({ sf }, candidate, proposal.name);
+    if (edits.length !== proposal.edits.length || edits.some((e, i) =>
+      e.line !== proposal.edits[i].line || e.column !== proposal.edits[i].column || e.insert !== proposal.edits[i].insert))
+      throw new Error('the planted change does not retain the proposed export position');
+  }
+  const virtual = path.join(path.dirname(abs), `.lean_export_${process.pid}_${path.basename(abs, ext)}_${proposal.name}${ext}`);
+  setVirtual(virtual, applyExport(source, edits));
+  registerSide(virtual, candidate);
   return virtual;
 }
 
@@ -3925,7 +3937,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     readsAs(virtual, place.file); // (lane hs-test-environment) the copy runs under the environment of the test's place
     // (lane w9dq) the test imports the unit under the export the proposal adds: the self-check runs against a virtual sibling
     // of the candidate holding that edit (its own imports resolve from the same folder, as a mutant's do)
-    const checked = against ?? (needsExport ? exportedSibling(candidate, unit, needsExport.edits) : candidate);
+    const checked = needsExport && (!against || !broken('written-mutant-export'))
+      ? exportedSibling(candidate, needsExport, against) : (against ?? candidate);
     let textAt = text.replaceAll(`'${place.importFrom}'`, `'./${path.basename(checked, (scripted || !broken('w9dn-js-import') || /^\.[cm]?tsx?$/.test(path.extname(place.importFrom))) && path.extname(place.importFrom) ? '' : path.extname(candidate))}'`);
     for (const [at, here] of respec) textAt = textAt.replaceAll(`'${at}'`, `'${here}'`); // (lane w9cq) a bound binding's module, from the unit's folder
     const s = { files: 0, selected: 0, passed: 0, failed: 0, world: 0, notModelled: 0, unsettled: 0 }, bad = [], outcomes = [];
