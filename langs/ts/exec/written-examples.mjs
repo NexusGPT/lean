@@ -1,4 +1,4 @@
-import { ts } from '../common.mjs';
+import { ts, topLevelFunctions } from '../common.mjs';
 import { chainOf, rootsOf } from './hunk-proposals.mjs';
 
 export const EXTRA_EXAMPLES = 3;
@@ -36,10 +36,10 @@ export async function eachSurvivor(sites, expired, visit) {
 
 // An array shape guard names both the path and an inhabitant shape. A plan
 // only proposes a value: the normal draw must admit it and run the unit.
-export function arrayMoves(sf, name, lines) {
-  const st = sf?.statements.find(s => ts.isFunctionDeclaration(s) && s.name?.text === name);
+export function arrayMoves(sf, name, lines, args = []) {
+  const st = sf && topLevelFunctions(sf).get(name);
   if (!st?.body) return [];
-  const roots = rootsOf({fn: st, params: st.parameters, body: st.body}), moves = [];
+  const roots = rootsOf(st), moves = [];
   const visit = n => {
     const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
     if (line >= lines[0] && line <= lines[1] && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) &&
@@ -48,7 +48,15 @@ export function arrayMoves(sf, name, lines) {
       const chain = chainOf(n.arguments[0]), root = chain && roots.get(chain.root);
       if (root) {
         const [index, ...keys] = [...root, ...chain.keys];
-        if (!keys.includes('__proto__')) moves.push({ at:[index], op:'set', value:keys.reduceRight((v,k)=>({[k]:v}), [1]) });
+        if (keys.every(k => k !== '__proto__' && typeof k === 'string')) {
+          const populate = (old, depth) => {
+            if (depth === keys.length) return [1];
+            const base = literalData(old) && old && typeof old === 'object' && !Array.isArray(old) ? old : {};
+            const key = keys[depth];
+            return {...base, [key]:populate(base[key], depth + 1)};
+          };
+          moves.push({at:[index], op:'set', value:populate(args[index], 0)});
+        }
       }
     }
     if (!ts.isFunctionLike(n)) ts.forEachChild(n, visit);

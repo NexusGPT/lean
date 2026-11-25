@@ -4408,7 +4408,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
           if (!start) return;
           const recipe = { from:start.draw ?? start.i, changes:[] };
           const statement = statementOf(listed, at, mutant.lines[0]);
-          const moves = arrayMoves(reading?.sf, unit, mutant.lines);
+          const moves = arrayMoves(reading?.sf, unit, mutant.lines, start.args);
           if (statement) moves.push(...await searchOwn.changes(recipe, searchOwn.plan([statement]).literals));
           for (const move of moves.slice(0, SURVIVOR_TRIES)) {
             if (expired()) return;
