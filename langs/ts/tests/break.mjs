@@ -1182,6 +1182,7 @@ export const MECHANISMS = {
   'clock-timeline': 'separate seeded clock reads from the virtual timer cursor',
   'timeout-detail': 'omit the trigger, clock limit, load factor and execution phase of a side timeout',
   'written-score': 'omit the written text run and catch counts and its evaluation words',
+  'reach-target-record': 'omit structured reach evidence for individual target statements',
   'aim-floor': 'leave the completing floor to ordinary draws; no aimed input search',
   'completing-floor': 'reach-row.mjs reachOf/reachRule: no count of completing inputs on the row (reach.completing) and no floor: a bounded PASS stays PASS-bounded on any number of completing inputs, as before (lane m-catch-deleted-change, design/completing-floor.md; tests/completing-floor.mjs, pair completing_floor)',
   'same-keys': 'reach-row.mjs sameKeys and exec/run.mjs (the held draws-only and draws-cut records): a bounded PASS names no clock-cut counts and no K where none was kept (a module unit has no K, a draws-only row only the kill), as before (lane m-catch-deleted-change, design/same-keys.md; tests/same-keys.mjs, pair same_keys)',

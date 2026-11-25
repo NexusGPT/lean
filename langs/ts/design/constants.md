@@ -27,3 +27,5 @@ gets a row here, naming the design note that argues for it.
 | `HISTORY_CPU_CAP` | 240 s | `exec/replay-judge.mjs` | maximum CPU seconds for one history upgrade, shared across its ordinary and moved comparisons | an item allowance times the number of draws rebuilt, capped at four default item allowances; the call deadline still stops it sooner (design/witness-replay.md) |
 
 Written example selection uses `EXTRA_EXAMPLES` and `EXAMPLE_SHARE` from `exec/written-examples.mjs` for the maximum additions per unit and the fraction of its remaining mutation budget.
+
+The reach statement record uses TARGET_LIMIT (256 per unit, both sides together) in exec/target-facts.mjs. The count and reason for omitted locations are retained.

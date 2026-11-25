@@ -39,3 +39,11 @@ run names the shut-out that held it.
   (out/rw in the lane's folder).
 
 LEAN_BREAK=reach-words: no words, and no bound.worldNot, as before.
+
+## Evidence per changed target
+
+When a comparison leaves any changed statement incomplete, reach.statements retains up to 256 targets across both sides, in probe order within each side. reach.omittedStatements counts any excess and gives its reason. The existing shorter lists still supply the public reason. Each target has side, source line, syntax kind and compared input count. Module inputs are compared loads. An unmeasured count is null.
+
+An incomplete target names its enclosing probed condition when available, the branch it needs, and which branches the compared inputs took or never took. For module loads a block without an unambiguous entry mark is explicitly unmeasured. Lexical bindings identify unit arguments, module or instance state and catch bindings. An identified world call also needs the matching call in the observations. Other reads are unknown. Conditions are limited to 80 characters, call names and stops to 120. The first throw is a class, never its message. A throw before completion can originate inside the statement.
+
+Search tries count actual directed input attempts, including resumed turns and completing-floor aims. The stop is the turn or phase stop. An ordinary undirected search can run without directing a try at that statement. Old certificates without this instrumentation can leave the target-specific answer unknown. LEAN_BREAK=reach-target-record removes this diagnostic. Public reason, coverage and verdict use the original inputs and preview.

@@ -6,6 +6,7 @@
 // complete each statement and which of them separate the records), the gap reason (one text in both paths for a
 // statement no input completes) and the summary each output carries. No answer is generated here.
 // LEAN_BREAK=behaviour-record: no record is written on either path; LEAN_BREAK=behaviour-gaps: no gap is named
+import { rememberTargets, noteTargetObservation, targetFacts, TARGET_LIMIT } from './target-facts.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts } from '../common.mjs';
@@ -23,19 +24,23 @@ const GAPS = 12; // the gaps a summary lists at most (the rest counted)
 // is the statement's `inner` line: the statement's point completing says the value was built, not that the line ran
 export function beginRecord({ unit, file, side, leanHead = 'unknown', seed = 1, tag = 'C', statements = [], branches = [], changed = null }) {
   if (!recordOn()) return null;
-  const inner = innerLines(file, statements, changed);
-  return { schema: SCHEMA, unit, file, side, leanHead, seed, tag,
+  let source;
+  const inner = innerLines(file, statements, changed, sf => { source = sf; });
+  const record = { schema: SCHEMA, unit, file, side, leanHead, seed, tag,
     statements: statements.map((r) => ({ id: `${tag}:s${r.id}`, line: r.line, endLine: r.endLine ?? r.line, text: String(r.text ?? '').split('\n')[0].slice(0, 80), inner: inner.get(r.id) ?? [] })),
     branches: branches.filter((e) => e.probe !== false).map((e) => ({ k: e.k, line: e.cond?.[0] ?? null, text: String(e.text ?? '').split('\n')[0].slice(0, 80), mode: e.mode, arms: e.arms })),
     inputs: [], stops: [] };
+  if (source && !broken('reach-target-record')) rememberTargets(record, source, statements, branches);
+  return record;
 }
 // the lines of each statement that lie in a concise arrow or function expression nested in it: code the statement builds
 // and hands on, run only when something calls it (search.mjs reachTable counts a nested *statement* apart, through blocks
 // and function bodies; an expression body has no statement, so its lines stay the holder's own)
-function innerLines(file, statements, changed) {
+function innerLines(file, statements, changed, parsed) {
   const out = new Map();
   if (!statements.length || !statements.some((r) => r.start !== undefined)) return out;
   let sf; try { sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS); } catch { return out; }
+  parsed(sf);
   const lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
   const spans = []; // every concise arrow body: its lines and the arrow's text
   const walk = (n) => { if ((ts.isArrowFunction(n) && !ts.isBlock(n.body))) spans.push({ from: lineOf(n.body.getStart(sf)), to: lineOf(n.body.end), start: n.getStart(sf), end: n.end, text: n.getText(sf).split('\n')[0].slice(0, 60) }); ts.forEachChild(n, walk); };
@@ -274,13 +279,14 @@ export function recordDraw(recs, { input, family = null, sides, oP, oC, differs 
   if (!recs) return;
   for (const [name, o] of [['parent', oP], ['candidate', oC]]) {
     const side = sides?.[name]; if (!side) continue;
+    noteTargetObservation(recs[name], side.env, o, false);
     addInput(recs[name], inputEntry(recs[name], { i: input, family, args: side.drawn ?? null, admitted: 'yes', observation: o, hits: side.env?.siteState?.hits ?? null, asked: !!(o?.trace?.length), differs: !!differs }));
   }
 }
 // the comparison: per side its statement table (an input separates when the two observations differed on it), the
 // statements the search reached that no draw completed counted as the search's, the gaps named; `unreached`: the
 // search's unreached tags after it ran (every other target it reached), `exit`: w9bd's bound.unreached.exit
-export function compareRecords(recs, { searched = null, unreached = null, exit = null } = {}) {
+export function compareRecords(recs, { searched = null, unreached = null, exit = null, reach = null } = {}) {
   if (!recs) return null;
   const extra = new Map();
   const left = new Set((unreached ?? []).filter((u) => u && u.statement !== undefined).map((u) => `${u.side}:${u.line}`)); // the search's unreached statements (run.mjs searchSummary.unreached, search.mjs describe)
@@ -292,6 +298,14 @@ export function compareRecords(recs, { searched = null, unreached = null, exit =
     gaps = [...gaps, ...sm.gaps];
   }
   const all = [...tables.parent, ...tables.candidate].map((s) => ({ side: s.side, line: s.line, endLine: s.endLine, text: s.text, ...(s.inner ? { inner: s.inner.map((x) => x.line), innerRan: s.innerRan } : {}), inputs: s.inputs.length, separating: s.separating.length, ...(s.inputs.includes('search') ? { search: true } : {}), status: s.status }));
+  if (!broken('reach-target-record') && (reach?.reached < reach?.targets || all.some(s => s.status === 'unreached' || s.status === 'built'))) {
+    const ordered = [...tables.parent, ...tables.candidate];
+    for (let i = 0; i < Math.min(TARGET_LIMIT, ordered.length); i++) {
+      const st = ordered[i], record = recs[st.side];
+      const detail = targetFacts(record, st, guardOf);
+      if (detail) all[i].target = detail;
+    }
+  }
   const p = recs.parent, drawn = p.inputs.filter(e => e.family !== 'aimed draw').length, differing = p.inputs.filter((e) => e.differs).length;
   return { schema: SCHEMA, statements: all, gaps: gaps.slice(0, GAPS), ...(gaps.length > GAPS ? { moreGaps: gaps.length - GAPS } : {}), inputs: { drawn, differing } };
 }
