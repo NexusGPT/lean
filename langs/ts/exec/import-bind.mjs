@@ -220,21 +220,6 @@ function definition(side, binding, name, loaded) {
     if (--budget < 0 || depth > FREE_DEPTH + 1 || key === 'default') return null;
     const sf = read(file);
     if (!sf) return null;
-    // A const arrow with no captured values is independent of unrelated imports.
-    // Its immutable binding also rules out later reassignment or a call at initialization.
-    const own = declStatement(sf, key, exported ? true : undefined);
-    const val = constantValue(own);
-    if (val && ts.isArrowFunction(val) && !own.modifiers?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword) &&
-        val.parameters.every(p => ts.isIdentifier(p.name) && !p.initializer && !p.modifiers)) {
-      const parameters = new Set(val.parameters.map(p => p.name.text));
-      function closed(n) {
-        if (ts.isTypeNode(n)) return true;
-        if (ts.isIdentifier(n)) return parameters.has(n.text);
-        if (ts.isFunctionLike(n) || ts.isMetaProperty(n) || n.kind === ts.SyntaxKind.ThisKeyword || n.kind === ts.SyntaxKind.ImportKeyword) return false;
-        return !ts.forEachChild(n, child => !closed(child) || undefined);
-      }
-      if (closed(val.body)) return ['closed arrow', declPrinter.printNode(ts.EmitHint.Unspecified, val, sf)];
-    }
     let result = null;
     for (const st of sf.statements) {
       if (ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isEmptyStatement(st)) continue;
@@ -261,12 +246,19 @@ function definition(side, binding, name, loaded) {
         continue;
       }
       const variable = ts.isVariableStatement(st) && (st.declarationList.flags & ts.NodeFlags.Const) && st.declarationList.declarations.length === 1 ? st.declarationList.declarations[0] : null;
-      if (variable ? !ts.isIdentifier(variable.name) || !literal(variable.initializer) : !ts.isFunctionDeclaration(st) || !st.body || !st.name) return null;
+      if (variable) {
+        if (!ts.isIdentifier(variable.name) || !variable.initializer ||
+            !(literal(variable.initializer) || ts.isArrowFunction(variable.initializer))) return null;
+      } else if (!ts.isFunctionDeclaration(st) || !st.body || !st.name) return null;
       if ((variable?.name ?? st.name).text !== key) continue;
       if (result || st.modifiers?.some(m=>m.kind === ts.SyntaxKind.DefaultKeyword) || (exported && !st.modifiers?.some(m=>m.kind === ts.SyntaxKind.ExportKeyword))) return null;
-      if (variable) { result = ['constant', variable.initializer.getText(sf)]; continue; }
+      if (variable && literal(variable.initializer)) {
+        result = ['constant', variable.initializer.getText(sf)];
+        continue;
+      }
+      const fn = variable ? variable.initializer : st;
       const params = new Set();
-      for (const p of st.parameters) {
+      for (const p of fn.parameters) {
         if (!ts.isIdentifier(p.name) || p.initializer || p.modifiers) return null;
         params.add(p.name.text);
       }
@@ -279,10 +271,10 @@ function definition(side, binding, name, loaded) {
         if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) && !params.has(node.text)) free.add(node.text);
         ts.forEachChild(node,walk);
       }
-      walk(st.body);
+      walk(fn.body);
       if (!ok) return null;
       // Preserve literal contents, including whitespace within a string.
-      result = ['function',declPrinter.printNode(ts.EmitHint.Unspecified,st,sf).replace(/^export\s+/,'')];
+      result = [variable ? 'arrow' : 'function', declPrinter.printNode(ts.EmitHint.Unspecified, fn, sf).replace(/^export\s+/, '')];
       for (const n of free) {
         const dep = lookup(file,n,false,depth+1);
         if (!dep) return null;
