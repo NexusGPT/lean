@@ -257,7 +257,7 @@ export const declarationsFirst = (ts) => (context) => {
   };
   return (sf) => ts.visitNode(sf, visit);
 };
-export function statementMarks(ts, file, sites, stateName = '__lean_site') {
+export function statementMarks(ts, file, sites, stateName = '__lean_site', callbackBodies = false) {
   return (context) => {
     const f = context.factory;
     const state = () => f.createIdentifier(stateName);
@@ -297,6 +297,7 @@ export function statementMarks(ts, file, sites, stateName = '__lean_site') {
         frame = f.createUniqueName('__lean_frame');
         const own = frame, saved = f.createUniqueName('__lean_saved'), error = f.createUniqueName('__lean_error');
         const body = node.body, end = site(body, ts.isBlock(body)), endAt = sites.length - 1;
+        if (callbackBodies) Object.defineProperty(sites[endAt], 'span', { value: { file, start: body.getStart(sf), end: body.end } });
         Object.defineProperty(sites[endAt], 'params', { value: parameterReads(ts, node, sf, siteValue) }); // which trailing parameters a caller may leave out, and where each is first read (exec/run.mjs omittedForms)
         const start = [
           declaration(saved, prop(state(), 'current')),

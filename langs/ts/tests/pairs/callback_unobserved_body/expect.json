@@ -1,0 +1,18 @@
+{
+  "candidateOnly": [
+    {
+      "file": "candidate.ts",
+      "unit": "prepare",
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:coverage",
+          "reason": "no confirmed change inside the driven closure body"
+        }
+      ],
+      "absent": [
+        "new:proposed-test"
+      ]
+    }
+  ]
+}
