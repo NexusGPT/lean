@@ -1,0 +1,1 @@
+{"candidateOnly":[{"file":"unit.ts","unit":"update","verdict":"NEW","records":[{"kind":"new:proposed-test","exportState":{"bindings":["phase"]},"mutants":{"planted":1,"killed":1,"confirmed":1}}]}]}

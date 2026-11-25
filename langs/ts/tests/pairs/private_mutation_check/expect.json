@@ -1,0 +1,60 @@
+{
+  "candidateOnly": [
+    {
+      "file": "unit.ts",
+      "unit": "flag",
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "needs": {
+            "export": {
+              "name": "flag"
+            }
+          },
+          "mutants": {
+            "confirmed": 1
+          }
+        }
+      ]
+    },
+    {
+      "file": "unit.ts",
+      "unit": "remember",
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "needs": {
+            "export": {
+              "name": "remember"
+            }
+          },
+          "mutants": {
+            "confirmed": 0,
+            "sites": [
+              {
+                "kind": "dropped-assignment",
+                "lines": [
+                  2,
+                  2
+                ],
+                "was": "state.ready = true;",
+                "confirmed": false
+              },
+              {
+                "kind": "boolean",
+                "lines": [
+                  2,
+                  2
+                ],
+                "was": "true",
+                "confirmed": false
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

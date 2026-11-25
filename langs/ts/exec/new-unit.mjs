@@ -557,6 +557,7 @@ let newProbes = null;
 // a file given by its text, under a path that holds no file: a proposed test (new-test.mjs), compiled as a module beside the unit
 const virtualFiles = new Map();
 export const setVirtual = (abs, text) => { virtualFiles.set(path.resolve(abs), text); };
+export const sourceText = (abs) => virtualFiles.get(path.resolve(abs)) ?? fs.readFileSync(abs, 'utf8');
 export const hasVirtual = (abs) => virtualFiles.has(path.resolve(abs)); // (m-reach, node-import-form) new-tests.mjs unwrittenSpec
 // (lane hs-new-code, design/hs-new-code.md) the PR's own test files lean ran for the unit, each with its tests that named the
 // unit, those that completed a statement of the unit (reached it, under lean's model) and those that passed there: DA
@@ -1163,7 +1164,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     const sourceKey = plainEmit ? `plain:${abs}` : abs; // (lane r3-round-trip) the plain emit is cached apart from the marked one
     let compiled = sources.get(sourceKey);
     if (!compiled) {
-      const src = asRunnerReads(flowStripped(virtualFiles.get(abs) ?? fs.readFileSync(abs, 'utf8'), abs), abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs); (lane w9ea) a Flow file's annotations TypeScript rejects are blanked (exec/flow-syntax.mjs)
+      const src = asRunnerReads(flowStripped(sourceText(abs), abs), abs, activeReading, virtualFiles.has(abs) ? null : env.environmentDid); // (lane w9dl) a run-as-main guard is false under the runner the environment states (exec/entry-guard.mjs); (lane w9ea) a Flow file's annotations TypeScript rejects are blanked (exec/flow-syntax.mjs)
       compiled = compileText(abs, src, options, virtualFiles.has(abs) || broken('compiled-graph') ? null : graphLookup);
       sources.set(sourceKey, compiled);
     }
@@ -1366,6 +1367,8 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
       const desc = Object.getOwnPropertyDescriptor(g, name);
       return !!desc && Object.hasOwn(desc, 'value') && desc.value === value;
     };
+    // Keep reads on the live module namespace; out.exports is its load-time snapshot.
+    out.bindingValue = (name) => mod.namespace[name];
     out.originals = [...originalFiles]; out.metUnmocked = [...metUnmocked]; // (lane m-mock-factory)
     Object.defineProperty(out, 'repoModules', { value: () => [...cache].filter(([f]) => path.resolve(f) !== path.resolve(file) && !/[\\/]node_modules[\\/]/.test(f)), enumerable: false }); // (lane m-hard-ask, design/new-unit-installed.md) boundOutcome
     Object.defineProperty(out, 'unitText', { value: () => { for (const [f, m] of cache) if (path.resolve(f) === path.resolve(file)) return m.leanJs ?? null; return null; }, enumerable: false });
@@ -1662,6 +1665,10 @@ async function runNewInner(opts) {
   // reads it beside the cases and names the statements no input completes (design/w9ct-behaviour-records.md)
   const record = beginRecord({ unit, file: abs, side: 'candidate', leanHead: opts.recordHead ?? 'unknown', seed, tag: 'C', statements: newProbes ? newProbes.entry.reach.filter((r) => newProbes.statements.includes(`C:s${r.id}`)) : [], branches: newProbes?.entry.table ?? [] });
   const stop = (extra) => { addStop(record, 'draw', extra.reason); return { ...base, verdict: 'ASK', loaded: true, faults, bound, ...extra, records: [...book.list(), coverage('draw', extra.reason)], declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}) }; };
+  const mutableExports = broken('written-argument-state') ? [] : (reading?.sf?.statements ?? [])
+    .filter((st) => ts.isVariableStatement(st) && st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
+      (st.declarationList.flags & ts.NodeFlags.Let))
+    .flatMap((st) => st.declarationList.declarations.filter((v) => ts.isIdentifier(v.name)).map((v) => v.name.text));
   stageClock.leave(); stageClock.enter('draws');
   for (let i = 0; i < n; i++) {
     const env = Environment.writer(seed, i); env.shapes = spec;
@@ -1760,7 +1767,24 @@ async function runNewInner(opts) {
     if (only) reach.standIn.inputs++; else reach.admitted++;
     // every admitted call is a case (new-test.mjs, callCase): the same record whether the unit itself or (lane w9be) an
     // exported caller of it was drawn
-    const caseOf = () => callCase({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph: reach.graphWorld });
+    const caseOf = () => {
+      const c = callCase({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph: reach.graphWorld });
+      if (c && !only && !broken('written-argument-state') && !threw && observation.raw?.returned === undefined &&
+          !world.length && !observation.drives?.length && !observation.pending?.length) {
+        const writes = changedArgumentValues(shown, observation.heap);
+        if (writes.length) c.argumentWrites = writes;
+        if (mutableExports.length && shown.every((v) => v === null || ['number', 'string', 'boolean'].includes(typeof v))) {
+          const updates = [];
+          for (const name of mutableExports) {
+            const value = loaded.bindingValue(name);
+            if ((value === null || typeof value === 'string' || typeof value === 'boolean' || (Number.isFinite(value) && !Object.is(value, -0))) &&
+                !Object.is(loaded.exports[name], value)) updates.push({ name, value });
+          }
+          if (updates.length) c.exportWrites = updates;
+        }
+      }
+      return c;
+    };
     if (world.length) {
       if (only) reach.standIn.world++; else reach.world++; for (const w of world.slice(0, 3)) reach.worldOps.set(w, (reach.worldOps.get(w) ?? 0) + 1);
       if (broken('new-test-cases')) continue;
@@ -2073,6 +2097,40 @@ function boundOutcome(env, raw, rendered) {
   }
   return realBound.length ? { returned: out, realBound } : null;
 }
+// The heap already describes the arguments after the call. Only restate trees of
+// literal data. An alias, special value, instance or truncated draw needs its own representation.
+function changedArgumentValues(before, graph) {
+  if (!graph || !before.some((v) => v && typeof v === 'object')) return [];
+  const seen = new Set();
+  const missing = Symbol();
+  const read = (value, depth) => {
+    if (value === null || typeof value === 'boolean' || typeof value === 'string' || Number.isFinite(value)) return value;
+    if (depth > 8 || !value || !Number.isInteger(value.$ref) || seen.has(value.$ref)) return missing;
+    seen.add(value.$ref);
+    const node = graph.heap[value.$ref];
+    if (!node || !['array', 'record'].includes(node.kind)) return missing;
+    if (node.kind === 'array' && Object.keys(node.edges).length !== node.edges.length) return missing;
+    const out = node.kind === 'array' ? [] : Object.create(null);
+    for (const [key, leaf] of Object.entries(node.edges)) {
+      if (key.startsWith('$') || key === '__proto__') return missing;
+      const item = read(leaf, depth + 1);
+      if (item === missing) return missing;
+      out[key] = item;
+    }
+    return out;
+  };
+  const sortedData = (value) => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
+  const writes = [];
+  for (const [index, root] of graph.roots.entries()) {
+    const after = read(root, 0);
+    if (after === missing || /"\$[a-zA-Z]|"__proto__":/.test(JSON.stringify(before[index]) ?? '')) return [];
+    if (root && typeof root === 'object' && sortedData(before[index]) !== sortedData(after))
+      writes.push({ index, after });
+  }
+  return writes;
+}
+
 function caseRecord(call) {
   const rec0 = caseRecordOf(call);
   // (lane m-hard-ask) the variables this case read unset, as the repository's test configuration leaves them (fakes/process.mjs)
@@ -3738,9 +3796,9 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
            ts.isObjectLiteralExpression(arg.parent.parent)) arg = arg.parent.parent;
     const call = arg.parent;
     if (!ts.isCallExpression(call) || !call.arguments.includes(arg) || !ts.isIdentifier(call.expression)) return null;
-    const bindingDeclaration = call.parent;
-    if (!ts.isVariableDeclaration(bindingDeclaration) || bindingDeclaration.initializer !== call ||
-        !ts.isVariableStatement(bindingDeclaration.parent.parent) || !ts.isSourceFile(bindingDeclaration.parent.parent.parent)) return null;
+    const initializerDeclaration = call.parent;
+    if (!ts.isVariableDeclaration(initializerDeclaration) || initializerDeclaration.initializer !== call ||
+        !ts.isVariableStatement(initializerDeclaration.parent.parent) || !ts.isSourceFile(initializerDeclaration.parent.parent.parent)) return null;
     const binding = checker.getSymbolAtLocation(call.expression)?.declarations?.find(ts.isImportSpecifier);
     if (!binding) return null;
     const spec = binding.parent.parent.parent.moduleSpecifier.text;
