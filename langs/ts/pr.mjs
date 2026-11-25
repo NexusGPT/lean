@@ -1356,6 +1356,8 @@ async function prReportRun(opts) {
     if (r.certificate?.lanes?.B?.bound?.quietPass && !broken('quiet-pass')) r.quietPass = r.certificate.lanes.B.bound.quietPass; // (lane m-loadfail, design/quiet-pass.md) the drawn inputs ran again with the seeded faults off: how many, why, how many completed the change
     if (reach) { r.reach = reach; if (r.certificate?.lanes?.B?.bound?.runEnds && !(reach.targets > 0 && reach.reached >= reach.targets) && !broken('run-ends')) r.runEnds = r.certificate.lanes.B.bound.runEnds; reachRule(r, { component: !!c }); } // (lane m-loadfail, design/run-ends.md) where the runs ended, beside the reach key of a row whose change was not all reached; read by no verdict // a bounded PASS that did not reach the whole change is ASK, components' rows as any
     else if (!intakeRow(r) && r.verdict === 'PASS-bounded') reachRule(r, { component: !!c }); // (lane m-reach-reach-agree) a bounded PASS with no reach record: lean asks (reach-row.mjs reachRule)
+    const common = r.certificate?.lanes?.B?.bound?.commonDomain;
+    if (common) r.commonDomain = common;
     sameKeys(r); // (design/same-keys.md) every bounded PASS says its clock cuts and its K, or why it has none
   }
   rows.refusalsFile = writeRefusals(rows, dir, { repo: path.resolve(opts.repo) });
