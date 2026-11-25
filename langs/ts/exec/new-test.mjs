@@ -316,9 +316,9 @@ export const moduleMocks = (runner, run) => runner === 'node:test' && !broken('h
 // kind in its own docblock, so the repository's runner runs it as lean did. A kind no docblock names (vitest's browser
 // mode, a custom environment) is never written. LEAN_BREAK=hs-test-environment-header: no docblock, as before
 const DOCBLOCK_KINDS = new Set(['node', 'jsdom', 'happy-dom', 'edge-runtime']);
-function environmentHeader(candidate, testFile, dialect) {
+function environmentHeader(candidate, testFile, dialect, options) {
   if (broken('hs-test-environment-header') || (dialect !== 'vitest' && dialect !== 'jest')) return null;
-  let lean, placed; try { lean = environmentOf(candidate); placed = environmentOf(testFile, { text: '' }); } catch { return null; }
+  let lean, placed; try { lean = environmentOf(candidate, options); placed = environmentOf(testFile, { text: '' }); } catch { return null; }
   if (!lean || lean.runner !== dialect || lean.kind === placed?.kind || !DOCBLOCK_KINDS.has(lean.kind)) return null;
   return { kind: lean.kind, from: lean.kindFrom, line: `/**\n * @${dialect}-environment ${lean.kind}\n */` };
 }
@@ -481,9 +481,9 @@ export function moduleLoadWorld(candidate) {
 // binding a scope of the file declares is none. LEAN_BREAK=global-object-names: no name stated, as before
 export const GLOBAL_OBJECT_NAMES = new Set(['window', 'self']);
 const globalObjectSeen = new Map();
-export function globalObjectLoads(candidate, testFile, dialect) {
+export function globalObjectLoads(candidate, testFile, dialect, environmentOptions) {
   if (broken('global-object-names') || !runnerRow(dialect)?.globalObjectNames) return [];
-  let kind = null; try { kind = environmentHeader(candidate, testFile, dialect)?.kind ?? environmentOf(testFile, { text: '' })?.kind ?? null; } catch { kind = null; }
+  let kind = null; try { kind = environmentHeader(candidate, testFile, dialect, environmentOptions)?.kind ?? environmentOf(testFile, { text: '' })?.kind ?? null; } catch { kind = null; }
   if (kind !== 'node') return [];
   const abs = path.resolve(candidate);
   if (globalObjectSeen.has(abs)) return globalObjectSeen.get(abs);
@@ -654,7 +654,9 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   if (!runnerRow(dialect)?.mockApi && runnerRow(dialect)?.freshProcess && !broken('module-fresh-process')) return moduleFreshText({ candidate, sourceName, keys, place, dialect, dir, run, runner, coerced, runHeld, cover });
   if (!runnerRow(dialect)?.mockApi) return cover(`no test of the module: its runner ${dialect} is not one the module test is written for (${[...runnersWith('mockApi'), ...(broken('module-fresh-process') ? [] : runnersWith('freshProcess'))].map(([n]) => n).join(', ')})`);
   const base = path.basename(sourceName ?? candidate, path.extname(candidate));
-  const header = environmentHeader(candidate, place.file, dialect);
+  // The module case inspects exports. Only a case that calls the public server renderer requires its compilation mode.
+  const environment = !broken('component-load-context') ? { serverRender: false } : undefined;
+  const header = environmentHeader(candidate, place.file, dialect, environment);
   const title = `evaluates and exports ${keys.length > 6 ? `${keys.slice(0, 6).join(', ')} and ${keys.length - 6} more` : keys.join(', ')}`;
   const assert = `    expect(Object.keys(m)).toEqual(expect.arrayContaining(${JSON.stringify(keys)}));`;
   // (lane hs-new-code-decide, design/hs-new-code-decide.md) jest: the module imported as lean's every other jest test
@@ -666,7 +668,7 @@ export function writeModuleTest({ candidate, sourceName = null, exports = [], fa
   // (lane hs-newunit-world, design/hs-newunit-world.md) what the load holds of the world, stated before the module evaluates:
   // its held globals (loadPreamble), a mock of each package the install lacks (handleStub; jest's virtual module)
   const typed = /\.[cm]?tsx?$/.test(place.file), world = moduleLoadWorld(candidate), D = dialect === 'jest' ? 'jest' : 'vi';
-  world.globals = [...world.globals, ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !world.globals.includes(n))]; // (lane q-runner, design/global-object-names.md)
+  world.globals = [...world.globals, ...globalObjectLoads(candidate, place.file, dialect, environment).filter((n) => !world.globals.includes(n))]; // (lane q-runner, design/global-object-names.md)
   const lacksLoad = new Map(world.lacking); // (m-hard-ask) the modules whose load fails in the runner (the install lacks them, or their own load does)
   for (const [spec, names] of world.held) if (!world.lacking.has(spec)) world.lacking.set(spec, names); // (lane q-runner, design/held-undeclared.md)
   if (Array.isArray(runHeld) && !broken('run-held-standins')) world.lacking = runHeldWorld(runHeld, world.lacking, candidate); // (lane m-tail-proof) the run's held set
