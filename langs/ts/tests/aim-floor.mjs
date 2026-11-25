@@ -15,4 +15,5 @@ const w = different?.witness;
 checks.push({ check: 'an aimed, replayed input of the declared literal union exposes the difference', ok: w?.input?.source === 'search' && w?.args?.[1] === 2 && typeof w?.input?.aim === 'string' && w.record?.search?.aim === w.input.aim, detail: JSON.stringify({input:w?.input, args:w?.args, recordAim:w?.record?.search?.aim}) });
 for (const c of checks) console.log(c.ok ? 'ok' : 'FAIL', c.check, c.detail ?? '');
 console.log('aim-floor:', checks.filter(c => c.ok).length, 'of', checks.length, 'checks pass');
+if (!process.env.LEAN_W1F_KEEP) fs.rmSync(tmp, { recursive: true, force: true });
 process.exitCode = Number(checks.some(c => !c.ok));

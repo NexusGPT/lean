@@ -2305,7 +2305,7 @@ const valueText = (v) => (v === undefined ? 'undefined' : Object.is(v, -0) ? '-0
 const mapKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among a world leaf's keys (run.mjs worldLeavesOf)
 const changeText = (c) => c.op === 'world-kind' ? `world ${c.at[1]} := ${c.value}` : c.op === 'world' ? `world ${c.at[1]}${c.at.slice(2).map((k) => (typeof k === 'number' ? `[${k}]` : mapKey(k) ? `.get(${valueText(k.map)})` : `.${k}`)).join('')} = ${valueText(c.value)}` : `${c.at.map((k, i) => (i === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} ${c.op}${c.op === 'set' || c.op === 'push' ? ' ' + valueText(c.value) : c.op === 'grow' ? ' ' + c.to : c.op === 'instance' ? ' ' + c.cls : ''}`;
 const changeTexts = (c) => [changeText(c), ...(c.also ?? []).map(changeText)].join(' & '); // (lane hs-paired-leaves) a paired change: both leaves, in one change
-export const recipeText = (r) => ({ from: r.from, changes: r.changes.map(changeTexts) });
+export const recipeText = (r) => ({ from: r.from, changes: r.changes.map(changeTexts), ...(r.aim ? { aim: r.aim } : {}) });
 const recipeKey = (r) => `${r.from}|${r.changes.map(changeTexts).join(';')}`;
 // a change on a leaf the recipe already changed replaces that change, so a kept input's next step is one leaf away from it
 const extend = (r, c) => { const ks = new Set([c, ...(c.also ?? [])].map((x) => JSON.stringify(x.at))), leafOp = (x) => ['set', 'delete', 'world', 'world-kind'].includes(x.op); const keep = r.changes.filter((x) => !(ks.has(JSON.stringify(x.at)) && leafOp(x) && leafOp(c))); return { from: r.from, changes: [...keep, c] }; }; // (lane hs-paired-leaves) a paired change replaces the changes on both its leaves
@@ -2364,14 +2364,14 @@ export const RESUME_TRIES = 2;
 // LEAN_BREAK=hs-unit-cost-turns: every unreached target takes turns
 export const TURNS_CEILING = 0.9; // the pair path's turns end by this share of the unit's allowance in the worker's process CPU (run.mjs runPair): the last tenth is the margin for a witness's replay, the records after the turns (1.8 s measured on cline#14359~h3) and the parent's CPU poll (CPU_POLL_MS)
 const SEARCH_LOG = process.env.LEAN_SEARCH_LOG === '1';
-export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, keep = true, onDiff = null, goals = null, proposed = false, turns = false, statements = null }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
+export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, aim = null, keep = true, onDiff = null, goals = null, proposed = false, turns = false, statements = null }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
   const clock = clockBound(maxMs); let resumed = null; // resumed: the turn's clock, target, share and last gain, while resume() runs
   const T = new Set(targets), reached = new Set();
   for (const s of start) for (const h of s.hits) if (T.has(h)) reached.add(h);
   const before = reached.size;
   const turning = !!turns && start.length > 1, turnInputs = Math.max(TURN_MIN, Math.ceil(maxInputs / Math.max(1, start.length))), turnMs = maxMs / Math.max(1, start.length);
   let turn = null, yields = 0; // the start whose turn it is: { root, tries, t0 } (tries since its turn began or its last new target)
-  const summary = (stop, extra = {}) => ({ source: 'search', seed, targets: T.size, reachedByDraws: before, reached: reached.size, unreached: [...T].filter((t) => !reached.has(t)), tried: tried, kept: kept.length, ...(onDiff ? { divergences } : {}), ...(turning ? { turns: { inputs: turnInputs, yields } } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
+  const summary = (stop, extra = {}) => ({ source: 'search', seed, targets: T.size, reachedByDraws: before, reached: reached.size, unreached: [...T].filter((t) => !reached.has(t)), tried: tried, kept: kept.length, ...(onDiff ? { divergences } : {}), ...(turning ? { turns: { inputs: turnInputs, yields } } : {}), ...(aimedKeys.size ? { aimed: aimedKeys.size } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
   let tried = 0, divergences = 0, gainedAt = 0; const kept = []; // gainedAt: the tries when the search last reached a new target branch
   const stall = !broken('w9dt-stall-bound'), bounded = () => (resumed ? tried - resumed.gainedAt >= maxInputs : stall ? tried - gainedAt >= maxInputs || tried >= maxInputs * SEARCH_RENEWALS : tried >= maxInputs);
   const firstMs = { spent: 0, tried: 0 }; // the first search's CPU and tries: a try's measured cost, for resume()
@@ -2379,8 +2379,32 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   const proposing = Array.isArray(proposed) && proposed.length > 0 && !broken('w9dk-hunk-proposals');
   let only = null, proposalsTried = 0; const proposalRuns = []; // only: every target reached, the stop the search gives once the proposals are spent
   const usedProposal = new Map();
+  const aimedKeys = new Set();
+  // A reached statement borrows up to half the ordinary search share when
+  // there are unreached targets. Both parts spend the same clock and try count.
+  const fraction = reached.size < T.size ? 0.5 : 1;
+  while (aim && tried < Math.floor(maxInputs * fraction) && !bounded() && !overNow() && clock.spent() < maxMs * fraction) {
+    const recipe = await aim.next(() => overNow() || clock.spent() >= maxMs * fraction);
+    if (!recipe || overNow() || clock.spent() >= maxMs * fraction) break;
+    const result = await run(recipe);
+    tried++;
+    aimedKeys.add(recipeKey(recipe));
+    if (result.status === 'skip') continue;
+    for (const h of result.hits) if (T.has(h)) reached.add(h);
+    if (result.status === 'diff') {
+      if (!onDiff) return summary('divergence', { witness: result, recipe });
+      divergences++;
+      const stop = await onDiff(result, recipe);
+      if (stop) return summary(typeof stop === 'string' ? stop : 'sites held');
+      break;
+    }
+  }
   if (!T.size) { if (!proposing) return summary('no target branch'); only = 'no target branch'; }
-  else if (reached.size === T.size) { if (!proposing) return summary('every target branch reached by the draws'); only = 'every target branch reached by the draws'; }
+  else if (reached.size === T.size) {
+    const stop = aimedKeys.size ? 'every target reached after the aimed draws' : 'every target branch reached by the draws';
+    if (!proposing) return summary(stop);
+    only = stop;
+  }
   const rng = makeRng((seed ^ 0x51ed270b) >>> 0);
   const gain = (hits) => [...hits].filter((h) => T.has(h)).length;
   const hitKey = (hits) => [...hits].sort().join(',');
@@ -2403,7 +2427,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   // order: a value a proposal sets shows only where the run goes on past its read, and a run that stopped early (a
   // throw, a guard's early return) takes no proposal there. LEAN_BREAK=hs-proposal-reach-depth: the order as before
   if (only && !broken('hs-proposal-reach-depth')) { const depth = (e) => e.hits?.size ?? 0; stack.sort((a, b) => depth(a) - depth(b)); } // the top is the stack's end; Array.prototype.sort is stable
-  const seen = new Set(stack.map((e) => recipeKey(e.recipe)));
+  const seen = new Set([...aimedKeys, ...stack.map((e) => recipeKey(e.recipe))]);
   // an entry's changes: by tier, and within a tier one change per leaf in turn (the leaves rotated by the seed), so no
   // leaf spends the budget before every other leaf had its first value
   const listFor = async (e) => {

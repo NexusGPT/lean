@@ -176,6 +176,79 @@ export function pairRecords({ unit, parent, candidate, leanHead, seed, plan }) {
   return p && c ? { parent: p, candidate: c } : null;
 }
 // one drawn input on both sides: each side's entry from its own observation and hits; `differs`: the two observations differ
+// Search only changes to arguments, using scalar values the ordinary draws supplied at
+// the same path. Rendered handles and other tagged values are opaque.
+function* drawnEdits(value, donor, at = []) {
+  if (value === donor) return;
+  const scalar = v => v === null || typeof v === 'boolean' || typeof v === 'string' || Number.isFinite(v);
+  if (scalar(value) && scalar(donor)) {
+    yield { at, op: 'set', value: donor };
+    return;
+  }
+  if (!value || !donor || typeof value !== 'object' || typeof donor !== 'object' ||
+      Array.isArray(value) !== Array.isArray(donor) ||
+      Object.keys(value).some(k => k.startsWith('$')) || Object.keys(donor).some(k => k.startsWith('$'))) return;
+  for (const k of Object.keys(value)) {
+    if (Object.hasOwn(donor, k)) yield* drawnEdits(value[k], donor[k], [...at, Array.isArray(value) ? Number(k) : k]);
+  }
+}
+
+export function completingAim(records, floor, isDraw, changes) {
+  if (!records || floor < 2) return null;
+  const targets = [];
+  for (const side of [records.parent, records.candidate]) {
+    for (const statement of side.statements) {
+      const seeds = side.inputs.filter(e => e.completed?.includes(statement.id));
+      if (seeds.length && seeds.length < floor) targets.push({ id: statement.id, seeds, count: seeds.length });
+    }
+  }
+  if (!targets.length) return null;
+  const ordinary = records.parent.inputs.filter(e => isDraw(e.i) && Array.isArray(e.args));
+  const donors = [...new Map(ordinary.map(e => [JSON.stringify(e.args), e.args])).values()];
+  async function* recipes(target) {
+    for (const seed of target.seeds) {
+      if (!ordinary.some(d => d.i === seed.i)) continue;
+      // Take the ordinary search generator's typed argument values as well as
+      // values from another draw. The mount checks the complete edited type.
+      const options = await changes({ from: seed.i, changes: [] });
+      for (const edit of options ?? []) {
+        if (edit.op === 'set' && Number.isInteger(edit.at?.[0]) && !edit.also?.length &&
+            (edit.value === null || ['string', 'boolean'].includes(typeof edit.value) || Number.isFinite(edit.value)) &&
+            edit.at.reduce((v, key) => v?.[key], seed.args) !== edit.value)
+          yield { from: seed.i, changes: [edit], aim: target.id };
+      }
+      for (const donor of donors) for (const edit of drawnEdits(seed.args, donor))
+        yield { from: seed.i, changes: [edit], aim: target.id };
+    }
+  }
+  const seen = new Set();
+  const compared = new Set(ordinary.map(e => JSON.stringify([e.i, e.args])));
+  for (const t of targets) t.recipes = recipes(t);
+  return {
+    async next(over) {
+      for (const t of targets.sort((a,b) => a.count - b.count)) {
+        if (t.count >= floor) continue;
+        for (;;) {
+          if (over()) return null;
+          const { value: recipe, done } = await t.recipes.next();
+          if (done) break;
+          const { at, value } = recipe.changes[0];
+          const key = JSON.stringify([recipe.from, at, value]);
+          if (!seen.has(key)) { seen.add(key); return recipe; }
+        }
+      }
+      return null;
+    },
+    credit(from, args, hits) {
+      const key = JSON.stringify([from, args]);
+      if (compared.has(key)) return false;
+      compared.add(key);
+      for (const t of targets) if (hits.has(t.id)) t.count++;
+      return true;
+    }
+  };
+}
+
 export function recordDraw(recs, { input, family = null, sides, oP, oC, differs }) {
   if (!recs) return;
   for (const [name, o] of [['parent', oP], ['candidate', oC]]) {
@@ -198,7 +271,7 @@ export function compareRecords(recs, { searched = null, unreached = null, exit =
     gaps = [...gaps, ...sm.gaps];
   }
   const all = [...tables.parent, ...tables.candidate].map((s) => ({ side: s.side, line: s.line, endLine: s.endLine, text: s.text, ...(s.inner ? { inner: s.inner.map((x) => x.line), innerRan: s.innerRan } : {}), inputs: s.inputs.length, separating: s.separating.length, ...(s.inputs.includes('search') ? { search: true } : {}), status: s.status }));
-  const p = recs.parent, drawn = p.inputs.length, differing = p.inputs.filter((e) => e.differs).length;
+  const p = recs.parent, drawn = p.inputs.filter(e => e.family !== 'aimed draw').length, differing = p.inputs.filter((e) => e.differs).length;
   return { schema: SCHEMA, statements: all, gaps: gaps.slice(0, GAPS), ...(gaps.length > GAPS ? { moreGaps: gaps.length - GAPS } : {}), inputs: { drawn, differing } };
 }
 // the reason a run with no difference gives, read from the comparison: each changed statement's status in lean's own

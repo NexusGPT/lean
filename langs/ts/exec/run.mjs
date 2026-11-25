@@ -81,7 +81,8 @@ import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) 
 import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
-import { pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
+import { completingFloor } from '../reach-row.mjs';
+import { completingAim, pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
 
 const require = createRequire(import.meta.url);
 // The library transition table (translate/library.json) is validated on every run: while the unit runs, each built-in
@@ -4301,7 +4302,18 @@ async function runPairOnce(opts) {
       // `shareFits` (lane w9fd); while it was named `fits` too, it hid this one in runPair, and every search change ran
       // whatever type it left (type_tests hasKey: WITNESS on { kind: 'a', right: 100 }, a value of neither union member)
       const typed = recipe?.changes.length && !broken('w9l-typed') ? spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true)) : false; // a search's change keeps a draw its declared types admit admitted: each leaf fits its own type, the whole value must still fit (a tag set to another member of a union whose fields it then lacks is no input of the type)
+      const admittedAim = () => {
+        if (!recipe?.aim) return true;
+        const [edit] = recipe.changes;
+        // Replacing one whole scalar cannot change another parameter. Other
+        // arguments (including generated callbacks) stay exactly as drawn.
+        if (edit.at.length === 1 && (inputs[edit.at[0]] === null || ['string', 'number', 'boolean'].includes(typeof inputs[edit.at[0]])))
+          return fits(spec.params[edit.at[0]]?.spec, inputs[edit.at[0]], spec.defs, 0, true);
+        return spec.params.every((p,k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true));
+      };
+      if (!admittedAim()) { harnessAsk = `search: draw ${i} is outside its declared type`; break; }
       if (recipe && !applyRecipe(inputs, recipe, Object.assign((at, sp) => { const p = at.map((k, q) => (q === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join(''); return env.fake(p, sp, standInShape(sp)); }, { instance: (cls) => classAnswer(env, cls) }))) { harnessAsk = `search: a change of input ${i} did not apply`; break; } // (lane hs-search-depth) a `handle` change: a fresh handle at the leaf's path, as gen.mjs draws a service; (lane hs-planted-reach) an `instance` change: an instance of the class in this side's realm (fake.mjs classAnswer)
+      if (!admittedAim()) { harnessAsk = `search: draw ${i} is outside its declared type`; break; }
       if (typed && !spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true))) { harnessAsk = `search: a change of input ${i} leaves its declared type`; break; } // the first inputs are the enumerated small heaps (stage 2: every sharing and cycle of the record shapes over a pool of two objects per shape, one input per non-isomorphic graph), then the i-th seeded input set, which may share objects between positions of one shape (stage 1)
       let parentDrawn = null; // (design/drawn-apart.md) the parent's own arguments where it ran on a draw of its own for a parameter: kept beside the candidate's
       if (name === 'parent' && plan.signature?.total) { const extra = parentDraws(plan.signature, seed, j >= 0 ? j : n + seedOf(i), env), call0 = u.call; u.call = (args) => call0(mappedArgs(plan.signature, args, extra)); if (!broken('drawn-apart') && plan.signature.map.some((m) => m.from === null)) parentDrawn = renderDrawn(mappedArgs(plan.signature, inputs, extra)); } // (lane hs-signature-pair) the parent's call takes its own arguments, derived by name from the input (gen.mjs signatureMap); the input both sides are observed on stays the candidate's
@@ -4527,6 +4539,9 @@ async function runPairOnce(opts) {
   const ownCellWrites = (() => { const m = new Map(); if (broken('cell-writes')) return m; for (const f of [parent, candidate]) { try { const sf = ts.createSourceFile(f, fs.readFileSync(f, 'utf8'), ts.ScriptTarget.Latest, true); for (const [k, vs] of cellWrites(sf)) { const s = m.get(k) ?? m.set(k, new Set()).get(k); for (const v of vs) s.add(v); } } catch { /* a file not read: no cell writes */ } } return m; })();
   const cellWriteChanges = (answered) => { if (!ownCellWrites.size) return []; const out = []; for (const a of answered) { const m = /^cell:.*\.([^.]+)$/.exec(String(a?.path ?? '')); const vs = m && ownCellWrites.get(m[1]); if (vs) for (const v of vs) if (!out.some((c) => c.at[1] === a.path && c.value === v)) out.push({ at: ['world', a.path], op: 'world-kind', value: v, tier: MEET_TIER, meet: true }); } return out; };
   const inputSearch = async (start, targets, maxMs, late = false) => {
+    const aim = !late && !diffs.length && !plan.signature?.total && !broken('aim-floor') && !broken('completing-floor') && !broken('one-argument')
+      ? completingAim(behaviourRecords, Math.min(n, completingFloor()), i => drawnIndex(i) >= 0, r => changes(r)) : null;
+    let aimCount = 0;
     const pairOf = async (recipe) => { step('search', recipe.from); const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return searchFree({ sides, oP, oC }, () => mountSides(recipe.from, recipe)); };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
     let unconfirmed = 0;
@@ -4535,6 +4550,10 @@ async function runPairOnce(opts) {
       ran0(a.sides); noteRun(a.sides);
       const status = statusOf(a), hits = hitsOf(a.sides); if (unitTrace) traceRun(searchResume ? 't' : 's', hits, a.oP, a.oC, status);
       keepMeets(recipe, a.sides); keepReads(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC), deeper = deeperOf(recipe), newRead = newReadOf(recipe), places = broken('m-reach-repeat') ? null : placesOf(a.sides);
+      if (recipe.aim && status === 'equal' && JSON.stringify(a.oP) === JSON.stringify(a.oC) &&
+          aim.credit(recipe.from, a.sides.parent.drawn, hits)) {
+        recordDraw(behaviourRecords, { input: `aim-${++aimCount}`, family: 'aimed draw', ...a, differs: false });
+      }
       if (status !== 'diff') return { status, hits, further, deeper, newRead, places };
       withdrawDraws(); // (m-hard-ask, phase-keeps) the sides differ: the draws-only hold no longer speaks for the unit
       const b = await pairOf(recipe); // the replay: the same recipe on fresh environments must give the same two observations
@@ -4555,7 +4574,7 @@ async function runPairOnce(opts) {
     // the goals (design/w9cw-hunk-witnesses.md, rule 2): past a witness, the targets of the hunks with no witness yet go first
     const un = new Set(unwitnessedHunks()), goals = diffs.length && hunkPlan === sPlan && !broken('hunk-objective') ? new Set(targets.filter((t) => sPlan.hunksOfTarget(t).some((h) => un.has(h)))) : null;
     let r;
-    try { r = await searchInputs({ seed, targets, start, run, changes, maxInputs: n, maxMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals, proposed: sPlan.literals.proposals, statements: reach && sPlan.statements?.length ? sPlan.statements : null }); } // statements (lane hs-unit-cost): the turns' targets // proposed: the hunk proposals (design/w9dk-hunk-proposals.md)
+    try { r = await searchInputs({ seed, targets, start, run, changes, aim, maxInputs: n, maxMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals, proposed: sPlan.literals.proposals, statements: reach && sPlan.statements?.length ? sPlan.statements : null }); } // statements (lane hs-unit-cost): the turns' targets // proposed: the hunk proposals (design/w9dk-hunk-proposals.md)
     catch (e) { if (!diffs.length) throw e; r = null; extra.error ??= `search: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the search, never the WITNESS
     const take = async (r) => {
       const { witness, recipe, ...rest } = r;
