@@ -34,6 +34,10 @@ try {
   const zero=resume({...item,exactReplay},'0');
   assert.equal(zero.verdict,'ASK');
   assert.match(zero.reason,/budget/);
+  const conflicting=resume({...item,exactReplay:{...exactReplay,worldChoices:{version:1,conflict:true}}});
+  assert.equal(conflicting.verdict,'ASK');
+  assert.equal(conflicting.compared,0);
+  assert.match(conflicting.reason,/world/);
   const other=resume({...item,unit:'other',exactReplay});
   assert.equal(other.verdict,'ASK');
   assert.match(other.reason,/unit|match/);

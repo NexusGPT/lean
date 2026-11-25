@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runPair,RECIPE_BYTES} from '../exec/run.mjs';
-import {judgeWitness} from '../exec/replay-judge.mjs';
+import {judgeWitness,judgeKept} from '../exec/replay-judge.mjs';
 const dir=fileURLToPath(new URL('./fixtures/replay-draw-history/',import.meta.url));
 const opts={parent:path.join(dir,'parent.ts'),candidate:path.join(dir,'candidate.ts'),unit:'inspect',n:9,seed:276,ms:1200,project:false};
 const found=await runPair(opts),w=found.witnesses.find(w=>w.input===3);
@@ -23,7 +23,26 @@ left.take('fault','read()#1',false);
 right.take('fault','read()#1',true);
 const conflict=mergeChoices(left,right).worldChoices;
 const refused=await judgeWitness({unit:opts.unit,w:{...w,worldChoices:conflict},once:()=>assert.fail('a contradictory choice never reaches the unit')});
-assert.equal(refused.result,'cannot be replayed');
+const folder=fileURLToPath(new URL('./fixtures/replay-world-choices/',import.meta.url));
+const common={unit:'read',parent:path.join(folder,'parent.ts'),candidate:path.join(folder,'candidate.ts'),n:5,seed:1,project:false};
+const searched=await runPair(common);
+assert.equal(searched.witnesses[0].worldChoices?.conflict,true,'the two sides must disagree on a common fake request');
+const {check}=await import('../check.mjs');
+const fresh=await check(common);
+const actual=await judgeKept({unit:'read',w:searched.witnesses[0],kept:searched.witnesses,
+  judge:evidence=>judgeWitness({unit:'read',w:evidence,once:()=>assert.fail('conflicting worlds cannot replay')})});
+if(process.argv.includes('--conflict-rows')) console.log('CONFLICT '+JSON.stringify({exact:actual,
+  fresh:{verdict:fresh.verdict,reason:fresh.reason,worldChoices:fresh.worldChoices}}));
+assert.equal(actual.result,'does not repeat');
+assert.equal(actual.worldChoices?.conflict,true);
+assert.equal(actual.retirement,undefined,'a world conflict cannot retire an input');
+assert.equal(fresh.verdict,'ASK','a fresh legacy replay cannot publish a contradictory world as a witness');
+assert.equal(fresh.worldChoices?.conflict,true);
+assert.equal(refused.result,'does not repeat');
+const recipe=await judgeWitness({unit:'read',w:{worldChoices:conflict,input:{source:'search'}},
+  once:()=>assert.fail('a missing recipe does not override a known conflict')});
+assert.equal(recipe.result,'does not repeat');
+assert.equal(recipe.worldChoices?.conflict,true);
 const tape=new WorldChoices();
 tape.take('menu','service.answer','fake');
 tape.take('menu','service.answer','null');
