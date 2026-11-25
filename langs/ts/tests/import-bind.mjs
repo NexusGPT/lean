@@ -45,6 +45,36 @@ const run = (name) => {
   fs.writeFileSync(path.join(dir, 'run.log'), `${r.stdout}\n${r.stderr}`);
   try { return { exit: r.status, ...JSON.parse(fs.readFileSync(out, 'utf8')) }; } catch (e) { return { exit: r.status, verdict: null, reason: `no result: ${e.message}` }; }
 };
+// A named import through a forwarding module, or between two implementation files.
+async function definitionPairs() {
+  const { rebindings } = await import('../exec/import-bind.mjs');
+  const use = spec => `import { helper } from '${spec}';\nexport function read(n: number) { return helper(n); }\n`;
+  const fn = 'export function helper(n: number) { return step(n); }\n';
+  const impl = n => fn + `function step(n: number) { return n + ${n}; }\n`;
+  for (const [label, before, after, forward, want] of [
+    ['named forwarding chain', impl(1), impl(1), true, true],
+    ['implementation moved', impl(1), impl(1), false, true],
+    ['changed closure', impl(1), impl(2), false, false],
+    ['mutable export', 'export let helper = (n: number) => n;', 'export let helper = (n: number) => n;', false, false],
+    ['effectful initializer', 'export const helper = make();', 'export const helper = make();', false, false],
+    ['different export channel', impl(1), 'export default function helper(n: number) { return n; }', false, false],
+  ]) {
+    const roots = {}, files = {};
+    for (const [side, body] of [['parent',before], ['candidate',after]]) {
+      const d = roots[side] = path.join(tmp,label,side);
+      fs.mkdirSync(d,{recursive:true});
+      const dest = side === 'parent' || forward ? 'first' : 'second';
+      const spec = forward && side === 'candidate' ? 'middle' : dest;
+      fs.writeFileSync(path.join(d,dest+'.ts'),body);
+      if (spec === 'middle') fs.writeFileSync(path.join(d,'middle.ts'),"export { helper } from './first';\n");
+      files[side] = path.join(d,'main.ts'); fs.writeFileSync(files[side],use('./'+spec));
+    }
+    const row = rebindings(files.parent,files.candidate,roots).find(r=>r.name==='helper');
+    check(label, row?.same===want, JSON.stringify(row));
+  }
+}
+await definitionPairs();
+
 const m = run('moved');
 check('moved: the module unit asks', m.verdict === 'ASK', `verdict ${m.verdict}: ${String(m.reason ?? '').slice(0, 220)}`);
 check('moved: its reason names the import, the name and the unit that uses it', /import at line 1 binds helper/.test(m.reason ?? '') && /\buse\b/.test(m.reason ?? ''), String(m.reason ?? '').slice(0, 220));
