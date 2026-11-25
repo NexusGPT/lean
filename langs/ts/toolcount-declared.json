@@ -125,6 +125,18 @@
    "tool": "node globals",
    "name": "exec/run.mjs clock-timeline process import",
    "reason": "An import of the process builtin reads the same seeded high-resolution clock as its global form."
+  },
+  {
+   "kind": "inline",
+   "tool": "node globals",
+   "name": "exec/run.mjs cutStep phase",
+   "reason": "Label the existing module breadcrumb as module evaluation in a processor-cut record."
+  },
+  {
+   "kind": "inline",
+   "tool": "node globals",
+   "name": "exec/run.mjs cutStep size",
+   "reason": "A module evaluation has no call arguments, so its active input has an empty size list."
   }
  ]
 }
