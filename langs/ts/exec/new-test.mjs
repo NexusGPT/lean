@@ -1085,10 +1085,15 @@ export function driveArgHandles(drives) {
   for (const d of drives ?? []) {
     if (typeof d.$fn !== 'string') continue;
     const cut = (a) => (typeof d.formals === 'number' ? (a ?? []).slice(0, d.formals) : a ?? []);
-    for (const args of [d.args, ...(d.again ?? []).map((x) => x.args)]) for (const p of fakesIn(cut(args))) if ((DRIVE_ARG.test(p) || (inner && DRIVE_ARG_INNER.test(p))) && p.startsWith(`drive${d.$fn}.`) && !out.includes(p)) out.push(p);
+    for (const args of [d.args, ...(d.again ?? []).map((x) => x.args)]) for (const p of fakesIn(cut(args))) if ((DRIVE_ARG.test(p) || (inner && (DRIVE_ARG_INNER.test(p) || d.indexedArguments?.includes(p)))) && p.startsWith(`drive${d.$fn}.`) && !out.includes(p)) out.push(p);
   }
   return out;
 }
+// Only handles passed to a formal parameter and actually restated by the writer use this route.
+function indexedDrives(c) {
+  return (c.drives ?? []).filter(d => d.indexedArguments?.length && driveArgHandles([d]).some(p => d.indexedArguments.includes(p)));
+}
+
 // the body of a stub that runs the functions it was handed as lean's fake ran them, then answers (`answer`: a thunk's text)
 export function ranOnce(a, answer, names, typed) {
   // (lane hs-http-server) `later`: a function the model ran after the current job (a server's listen callback, as Node
@@ -2893,7 +2898,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
   if (broken('new-test-mutants') || !load) return null;
   const bound = killBound(); if (bound <= 0) return { planted: [], budget: `mutants not scored: budget (the unit's share of ${Math.round(unitShare.ms / 1000)} s CPU was spent before its mutants)` };
   const hard = !broken('hs-hard-new-tests-kinds'); // (lane hs-hard-new-tests) every operator lean has: a bound, a conversion, an order of effects, a dropped cleanup
-  let sites, read; try { read = sitesOf(candidate, unit, { project: project ?? false, hard }); sites = read.sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
+  let sites, read; try { read = sitesOf(candidate, unit, { project: project ?? false, hard, callbackBodies: cases.some(c => indexedDrives(c).length) }); sites = read.sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
   const order = [], seenKind = new Set();
   sites.forEach((s, k) => { if (!seenKind.has(s.kind)) { seenKind.add(s.kind); order.push(k); } });
   sites.forEach((s, k) => { if (!order.includes(k) && order.length < MUTANTS) order.push(k); });
@@ -2918,6 +2923,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
       if (r?.load) { entry.load = r.load; break; }
       if (r) { entry.killer = c.i; entry.how = r.how; break; }
     }
+    if (m.site.callbackBody) Object.defineProperty(entry, 'callbackBody', { value: m.site.callbackBody });
     Object.defineProperty(entry, 'virtual', { value: virtual, enumerable: false }); // (lane hs-survivor-search) a survivor's text, searched against
     planted.push(entry);
   }
@@ -4357,6 +4363,9 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // within the mutant loop's bound; `confirmed` counts the changes the text fails on, each site says so (true, false, or
     // the run's stop), and `confirmStop` names the bound when it cut the runs. lean's own count (`killed`) stays beside it.
     // LEAN_BREAK=written-kills: no confirming run, as before
+    const bodiesOf = c => indexedDrives(c).map(d => JSON.stringify(d.drivenBody));
+    const requiredBodies = new Set(kept.flatMap(bodiesOf));
+    const confirmedBodies = new Map();
     if (!broken('written-kills') && checking && record.mutants && Array.isArray(kills?.planted) && kills.planted.length && Array.isArray(record.mutants.sites)) {
       let confirmed = 0, ran = 0, stop = null; const per = [];
       for (const m of kills.planted) {
@@ -4366,6 +4375,12 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
         let r; try { r = await timedStage('confirm', () => checkOf({ ...built, text: record.text }, { against: m.virtual })); } catch (e) { per.push(`the text could not be run: ${String(e?.message ?? e).slice(0, 80)}`); continue; }
         ran++;
         if (!r.s.selected) { per.push('the text selected nothing against the change'); continue; }
+        if (m.callbackBody && r.s.selected === kept.length) {
+          const key = JSON.stringify(m.callbackBody);
+          if (requiredBodies.has(key) && failingCases(built, r.outcomes).some(({ c, outcome }) => outcome === 'failed' && bodiesOf(c).includes(key))) {
+            confirmedBodies.set(key, { kind: m.kind, lines: m.lines });
+          }
+        }
         const failed = r.s.passed < r.s.selected; if (failed) confirmed++; per.push(failed);
       }
       const { none: _was, ...kept0 } = record.mutants; // (design/written-kills.md) the text's count decides `none` where it ran: survived when it confirmed none
@@ -4379,6 +4394,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
         record.mutants.killed++;
         record.mutants.kinds[m.kind].killed++;
       }
+    }
+    if (requiredBodies.size) {
+      if (record.check?.selected !== kept.length || record.check?.passed !== kept.length || confirmedBodies.size !== requiredBodies.size) return cover('no confirmed change inside the driven closure body');
+      record.callbackResult = { confirmed: true, sites: [...confirmedBodies.values()] };
     }
     return record;
   }

@@ -167,6 +167,18 @@ export function sitesOf(file, unitName, opts = {}) {
   for (const s of sites) s.lines = [lineAt(s.start), lineAt(s.end)];
   // the hard kinds last (they carry their own lines), so every site above keeps its index
   if (opts.hard) sites.push(...hardSites(sf, checker, u));
+  if (opts.callbackBodies) {
+    const bodies = [];
+    const visit = node => {
+      if (ts.isFunctionLike(node) && node.body) bodies.push({ declaration: node.getStart(sf), start: node.body.getStart(sf), end: node.body.end });
+      ts.forEachChild(node, visit);
+    };
+    visit(u.body);
+    for (const site of sites) {
+      const body = bodies.findLast(span => span.declaration <= site.start && span.end >= site.end);
+      if (body && body.start <= site.start) site.callbackBody = { file: path.resolve(file), start: body.start, end: body.end };
+    }
+  }
   return { sites, text, unit: u };
 }
 

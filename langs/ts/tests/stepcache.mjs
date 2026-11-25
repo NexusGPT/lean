@@ -110,7 +110,7 @@ export const ANSWER_SETTINGS = ANSWER_ENV;
 export const ROW_SETTINGS = [
   ...PRODUCER_SWITCHES, // keyed as before, in `inherited`
   // the modes of the run: the fakes, the network, the reach families, the world, the tiers and readings on or off
-  'LEAN_FAKES', 'LEAN_NET', 'LEAN_REACH', 'LEAN_WORLD', 'LEAN_CHANGED', 'LEAN_ADDED_SOURCES', 'LEAN_LATE_SKIP', 'LEAN_NEW_UNIT_OBSERVE',
+  'LEAN_FAKES', 'LEAN_NET', 'LEAN_REACH', 'LEAN_WORLD', 'LEAN_CHANGED', 'LEAN_CALLBACK_RESULT', 'LEAN_ADDED_SOURCES', 'LEAN_LATE_SKIP', 'LEAN_NEW_UNIT_OBSERVE',
   'LEAN_COMPONENT_MODULES', 'LEAN_STYLE_TEST_FAULT', // (m-hard-ask, design/style-child.md) the stylesheet child's compiler folder, and its test's injected spin: both change a style row
   'LEAN_WITNESS_KEEP_UNREPLAYABLE', 'LEAN_FAITHFUL_STRICT', 'LEAN_FP_CROSS', 'LEAN_PIN', 'LEAN_INSTALLED_PACKAGES', 'LEAN_RECORD_CPU',
   'LEAN_COMPILED_GRAPH_VERIFY', 'LEAN_REAL_ATTEMPT', 'LEAN_PROVISIONAL_VARIANT', 'LEAN_CONFORMANCE', 'LEAN_PAIRS',

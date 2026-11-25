@@ -461,6 +461,7 @@ export const MECHANISMS = {
   'w9dj-environment-trace': 'exec/new-unit.mjs loadCandidate environmentEntries (read by loadReads, loadAskedSpecs, scriptCases, new-test.mjs killsOf): the requests the environment\'s setup files make while the sandbox installs them stay on the module\'s load trace and on a script\'s run, so a package whose vitest setup calls a package or registers a hook reads as loading asking the world, and every unit of it reaching a module binding set at load is refused (lane w9dj)',
   // lane w9dn (tests/new-unit-test.mjs: a .mjs function unit's test imports it with its extension)
   // m-reach (tests/new-unit-test.mjs node-esm, node-esm-moved, node-bare)
+  'callback-result': 'leave indexed handles inside a driven callback argument unrestated',
   'import-value-replay': 'withhold a call depending on a linked package identity and a host reference used only for comparison',
   'component-load-context': 'a component module export test inherits the server renderer environment even though it never renders',
   'native-runtime-imports': 'exec/environment.mjs wholeNames counts erased type-only imports as runner resolution evidence',

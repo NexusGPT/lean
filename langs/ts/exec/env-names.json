@@ -30,6 +30,10 @@
    "class": "operator",
    "changesVerdict": false
   },
+  "LEAN_CALLBACK_RESULT": {
+   "class": "switch",
+   "changesVerdict": true
+  },
   "LEAN_CHANGED": {
    "class": "switch",
    "changesVerdict": true

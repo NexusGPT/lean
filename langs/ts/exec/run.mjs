@@ -16,6 +16,7 @@
 //   REFUSE       a repository-owned local source link failed (kind: load)
 //   ASK          a side could not be loaded or run (the reason), or the unit is not found
 import { closedSpawn, ownRepoSpawn } from './closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
+import { callbackResultsOn, indexedArguments } from './callback-result.mjs';
 import { oneArgumentAsk, oneArgumentWords } from './one-argument.mjs'; // (design/one-argument.md) the decision from the row key
 import { types as utilTypes } from 'node:util'; // (lane m-hard-survivors-class-identity) the brand check of a Map
 import { selfPath, pathOfFrame, urlOfPath, pathOfUrl, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
@@ -2172,6 +2173,9 @@ async function driveOne(env, fn, k, ms, own = false) {
   const args = Array.from({ length: DRIVE_ARGS }, (_, i) => draw(`drive#${k}.arg${i}`, i)); // drawn as the world draws (fake.mjs drawn): the same on both sides, other values on other inputs
   if (!(own && typedParams)) driveEdits(env, `drive#${k}`, args); // (lane hs-proposal-reach) a search change of this drive's arguments; (m-hard-ask, design/handed-out.md) none for a handed-out function typed by its own declaration: no argument outside the declared type
   const rec = { $fn: `#${k}`, args: render(args) }; // the driven input, as drawn
+  const observeIndexed = !!typedParams && !!env.callAnswers && callbackResultsOn();
+  const indexed = new Set();
+  if (observeIndexed) indexedArguments(env, args, rec.args, indexed);
   const S0 = env.siteState, outerCall = S0?.driveCall; if (S0) S0.driveCall = `drive#${k}`; // (lane hs-proposal-reach) the drive call a read site runs in (readPlace)
   let omitStart = null;
   if (env.siteState) { env.siteState.completed = null; env.siteState.exited = null; }
@@ -2186,7 +2190,16 @@ async function driveOne(env, fn, k, ms, own = false) {
       for (const n of names) { try { rec.methods.push({ method: n, ...(await driveCall(env, () => Reflect.apply(proto[n], inst, args), ms)) }); } catch (e) { if (driveStop(e)) throw e; rec.methods.push({ method: n, threw: render(e) }); } }
     } else {
       const self = handed && handed.holder !== undefined ? handed.holder : env.fake(`drive#${k}.this`); // (lane w9am) the candidate-only path calls a method on the value that holds it, as `out.m()` does
-      { const first = await driveCall(env, () => Reflect.apply(fn, self, args), ms); env.handedResult?.(fn, first.raw); Object.assign(rec, first); }
+      const invoke = () => {
+        const before = env.siteState?.exited;
+        const result = Reflect.apply(fn, self, args);
+        const after = env.siteState?.exited;
+        if (observeIndexed && after && after !== before && after.body?.span) Object.defineProperty(rec, 'drivenBody', { value: after.body.span });
+        return result;
+      };
+      const first = await driveCall(env, invoke, ms);
+      env.handedResult?.(fn, first.raw);
+      Object.assign(rec, first);
       // called again, as the world that keeps it calls it again: state it carries between calls (a counter, a limit
       // on the second event) shows on a later call; each call on its own drawn arguments, the same on both sides
       const params = env.siteState?.exited?.body?.params ?? null; // the driven function's own frame exits last: its parameters (patch.mjs parameterReads)
@@ -2195,6 +2208,7 @@ async function driveOne(env, fn, k, ms, own = false) {
         const more = Array.from({ length: DRIVE_ARGS }, (_, i) => draw(`drive#${k}.call${j}.arg${i}`, i));
         if (j === 1) giveInstances(env, more, instanceTestsOf(fn), (t, f) => `drive#${k}.call${j}.arg${t.param}.${[...t.path, f].join('.')}`); // (lane w9bf) the second call hands an argument the function tests with instanceof an instance of the class (instances.mjs)
         driveEdits(env, `drive#${k}.call${j}`, more); if (S0) S0.driveCall = `drive#${k}.call${j}`;
+        if (observeIndexed) indexedArguments(env, more, render(more), indexed);
         try { const o = await driveCall(env, () => Reflect.apply(fn, self, more), ms); env.handedResult?.(fn, o.raw); rec.again.push({ args: render(more), ...o }); } catch (e) { if (driveStop(e)) throw e; rec.again.push({ args: render(more), threw: render(e) }); break; }
       }
       omitStart = env.trace.length; if (S0) S0.driveCall = `drive#${k}`;
@@ -2218,6 +2232,11 @@ async function driveOne(env, fn, k, ms, own = false) {
   }
   env.trace.length = mark; env.pending.length = pend; env.timers.queue = queued; env.timers.now = clock; env.stateDirty = dirty;
   if (slots) { env.hookSlots.length = 0; env.hookSlots.push(...slots); } // the same array: the setters hold it
+  if (indexed.size) {
+    const used = [...indexed].filter(key => rec.trace?.some(t =>
+      (t.op === 'get' || t.op === 'call') && (t.path?.startsWith(key + '.') || t.path?.startsWith(key + '['))));
+    if (used.length) Object.defineProperty(rec, 'indexedArguments', { value: used });
+  }
   return rec;
 }
 // a step of the re-render machine (runSequences): every function the tree holds and lane B does not fire as an
