@@ -9,6 +9,8 @@ export function read(book: Catalog) {
 
 export function impossible(rows: Record<string, null>) {
   const cell = rows.selected;
-  if (cell != null) return 2;
+  if (cell != null) {
+    return 2;
+  }
   return 0;
 }

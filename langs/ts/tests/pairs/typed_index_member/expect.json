@@ -14,11 +14,11 @@
       {
         "file": "index.ts",
         "unit": "impossible",
-        "verdict": "ASK",
         "reach": {
           "targets": 2,
           "reached": 0
-        }
+        },
+        "notVerdict": "WITNESS"
       }
     ]
   }
