@@ -4286,7 +4286,7 @@ async function runPairOnce(opts) {
       const env = new Environment(seed * 7919 + (j >= 0 ? j : n + seedOf(i)));
       env.shapes = spec;
       if (envPlan.draws) env.envDraws = envPlan.draws; // (lane m-envload)
-      if (opts.replay?.vary) { env.replaySalt = 0x2d1f5a5a; env.replayRng = makeRng(((seed * 7919 + (j >= 0 ? j : n)) ^ 0x2d1f5a5a) >>> 0); } // (design/witness-replay.md) the clock and Math.random moved, the replay's own
+      if (opts.replay?.vary && (!opts.replay.history || i === opts.replay.input)) { env.replaySalt = 0x2d1f5a5a; env.replayRng = makeRng(((seed * 7919 + (j >= 0 ? j : n)) ^ 0x2d1f5a5a) >>> 0); } // (design/witness-replay.md) the clock and Math.random moved, the replay's own
       // (lane hs-pair-typed-drives) a function the unit hands out in what it returns is driven on arguments drawn by its
       // declared parameter types, as the candidate-only path drives it (new-unit.mjs handedDraws; run.mjs driveOne): the
       // same types on both sides, so the same drawn values. Untyped, a drive drew a fake or a pool value per argument: a
@@ -4408,7 +4408,7 @@ async function runPairOnce(opts) {
     observedSides(rw); // its sides, as every witness's where gets them
     return { verdict: 'REPLAY', unit, replay: { args, parent: x.parent, candidate: x.candidate, harness: null, differences: fieldDifferences(x.parent, x.candidate), ...(opts.replay.field ? { atField: rw.where } : {}) } };
   }
-  if (opts.replay && (Number.isInteger(opts.replay.input) || opts.replay.recipe)) {
+  const replayInput = async () => {
     const rr = opts.replay.recipe ?? null, i = rr ? rr.from : opts.replay.input; harnessAsk = null;
     if (opts.replay.quiet && !broken('quiet-pass')) { quiet = true; quietHandles = !!opts.replay.quiet.handles; } // (lane m-loadfail) a witness of the quiet pass is replayed in the quiet world
     const sides = rr ? await mountSides(i, rr, opts.replay.world ?? null) : await mountSides(i);
@@ -4420,6 +4420,11 @@ async function runPairOnce(opts) {
       const never = places.filter((q) => !ap.has(q) && !ac.has(q));
       if (never.length) return { verdict: 'REPLAY', unit, replay: { input: i, harness: `the recipe's world change at ${never[0]} was never asked on this replay: the recipe no longer applies` } }; }
     return { verdict: 'REPLAY', unit, replay: { input: i, args: sides.parent.drawn, parent: oP, candidate: oC, harness: harnessAsk ? String(harnessAsk).slice(0, 300) : (oP.harness || oC.harness ? `${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}` : null), differences: fieldDifferences(oP, oC), ...(opts.replay.field ? { atField: (() => { const rw = { parent: oP, candidate: oC, where: firstDifference(oP, oC, opts.replay.field) }; if (rw.where) observedSides(rw); return rw.where; })() } : {}) /* the difference at that field with its sides, as every witness gets them (observedSides) */ } };
+  };
+  if (opts.replay && !opts.replay.history && (Number.isInteger(opts.replay.input) || opts.replay.recipe)) return replayInput();
+  if (opts.replay?.history && (k || !Number.isSafeInteger(opts.replay.input) || opts.replay.input <= 0 ||
+      opts.replay.input >= n || opts.replay.recipe || opts.replay.quiet)) {
+    return { verdict: 'REPLAY', unit, replay: { harness: 'the original ordinary draw order is unavailable' } };
   }
   // retained state: for a class unit, programs of method calls on one constructed instance per side run first (programs.mjs); a divergence in a program that calls this unit is its WITNESS, one elsewhere rides in the certificate for the unit it names
   let programRun = null;
@@ -4532,6 +4537,14 @@ async function runPairOnce(opts) {
     // one input (its stringify, its record: not the unit's outcome, which the observation catches) ends that input, not the
     // unit: the input proves nothing, as a timed-out one, and the others still decide. A harness stop (a budget, a timeout)
     // stands as before; every input escaping ends the unit as before. LEAN_BREAK=escaped-input: the first escape ends the unit
+    if (opts.replay?.history) {
+      if (boundNow() - unitStart >= unitMsAll) return { verdict: 'REPLAY', unit, replay: { harness: `earlier draws reached the unit processor bound of ${unitMsAll / 1000} seconds before draw ${i}` } };
+      if (i === opts.replay.input) {
+        const result = await replayInput();
+        result.replay.historyDraws = i;
+        return result;
+      }
+    }
     let r; try { r = await runInput(i); } catch (e) { if (extra.past || harnessStop(e) || broken('escaped-input')) throw e; escaped.push({ input: i, phase: crumb.phase, error: String(e && e.message).slice(0, 160) }); if (escaped.length >= n + k) throw e; continue; }
     if (r === STOP) break; if (r) return r;
     // (lane m-hard-survivors-lean-time, design/draws-cut.md) the inputs both sides completed so far, none differing: handed
@@ -4549,6 +4562,7 @@ async function runPairOnce(opts) {
       else return heldAskOf(d, 'the witness control', d.controlWhy);
     } // never a count over a difference
   } } catch (e) { if (!extra.past) throw e; extra.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; }
+  if (opts.replay?.history) return { verdict: 'REPLAY', unit, replay: { harness: harnessAsk ?? extra.error ?? 'the earlier draws stopped inside the unit time share before the witness input' } };
   if (pass === 1) { const st = opts.runEndsStore, q = st.quiet ?? { compared: 0 }, on = runEndsOf(st); st.quietPass = { ran: q.compared, of: n + k, removed: quietHandles ? ['seeded faults', 'varied answers (the plain answer of the world, a handle)'] : ['seeded faults'], why: `every drawn run (${st.compared} of ${st.compared}) had ended at a seeded fault of the world, or at an answer the fault path made, before the first changed statement: the drawn inputs ran again with the seeded faults off`, completing: drawHits.slice(quietFrom).filter((x) => sPlan.statements.some((t) => x.hits.has(t))).length, faultsOn: { inputs: st.compared, byCause: on.byCause }, share: QUIET_SHARE, ...(st.quietCut !== undefined ? { cutAtInput: st.quietCut } : {}) }; }
   }
   // the branch-guided input search (search.mjs, design/w3c-search-inputs.md): the draws agreed and reached the body; a

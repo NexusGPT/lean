@@ -36,8 +36,8 @@ const items = [];
 for (const [j, l] of fs.readFileSync(listF, 'utf8').split('\n').filter((x) => x.trim()).entries()) {
   let x; try { x = JSON.parse(l); } catch (e) { console.log(JSON.stringify({ error: `line ${j + 1} of the list is not JSON: ${e.message}` })); process.exit(2); }
   const doc = x.witness ?? (x.witnessFile ? JSON.parse(fs.readFileSync(x.witnessFile, 'utf8')) : null);
-  const got = witnessOf(doc ?? {});
-  items.push({ k: j, parent: path.resolve(x.parent), candidate: path.resolve(x.candidate), unit: x.unit, witness: got.w, project: x.project ?? true, seed: Number(x.seed ?? got.seed), n: Number(x.n ?? got.n), ms: Number(x.ms ?? got.ms) });
+  const got = witnessOf(doc ?? {}, x);
+  items.push({ k: j, parent: path.resolve(x.parent), candidate: path.resolve(x.candidate), unit: x.unit, witness: got.w, historyPlan: got.historyPlan, project: x.project ?? true, seed: Number(x.seed ?? got.seed), n: Number(x.n ?? got.n), ms: Number(x.ms ?? got.ms) });
 }
 // the reads of every item's run together: the permission model's flags of each (run.mjs workerSandbox), once each
 const flags = []; for (const it of items) for (const f of workerSandbox({ parent: it.parent, candidate: it.candidate, unit: it.unit, project: it.project }).flags) if (!flags.includes(f)) flags.push(f);

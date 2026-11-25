@@ -73,7 +73,55 @@ async function nonrepeatDetail({ unit, w, full, wh, ordinary, varied, movedAttem
     route, ordinary: pairEvidence(ordinary), ...(varied && !varied.harness && Object.hasOwn(varied, 'parent') && Object.hasOwn(varied, 'candidate') ? { moved: pairEvidence(varied) } : {}) };
 }
 
-export async function judgeWitness({ unit, w, once }) {
+// Only the fake's own recorded fault qualifies. A program can throw an Error with the same text.
+function earlierFault(x, w, full, wh) {
+  const p = x.parent, c = x.candidate, message = p?.outcome?.threw?.message;
+  if (typeof message !== 'string' || !message.startsWith('fault: ') || c?.outcome?.threw?.message !== message) return null;
+  const at = message.slice('fault: '.length);
+  const faulted = side => Array.isArray(side.trace) && side.trace.some(e => e.op === 'fault' && e.path === at);
+  const returned = side => side && Object.hasOwn(side, 'returned');
+  const past = full ? returned(w.parent.outcome) && returned(w.candidate.outcome)
+    : wh?.field === 'outcome' && returned(wh.parent) && returned(wh.candidate);
+  return past && faulted(p) && faulted(c) ? message : null;
+}
+
+async function replayHistory({ unit, w, once, plan, fault, direct, original }) {
+  const { witnessSides } = await import('./run.mjs');
+  const pair = x => {
+    const project = side => side.outcome;
+    let p = project(x.parent), c = project(x.candidate);
+    if (text(p) === text(c) && text(x.parent) !== text(x.candidate)) {
+      const at = x.atField ?? x.differences?.[0];
+      if (at) { p = at.parent ?? x.parent[at.field]; c = at.candidate ?? x.candidate[at.field]; }
+    }
+    const bounded = witnessSides(p, c);
+    return { parent: bounded.parent, candidate: bounded.candidate };
+  };
+  const numbered = Number.isSafeInteger(w.input);
+  const history = { version: 2, status: 'missing', earlierDraws: numbered && w.input >= 0 ? w.input : null,
+    fault: fault.slice(0, 120), direct: pair(direct) };
+  const missing = !numbered ? 'the search recipe does not retain its intervening inputs and fault state'
+    : !plan || !Number.isSafeInteger(plan.seed) || !Number.isSafeInteger(plan.n) || plan.n <= w.input || w.input < 1 ||
+      w.quiet || w.record?.quiet ? 'the original numbered draw prefix, seed and count are not all available' : null;
+  if (missing) return { ...original, why: original.why + '; ' + missing, historyReplay: { ...history, reason: missing } };
+  let stopped;
+  const withPrefix = async (vary, field) => {
+    const r = await once(vary, field, { history: true });
+    const x = r?.replay;
+    if (r?.verdict !== 'REPLAY' || x?.harness || x?.historyDraws !== w.input || !x.parent || !x.candidate) {
+      stopped = String(x?.harness ?? r?.reason ?? 'the earlier draws did not reach the recorded input');
+      return { verdict: 'REPLAY', replay: { harness: stopped } };
+    }
+    history[vary ? 'moved' : 'after'] = pair(x);
+    return r;
+  };
+  const judged = await judgeWitness({ unit, w, once: withPrefix, allowHistory: false });
+  if (stopped) return { result: 'cannot be replayed', why: stopped, historyReplay: { ...history, status: 'stopped', reason: stopped.slice(0, 240) } };
+  const reason = `replayed after its ${w.input} earlier draws`;
+  return { ...judged, why: reason + ': ' + judged.why, historyReplay: { ...history, status: 'compared', reason } };
+}
+
+export async function judgeWitness({ unit, w, once, historyPlan, allowHistory = true }) {
   const out = (result, why, extra = {}) => ({ result, why, ...extra });
   if (!w || typeof w !== 'object') return out('cannot be replayed', 'no witness');
   // a search's or the world's witness is replayed from its recipe kept as data (recipeData: the change objects and the
@@ -105,7 +153,11 @@ export async function judgeWitness({ unit, w, once }) {
     const nonrepeat = await nonrepeatDetail({ unit, w, full, wh, ordinary: x, varied, movedAttempted, failed, input });
     return { ...judgment, nonrepeat };
   };
-  if (text(x.parent) === text(x.candidate)) return rejected(out('does not repeat', 'the recorded input gives the two versions equal results'), 'ordinary-equal');
+  if (text(x.parent) === text(x.candidate)) {
+    const original = await rejected(out('does not repeat', 'the recorded input gives the two versions equal results'), 'ordinary-equal');
+    const fault = allowHistory && w.input !== 0 && !broken('replay-draw-history') && earlierFault(x, w, full, wh);
+    return fault ? replayHistory({ unit, w, once, plan: historyPlan, fault, direct: x, original }) : original;
+  }
   // the record not given again (both full results, or a row's difference at its field): its old answer, word for word
   const notAgain = (() => {
     if (!full && diffOf(x.atField) !== diffOf(wh)) return out('does not repeat', `the recorded input gives another difference at ${wh.field} than the witness's`);
@@ -143,8 +195,12 @@ export async function judgeWitness({ unit, w, once }) {
   return out('does not repeat', 'with the clock and the random source moved, the two versions differ in another way: the difference follows the clock or the random source');
 }
 // a row or a witness as the entries take it: the witness, and the seed, n and ms of the run that made it
-export function witnessOf(doc) {
+export function witnessOf(doc, explicit = {}) {
   const w = doc && doc.witness && typeof doc.witness === 'object' ? doc.witness : doc;
   const bound = doc?.bound ?? doc?.certificate?.lanes?.B?.bound ?? {};
-  return { w, seed: w?.record?.seed ?? bound.seed ?? 1, n: bound.n ?? 100, ms: bound.ms ?? 2000 };
+  const seeds = [explicit.seed, w?.record?.seed, bound.seed].filter(v => v != null).map(Number);
+  const counts = [explicit.n, bound.n].filter(v => v != null).map(Number);
+  const unique = xs => xs.length && xs.every(v => Number.isSafeInteger(v) && v === xs[0]);
+  const historyPlan = unique(seeds) && unique(counts) ? { seed: seeds[0], n: counts[0] } : null;
+  return { w, historyPlan, seed: w?.record?.seed ?? bound.seed ?? 1, n: bound.n ?? 100, ms: bound.ms ?? 2000 };
 }
