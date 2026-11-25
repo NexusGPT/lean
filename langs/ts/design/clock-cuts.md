@@ -59,3 +59,7 @@ The module unit's draws (exec/run.mjs runModuleUnit) keep the same record: each 
 and bound (`unknown` when the evaluation names none), the inputs run and the inputs completed on both sides. It is on the
 bound before every return past the draws, and on a harness stop's ASK. On the reach run's records (rep3) 47 of the 75
 PASS-bounded rows were module units with no record. tests/clock-cuts-module.mjs reads it by an injected cut.
+
+## Input cost at the unit processor bound
+
+On a CPU kill the existing clockCuts.killed.detail gives the phase, completed paired draws and search inputs, the current input and the costliest completed one. A module input has no positional arguments. Preparation can stop before any input exists. Size is the type and top-level length from the captured arguments, without string contents, keys or object traversal. CPU seconds refer to the worker; the parent watchdog supplies the last reading for the interrupted input. A statement span is the most recent available at a worker breadcrumb on that side. It is null if no span was transmitted before the kill. LEAN_BREAK=cpu-cut-inputs removes this detail. Regular verdicts and their evidence use the same rules with either setting.

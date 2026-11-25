@@ -13,7 +13,7 @@ try {
     process.env.LEAN_BREAK = [restore, disabled ? 'cpu-cut-inputs' : ''].filter(Boolean).join(',');
     const result = await runPair(settings);
     const killed = result.bound?.clockCuts?.killed;
-    console.log('ROW', disabled ? 'disabled' : 'enabled', JSON.stringify({verdict: result.verdict, reason: result.reason, clockCuts: result.bound?.clockCuts}));
+    console.log('ROW', disabled ? 'disabled' : 'enabled', JSON.stringify(result));
     assert.equal(result.verdict, 'ASK', result.reason);
     assert.equal(killed?.bound, 'CPU-time', result.reason);
     assert.match(result.reason, /^spin-bound:.*CPU-time bound/);
