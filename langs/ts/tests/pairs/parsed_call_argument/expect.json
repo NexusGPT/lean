@@ -19,6 +19,15 @@
           "targets": 2,
           "reached": 0
         }
+      },
+      {
+        "file": "index.ts",
+        "unit": "narrowedPeer",
+        "verdict": "ASK",
+        "reach": {
+          "targets": 2,
+          "reached": 0
+        }
       }
     ]
   }
