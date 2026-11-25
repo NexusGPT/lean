@@ -132,7 +132,12 @@ async function replayHistory({ unit, w, once, plan, fault, direct, original, che
   catch (error) { stopped = error?.message ?? String(error); }
   if (stopped || judged.result === 'cannot be replayed') return stoppedHistory({...original,historyReplay:history},stopped ?? judged.why);
   const reason = `replayed after its ${w.input} earlier draws`;
-  return { ...judged, why: reason + ': ' + judged.why, historyReplay: { ...history, status: 'compared', reason } };
+  // An old witness can establish its world by its numbered prefix. If it supplied a map,
+  // the direct run must also have stayed inside that map before an equal result can retire it.
+  const historyProof = !w.worldChoices || original.worldProof?.proof === 'mounted';
+  return { ...judged, ...(historyProof && judged.nonrepeat?.failed === 'ordinary-equal' ?
+    {worldProof:{proof:'history',unmatched:original.worldProof?.unmatched ?? {parent:0,candidate:0}}} : {}),
+    why: reason + ': ' + judged.why, historyReplay: { ...history, status: 'compared', reason } };
 }
 
 export async function judgeWitness({ unit, w, once, historyPlan, checkpoint, allowHistory = true }) {
@@ -285,8 +290,7 @@ export async function judgeKept({unit, w, kept = [w], historyPlan, judge, checkp
         continue;
       }
     }
-    const proof = r.historyReplay?.status === 'compared' && r.historyReplay.attempted
-      ? {proof:'history',unmatched:{parent:0,candidate:0}} : r.worldProof;
+    const proof = r.worldProof;
     if (ordinaryEqual(r) && proof) {
       retired.push({...attempt,...proof,ordinary:r.nonrepeat.ordinary});
       inputs.add(text([evidence.input,evidence.quiet ?? evidence.record?.quiet]));
