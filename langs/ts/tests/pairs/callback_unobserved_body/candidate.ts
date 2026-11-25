@@ -1,4 +1,10 @@
-export function prepare(read: () => { sample(): string }) {
+type Entry = MissingEntry;
+export function prepare() {
   const answer: unknown = "ready";
-  return (): unknown => { const unused = read().sample; return answer; };
+  const changed = (entry: Entry) => entry.value === "ready";
+  return (input: { entries: [Entry] }): unknown => {
+    const [entry] = input.entries;
+    const unused = entry.value;
+    return answer;
+  };
 }
