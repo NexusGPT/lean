@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { completingFloor } from '../reach-row.mjs';
+import { pairRepo } from './pr-pair.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'common-domain-'));
+try {
+  const repo = path.join(tmp, 'repo');
+  const { base, head } = pairRepo(path.join(here, 'fixtures/common-domain'), repo);
+  const out = path.join(tmp, 'report.json');
+  const run = spawnSync(process.execPath, [path.join(here, '../pr.mjs'), '--repo', repo, '--base', base, '--head', head,
+    '--out', path.join(tmp, 'report.md'), '--json', out, '--runs-dir', path.join(tmp, 'runs'), '--no-project', '--fresh'], { encoding: 'utf8' });
+  assert.ok(fs.existsSync(out), run.stderr);
+  const rows = JSON.parse(fs.readFileSync(out)).rows;
+  const row = name => { const r = rows.find(x => x.unit === name); assert.ok(r, name); return r; };
+  const positive = row('narrow');
+  assert.equal(positive.verdict, 'PASS-bounded', 'both declarations admit the positional common inputs');
+  assert.ok(positive.commonDomain.compared >= completingFloor());
+  assert.equal(positive.sameArgument.drawnApart, 0);
+  assert.ok(positive.commonDomain.positions.some(p => p.parent === 'string' && p.candidate.includes("'left'")));
+  assert.equal(positive.reach.reached, positive.reach.targets);
+  for (const side of ['parent', 'candidate']) assert.ok(positive.reach.completed.some(x => x.side === side));
+  for (const name of ['disjoint', 'unknownType', 'widened']) assert.equal(row(name).verdict, 'ASK', name);
+  assert.equal(row('reorder').verdict, 'WITNESS');
+  assert.equal(row('reorder').commonDomain, undefined);
+  console.log('common-domain: admitted positional comparisons, completion and four refusal controls pass');
+} finally { fs.rmSync(tmp, { recursive: true, force: true }); }
