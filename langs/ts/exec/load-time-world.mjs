@@ -36,6 +36,21 @@ export function loadSites(sf, src, limit) {
       sites.push({ ...imports.get(fn.text), binding: d.name.text, operation: call ? 'call' : 'import', slots });
     }
   }
+  // A direct named import is already a live binding. Read it from the linked
+  // namespace, without adding an import that the compiler would have erased.
+  if (!sites.length) {
+    const used = new Set();
+    const visit = node => {
+      if (ts.isTypeNode(node) || ts.isImportDeclaration(node)) return;
+      if (ts.isIdentifier(node) && imports.has(node.text)) used.add(node.text);
+      ts.forEachChild(node, visit);
+    };
+    for (const st of sf.statements) visit(st);
+    if (used.size > limit) return null;
+    for (const binding of used) {
+      sites.push({ ...imports.get(binding), binding, operation: 'named-import', slots: [] });
+    }
+  }
   if (!sites.length) return null;
   const marks = context => root => {
     const visit = n => {
@@ -63,7 +78,10 @@ export function readLoadWorld(mod, edges) {
   const out = [];
   for (const [i, site] of mod.leanLoadSites.entries()) {
     const dep = edges.get(site.spec);
-    if (dep?.status !== 'evaluated' || !dep.leanInstallEntry) return [];
+    if (dep?.status !== 'evaluated' || !dep.leanInstallEntry) {
+      if (site.operation === 'named-import') continue;
+      return [];
+    }
     const inputs = [];
     const witness = v => {
       if (scalar(v)) return v;
@@ -77,7 +95,7 @@ export function readLoadWorld(mod, edges) {
       if (value === undefined) return [];
       inputs.push(value);
     }
-    const result = witness(data[i][0]);
+    const result = witness(site.operation === 'named-import' ? dep.namespace[site.name] : data[i][0]);
     if (result === undefined) return [];
     out.push({ binding: site.binding, module: site.spec, entry: dep.leanInstallEntry, member: site.name, operation: site.operation, inputs, result });
   }
@@ -94,7 +112,9 @@ export function requestedBindings(reading, unit, fakes, limit) {
   const used = new Set();
   const visit = node => {
     if (ts.isIdentifier(node)) {
-      const decl = checker.getSymbolAtLocation(node)?.valueDeclaration;
+      const sym = checker.getSymbolAtLocation(node);
+      const decl = sym?.valueDeclaration;
+      if (sym?.declarations?.some(ts.isImportSpecifier)) used.add(node.text);
       if (decl && ts.isVariableDeclaration(decl) && decl.parent.parent.parent === sf) used.add(decl.name.getText(sf));
     }
     if (!ts.isFunctionLike(node)) ts.forEachChild(node, visit);

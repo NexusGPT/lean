@@ -7,3 +7,5 @@ On the real attempt the original named import or direct call initializes the con
 The new retry can replace its first row only with this evidence for every requested binding. A missing installation, a different binding, an unobserved result, a pending task or a world operation supplies none. The switch is `LEAN_BREAK=load-time-world`. Older retry paths keep their own decisions. No dependency is installed by this step.
 
 The site and argument counts use the existing free-pass bound. The record holds finite numbers, booleans, null, strings up to 256 characters and named-export references. Constructors, computed callees, nested argument expressions and an unexported object returned by a factory remain outside this reading.
+
+A named import used directly can carry its value from the installed module's linked namespace. An erased import contributes no value. A package lookup outside its install, including a caught lookup failure, or a test that resets its module graph invalidates this evidence.
