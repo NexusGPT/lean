@@ -59,6 +59,49 @@
       "breaks": [
         "written-separating-examples"
       ]
+    },
+    {
+      "file": "unit.ts",
+      "unit": "first",
+      "project": true,
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "statements": {
+            "reached": 2,
+            "missed": [],
+            "unreached": [],
+            "gaps": [],
+            "survivors": []
+          },
+          "examples": {
+            "sites": [
+              {
+                "source": "statement-aim",
+                "kind": "changed-return",
+                "lines": [
+                  7,
+                  7
+                ],
+                "statement": "C:s1"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "new:draws",
+          "drawn": 30,
+          "written": {
+            "cases": 2,
+            "reachedBody": 2,
+            "by": {
+              "drawn": 1,
+              "search": 1
+            }
+          }
+        }
+      ]
     }
   ]
 }
