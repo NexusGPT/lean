@@ -99,18 +99,18 @@ async function definitionPairs() {
       const dest = old ? 'first' : 'second';
       const main = files[side] = path.join(dir, 'main.ts');
       const edges = loaded[side] = new Map();
-      const edge = (from, to) => edges.set(path.join(dir, from + '.ts') + '\\0./' + to, path.join(dir, to + '.ts'));
+      const edge = (from, to) => edges.set(path.join(dir, from + '.ts') + '\0./' + to, path.join(dir, to + '.ts'));
       edge('main', dest);
       if (label === 'inferred name') {
         const name = old ? 'left' : 'right';
         write(dest, 'export const ' + name + ' = (x: number) => x;');
-        write('main', 'import { ' + name + ' as helper } from "./' + dest + '";\\nexport function read() { return helper.name; }');
+        write('main', 'import { ' + name + ' as helper } from "./' + dest + '";\nexport function read() { return helper.name; }');
       } else if (label === 'two live copies') {
         const body = 'export function helper(x: number) { return x; }';
         write('first', body);
         write(dest, body);
         edge('main', 'first');
-        write('main', 'import { helper } from "./' + dest + '";\\nimport { helper as original } from "./first";\\nexport function read() { return helper === original; }');
+        write('main', 'import { helper } from "./' + dest + '";\nimport { helper as original } from "./first";\nexport function read() { return helper === original; }');
       } else {
         const fn = 'export function item(x: number) { return x; }';
         const other = old ? 'one' : 'two';
@@ -118,8 +118,8 @@ async function definitionPairs() {
         write(other, fn);
         edge(dest, 'one');
         edge(dest, other);
-        write(dest, 'import { item as a } from "./one";\\nimport { item as b } from "./' + other + '";\\nexport function helper() { return a === b; }');
-        write('main', 'import { helper } from "./' + dest + '";\\nexport function read() { return helper(); }');
+        write(dest, 'import { item as a } from "./one";\nimport { item as b } from "./' + other + '";\nexport function helper() { return a === b; }');
+        write('main', 'import { helper } from "./' + dest + '";\nexport function read() { return helper(); }');
       }
     }
     const row = rebindings(files.parent, files.candidate, roots, loaded).find(r => r.name === 'helper');
