@@ -1022,6 +1022,7 @@ async function adviceLabels(add) {
     ['deleted-place', scriptRow('runtime', 'deleted-place', 'changedLines gives a side that lost lines a gap and a replacement none; pair deleted_place through pr.mjs: a cleanup deleted from or added to a catch is a WITNESS, a local\'s cleanup stays PASS-bounded, a catch no input enters stays ASK', [path.join(here, 'deleted-place.mjs')], lastLine)],
     ['deleted-place-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'deleted-place.mjs'), '--break']); add('runtime', 'deleted-place --break', 'red without the mechanism', r.status === 1, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('FAIL')).join(' | ').slice(0, 300)); }],
     // (lane m-catch-deleted-change, design/completing-floor.md) a bounded PASS names the inputs that complete its changed statements (reach.completing) and asks under the floor
+    ['clock-timeline', scriptRow('runtime', 'clock-timeline', 'the seed and fired timers drive one observable timeline', [path.join(here, 'clock-timeline.mjs')], lastLine)],
     ['timeout-detail', scriptRow('runtime', 'timeout-detail', 'record the bound and phase of a side cut on input zero', [path.join(here, 'timeout-detail.mjs')], lastLine)],
     ['written-score', scriptRow('runtime', 'written-score', 'distinguish a timed-out written test score from caught none', [path.join(here, 'written-score.mjs')], lastLine)],
     ['aim-floor', scriptRow('runtime', 'aim-floor', 'aim at a statement below its completing floor', [path.join(here, 'aim-floor.mjs')], lastLine)],
