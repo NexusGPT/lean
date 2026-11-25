@@ -167,11 +167,22 @@ function freeSame(a, b, depth = 0) {
     const u = boundTo(a.sf, x, n), v = boundTo(b.sf, y, n);
     if (u.kind === 'package' || v.kind === 'package') { if (u.kind === v.kind && u.key === v.key) continue; return { same: false, why: `moved: it reads ${n}, which binds another thing where it moved` }; }
     if (u.kind !== 'decl' || v.kind !== 'decl') return { same: false, why: `moved: it reads ${n}, whose binding is not found on one side (${u.why ?? v.why})` };
+    if (!broken('bound-definition') && (!immediateBinding(u.st) || !immediateBinding(v.st))) return { same: false, why: `moved: ${n} has no immutable or directly declared value` };
     if (u.text !== v.text) return { same: false, why: `moved: it reads ${n}, which binds another declaration where it moved` };
     const r = freeSame({ sf: u.sf, st: u.st }, { sf: v.sf, st: v.st }, depth + 1);
     if (!r.same) return r;
   }
   return { same: true };
+}
+function constantValue(st) {
+  if (!st || !ts.isVariableStatement(st) || !(st.declarationList.flags & ts.NodeFlags.Const) || st.declarationList.declarations.length !== 1) return null;
+  return st.declarationList.declarations[0].initializer ?? null;
+}
+function immediateBinding(st) {
+  if (ts.isFunctionDeclaration(st)) return !!st.body;
+  const v = constantValue(st);
+  return v && (ts.isArrowFunction(v) || ts.isFunctionExpression(v) || ts.isStringLiteral(v) || ts.isNumericLiteral(v) ||
+    [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(v.kind));
 }
 function movedText(localSf, name, importer, spec, imported) {
   if (imported !== name) return { same: false, why: 'moved under another name' };
@@ -181,12 +192,110 @@ function movedText(localSf, name, importer, spec, imported) {
   const sa = declStatement(localSf, name, false), sb = declStatement(sf, name, true);
   const a = sa ? declText(localSf, sa) : null, b = sb ? declText(sf, sb) : null;
   if (a === null || b === null) return { same: false, why: 'its declaration not found on one side' };
+  if (!broken('bound-definition') && (!immediateBinding(sa) || !immediateBinding(sb) || sb.modifiers?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword)))
+    return { same: false, why: 'moved: mutable, initialized by computation, or a different export channel' };
   if (a !== b) return { same: false, why: 'moved, its declaration text changed' };
   if (broken('import-bind-free')) return { same: true, why: 'moved: the same declaration text in the imported file' }; // (m-hard-ask) LEAN_BREAK=import-bind-free: the text alone, as before
   const free = freeSame({ sf: localSf, st: sa }, { sf, st: sb });
   return free.same ? { same: true, why: 'moved: the same declaration text in the imported file, and every name of its module it reads binds the same' } : free;
 }
-export function rebindings(parent, candidate, roots) {
+// Trace a named binding through the files the sandbox actually loaded. Keep a
+// small, closed dependency graph. Missing or ambiguous evidence leaves the ASK.
+function definition(side, binding, name, loaded) {
+  if (!binding || binding.by === 'import' && (!binding.imported || ['*', 'default'].includes(binding.imported))) return null;
+  const seen = new Map();
+  let budget = 64;
+  function read(file) {
+    if (!file || !/\.[cm]?[jt]sx?$/.test(file) || /\.d\.[cm]?ts$/.test(file)) return null;
+    if (seen.has(file)) return seen.get(file);
+    if (seen.size >= 12 || fs.statSync(file).size > 262144) return null;
+    const sf = readSf(file);
+    const parsed = sf && !sf.parseDiagnostics.length ? sf : null;
+    seen.set(file, parsed);
+    return parsed;
+  }
+  const literal = e => e && (ts.isStringLiteral(e) || ts.isNumericLiteral(e) || [ts.SyntaxKind.TrueKeyword,ts.SyntaxKind.FalseKeyword,ts.SyntaxKind.NullKeyword].includes(e.kind));
+  const edge = (file,spec) => loaded?.get(path.resolve(file) + '\0' + spec);
+  function lookup(file, key, exported, depth) {
+    if (--budget < 0 || depth > FREE_DEPTH + 1 || key === 'default') return null;
+    const sf = read(file);
+    if (!sf) return null;
+    // A const arrow with no captured values is independent of unrelated imports.
+    // Its immutable binding also rules out later reassignment or a call at initialization.
+    const own = declStatement(sf, key, exported ? true : undefined);
+    const val = constantValue(own);
+    if (val && ts.isArrowFunction(val) && !own.modifiers?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword) &&
+        val.parameters.every(p => ts.isIdentifier(p.name) && !p.initializer && !p.modifiers)) {
+      const parameters = new Set(val.parameters.map(p => p.name.text));
+      function closed(n) {
+        if (ts.isTypeNode(n)) return true;
+        if (ts.isIdentifier(n)) return parameters.has(n.text);
+        if (ts.isFunctionLike(n) || ts.isMetaProperty(n) || n.kind === ts.SyntaxKind.ThisKeyword || n.kind === ts.SyntaxKind.ImportKeyword) return false;
+        return !ts.forEachChild(n, child => !closed(child) || undefined);
+      }
+      if (closed(val.body)) return ['closed arrow', declPrinter.printNode(ts.EmitHint.Unspecified, val, sf)];
+    }
+    let result = null;
+    for (const st of sf.statements) {
+      if (ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isEmptyStatement(st)) continue;
+      if (ts.isExportDeclaration(st)) {
+        if (st.isTypeOnly) continue;
+        if (!st.moduleSpecifier || !ts.isStringLiteral(st.moduleSpecifier) || !st.exportClause || !ts.isNamedExports(st.exportClause)) return null;
+        const es = st.exportClause.elements.filter(e => !e.isTypeOnly);
+        // A forwarding module contributes no extra initializers or side imports.
+        if (sf.statements.filter(x=>!ts.isInterfaceDeclaration(x) && !ts.isTypeAliasDeclaration(x)).length !== 1) return null;
+        const e = es.find(x=>x.name.text === key);
+        return exported && e ? lookup(edge(file,st.moduleSpecifier.text),(e.propertyName ?? e.name).text,true,depth+1) : null;
+      }
+      if (ts.isImportDeclaration(st)) {
+        if (st.importClause?.isTypeOnly) continue;
+        const list = st.importClause?.namedBindings;
+        if (!ts.isStringLiteral(st.moduleSpecifier) || st.importClause?.name || !list || !ts.isNamedImports(list)) return null;
+        // Every runtime import here must come from a passive, inspectable module.
+        for (const el of list.elements) {
+          if (el.isTypeOnly) continue;
+          const dep = lookup(edge(file,st.moduleSpecifier.text),(el.propertyName ?? el.name).text,true,depth+1);
+          if (!dep) return null;
+          if (!exported && el.name.text === key) result = dep;
+        }
+        continue;
+      }
+      const variable = ts.isVariableStatement(st) && (st.declarationList.flags & ts.NodeFlags.Const) && st.declarationList.declarations.length === 1 ? st.declarationList.declarations[0] : null;
+      if (variable ? !ts.isIdentifier(variable.name) || !literal(variable.initializer) : !ts.isFunctionDeclaration(st) || !st.body || !st.name) return null;
+      if ((variable?.name ?? st.name).text !== key) continue;
+      if (result || st.modifiers?.some(m=>m.kind === ts.SyntaxKind.DefaultKeyword) || (exported && !st.modifiers?.some(m=>m.kind === ts.SyntaxKind.ExportKeyword))) return null;
+      if (variable) { result = ['constant', variable.initializer.getText(sf)]; continue; }
+      const params = new Set();
+      for (const p of st.parameters) {
+        if (!ts.isIdentifier(p.name) || p.initializer || p.modifiers) return null;
+        params.add(p.name.text);
+      }
+      let ok = true;
+      const free = new Set();
+      function walk(node) {
+        if (!ok || ts.isTypeNode(node)) return;
+        if (ts.isFunctionLike(node) || ts.isClassLike(node) || ts.isVariableDeclaration(node) || ts.isMetaProperty(node) ||
+            [ts.SyntaxKind.ThisKeyword,ts.SyntaxKind.SuperKeyword,ts.SyntaxKind.ImportKeyword].includes(node.kind)) { ok=false; return; }
+        if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) && !params.has(node.text)) free.add(node.text);
+        ts.forEachChild(node,walk);
+      }
+      walk(st.body);
+      if (!ok) return null;
+      // Preserve literal contents, including whitespace within a string.
+      result = ['function',declPrinter.printNode(ts.EmitHint.Unspecified,st,sf).replace(/^export\s+/,'')];
+      for (const n of free) {
+        const dep = lookup(file,n,false,depth+1);
+        if (!dep) return null;
+        result.push([n,dep]);
+      }
+    }
+    return result;
+  }
+  return binding.by === 'local' ? lookup(side.file,name,false,0) : lookup(edge(side.file,binding.spec),binding.imported,true,0);
+}
+
+
+export function rebindings(parent, candidate, roots, loaded = {}) {
   typeOnlyOut = !broken('import-bind-type-only');
   const pt = fs.readFileSync(parent, 'utf8'), ct = fs.readFileSync(candidate, 'utf8');
   const ch = changedLines(pt, ct);
@@ -198,6 +307,7 @@ export function rebindings(parent, candidate, roots) {
     if (ptx === ctx || (pb?.by !== 'import' && cb?.by !== 'import')) continue;
     const usedP = P.unchangedUses(name), usedC = C.unchangedUses(name);
     if (!usedP.length && !usedC.length) continue; // only names no unchanged line uses: added or removed
+    let definitionCompared = false;
     let same = false, why = 'not both an import of a relative path';
     if (pb?.by === 'import' && cb?.by === 'import' && pb.imported && pb.imported === cb.imported) {
       const fp = resolveRelative(parent, pb.spec), fc = resolveRelative(candidate, cb.spec);
@@ -207,8 +317,16 @@ export function rebindings(parent, candidate, roots) {
     } else if (pb?.by === 'import' && cb?.by === 'import') why = 'another imported name';
     else if (!broken('import-bind-moved') && pb?.by === 'local' && cb?.by === 'import' && cb.spec) ({ same, why } = movedText(P.sf, name, candidate, cb.spec, cb.imported)); // (m-hard-ask) moved out of the file
     else if (!broken('import-bind-moved') && pb?.by === 'import' && cb?.by === 'local' && pb.spec) ({ same, why } = movedText(C.sf, name, parent, pb.spec, pb.imported)); // (m-hard-ask) moved into the file
+    if (!same && !broken('bound-definition') && pb && cb && !broken('import-bind-moved')) {
+      const a = definition(P,pb,name,loaded.parent), b = definition(C,cb,name,loaded.candidate);
+      if (a && b && JSON.stringify(a) === JSON.stringify(b)) {
+        same = true;
+        definitionCompared = true;
+        why = 'the loaded named exports resolve to equal definitions and equal free bindings';
+      }
+    }
     const users = [...new Set(usedC.map((L) => { const u = C.units.filter((x) => L >= x.from && L <= x.to).sort((a, b) => (a.to - a.from) - (b.to - b.from))[0]; return u ? u.name : '(the module\'s top level)'; }))];
-    out.push({ name, line: (cb ?? pb).line, parent: ptx, candidate: ctx, same, why, users });
+    out.push({ name, line: (cb ?? pb).line, parent: ptx, candidate: ctx, same, why, users, ...(definitionCompared ? { definitionCompared } : {}) });
   }
   // (the extension) a local top-level name both sides bind with a run-time value whose own binding text the change
   // rewrites, used by a line it left unchanged, in a value position, outside the declaration: nothing compares what the

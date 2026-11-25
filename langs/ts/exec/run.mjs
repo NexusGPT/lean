@@ -1781,6 +1781,13 @@ export function sandbox(env, root) {
       const o = { own: false, file: null }, ls = env.loadSet, top = !!ls && path.resolve(abs) === ls.own, was = ls ? ls.via : null;
       if (top) ls.via = spec;
       let v; try { v = reqOf(spec, o); } finally { if (top) ls.via = was; }
+      if (ls?.definitions) {
+        const key = abs + '\0' + spec;
+        const file = o.own && o.file && !virtualFiles.has(o.file) ? path.resolve(o.file) : null;
+        if (ls.definitions.has(key)) {
+          if (ls.definitions.get(key) !== file) ls.definitions.set(key, null);
+        } else if (ls.definitions.size < 1024) ls.definitions.set(key, file);
+      }
       if (!o.own) env.worldOpCount = (env.worldOpCount ?? 0) + 1;
       // (the lead, 23 Nov) a relative request the world answers is keyed by its resolved path from the side's own folder,
       // never by its text, under its own prefix: asset: (an asset), unloaded: (a file of the tree that did not load: a
@@ -2391,6 +2398,7 @@ const notKept = (bucket) => { const n = lateKeep[bucket]; lateKeep[bucket] = 0; 
 // drained before the timed load. The record names what it paid (bound.coldLoad: ms, files compiled).
 // LEAN_BREAK=cold-load skips it: input 0 pays the compile inside its bound again.
 const coldLoads = new Map();
+const coldDefinitions = new WeakMap();
 const coldLoadSets = new Map(); // (lane m-merge-lean) the side's first load: every module it loaded, with the own import it came through
 const coldKey = (side) => `${side.file}\u0000${probes ? 'probes' : ''}`;
 export const coldLoadOf = (side) => coldLoads.get(coldKey(side)) ?? null;
@@ -2401,9 +2409,9 @@ async function warmCompile(side, root, who = null) {
   const t0 = Date.now(), before = siteCompiles.size;
   const env = new Environment(0); env.wholeLoad = true; // (design/load-trace-guard.md) the module unit's load: past the run's count, so the whole graph compiles here
   const box = sandbox(env, root);
-  if (!broken('load-difference')) env.loadSet = { own: path.resolve(side.file), map: new Map(), via: null }; // (lane m-merge-lean) what this first load loads (sandbox req)
-  try { box.load(side.file); } catch { /* the timed load reports what the module does; the warm load only compiles */ }
-  if (env.loadSet) { coldLoadSets.set(key, env.loadSet.map); env.loadSet = null; }
+  if (!broken('load-difference')) env.loadSet = { own: path.resolve(side.file), map: new Map(), via: null, definitions: broken('bound-definition') ? null : new Map() }; // (lane m-merge-lean) what this first load loads (sandbox req)
+  try { box.load(side.file); } catch { if (env.loadSet) env.loadSet.definitions = null; /* the timed load reports the failure */ }
+  if (env.loadSet) { if (env.loadSet.definitions && !env.loadThrew) coldDefinitions.set(env.loadSet.map, env.loadSet.definitions); coldLoadSets.set(key, env.loadSet.map); env.loadSet = null; }
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
   if (who && !broken('realm-phase-guards')) realmGuard(who, 'warm compile', 'warm compile', true); // (the phase guards) the compile's load leaves the realm as it found it
@@ -3823,7 +3831,10 @@ async function runModuleUnitDrawn(opts) {
   // name now bound to another function reads the same here. Else the module unit asks and names the units that use it.
   // LEAN_BREAK=import-bind: PASS-bounded as before
   if (!broken('import-bind')) {
-    let rb; try { rb = rebindings(parent, candidate, roots); } catch (e) { rb = [{ error: String(e?.message ?? e).slice(0, 160) }]; }
+    let rb; try { rb = rebindings(parent, candidate, roots, Object.fromEntries(Object.entries(sides).map(([key, side]) =>
+      [key, coldDefinitions.get(coldLoadSets.get(coldKey(side)))]))); } catch (e) { rb = [{ error: String(e?.message ?? e).slice(0, 160) }]; }
+    const shown = rb.filter(x => x.definitionCompared);
+    if (shown.length) bound.equalBindings = shown.map(x => ({ name: x.name, parent: x.parent, candidate: x.candidate, why: x.why }));
     const open = rb.filter((x) => !x.same);
     if (open.length) { const x = open[0]; bound.rebound = open; return { verdict: 'ASK', unit, reason: x.error ? `module unit: its changed imports could not be read (${x.error}); what they bind is not compared` : x.why === 'a local declaration rewritten' ? `module unit: the declaration at line ${x.line} rewrites ${x.name} (the parent: ${x.parent}; now: ${x.candidate}); what it binds is not compared; the units that use it: ${x.users.join(', ') || 'none named'}` : `module unit: the import at line ${x.line} binds ${x.name} to ${x.candidate} where the parent bound ${x.parent} (${x.why}); what it binds is not compared; the units that use it: ${x.users.join(', ') || 'none named'}${open.length > 1 ? `; ${open.length - 1} more name(s): ${open.slice(1, 6).map((y) => y.name).join(', ')}` : ''}`, bound }; }
   }

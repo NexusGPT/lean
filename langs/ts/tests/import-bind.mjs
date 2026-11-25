@@ -73,6 +73,17 @@ async function definitionPairs() {
     }
     const row = rebindings(files.parent,files.candidate,roots,loaded).find(r=>r.name==='helper');
     check(label, row?.same===want, JSON.stringify(row));
+    if (label === 'named forwarding chain') {
+      for (const off of [false,true]) {
+        const output = path.join(tmp, off ? 'disabled.json' : 'enabled.json');
+        const env = off ? { ...process.env, LEAN_BREAK: [process.env.LEAN_BREAK,'bound-definition'].filter(Boolean).join(',') } : process.env;
+        spawnSync(process.execPath,[path.join(lean,'exec/run.mjs'),'--parent',files.parent,'--candidate',files.candidate,
+          '--unit','(module)','--n','4','--no-project','--out',output],{cwd:lean,env});
+        const observed = JSON.parse(fs.readFileSync(output,'utf8'));
+        check('actual loaded binding '+(off ? 'disabled' : 'enabled'), off ? observed.verdict === 'ASK' :
+          observed.verdict === 'PASS-bounded' && observed.bound?.equalBindings?.[0]?.name === 'helper', observed.verdict);
+      }
+    }
   }
   for (const [label, declaration, expected] of [
     ['exported arrow moves', 'export const helper = (n: number) => n + 1;', true],
