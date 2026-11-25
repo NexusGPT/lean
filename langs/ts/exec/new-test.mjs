@@ -20,8 +20,8 @@ import { runTests, ofRunner, TEST_MODULES } from './new-tests.mjs'; // (lane w9d
 import { environmentOf, ownRun, namingRun, siblingRun, readsAs, aliasTarget } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration; (lane hs-runner-manifest) the repository's run of a file
 import { ownMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) a builtin's member lean linked as Node's own
 import { inputsFor, WORLD, changedTurn } from './gen.mjs';
-import { edgeInput, member } from './declared.mjs';
-import { HANDED_CALL } from './spec.mjs';
+import { admitted, edgeInput, member } from './declared.mjs';
+import { HANDED_CALL, specOf } from './spec.mjs';
 import { pickUnit, observe, treeOf, registerSide } from './run.mjs'; // (lane w9g11) registerSide: a mutant's or a sibling's copy stands for the candidate
 import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
@@ -34,7 +34,7 @@ import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant l
 import { addInput, statementTable, summaryOf } from './behaviour.mjs'; // (lane w9ct) the behaviour record the writer prints (design/w9ct-behaviour-records.md)
 import { searchInputs, applyRecipe, recipeText, MEET_TIER } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
 
-import { arrayMoves, literalData, separatingValue, eachSurvivor, EXAMPLE_SHARE } from './written-examples.mjs';
+import { constructorLookup, preparationRoutes, arrayMoves, literalData, observedReturn, separatingValue, eachSurvivor, EXAMPLE_SHARE } from './written-examples.mjs';
 
 export const CASES = 12; // the cases a proposed test holds at most (design/constants.md)
 // (lane m-speed) LEAN_UNIT_TRACE=1, a measuring aid off by default: a new unit's thread CPU by stage, each stage's own
@@ -3584,7 +3584,7 @@ export function observedText({ unit, binding, defaultExport = false, importFrom,
   return { text, cases: texts.size, inputs: [...texts.values()], ...(held.length ? { packages: [...lacking.keys()].sort() } : {}), ...(broken('observed-members') ? {} : { members }) };
 }
 
-async function writeRoute({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, heldGlobals = [], reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
+async function writeRoute({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, exactOptional = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, heldGlobals = [], reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
   // the unit as the repository's runner imports it: a top-level binding the module exports under its own name, or its default
   let exported = spec?.exported ?? null, binding = unit.includes('.') ? null : unit;
   const componentSource = !broken('component-source') && !!sourceName && isComponent(String(sourceName).replace(/\.[cm]?[jt]sx?$/, ''));
@@ -4386,96 +4386,166 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // probes use the runner's assertion observation, so a thrown exception,
     // missing import, absent case or world request provides no expected value.
     const argumentExamples = !broken('written-separating-examples');
-    if (argumentExamples && checking && !own && !scripted && !built.callers &&
+    const preparedExamples = !(own && needsExport) && !broken('written-public-preparation') && !!resetRow?.moduleReset;
+    if ((argumentExamples || preparedExamples) && checking && !scripted && !built.callers &&
         (!through || needsExport) && binding && DIALECT[dialect]?.style === 'expect' &&
         record.check?.passed && record.check.selected === record.check.passed &&
         record.mutants?.sites?.some(s => s.confirmed === false)) {
       const cap = clockBound(killBound() * EXAMPLE_SHARE);
       const expired = () => cap.over() || kills.clock.over();
       const originalRecord = { text: record.text, check: record.check, cases: record.cases, mutants: record.mutants };
-      const added = [];
-      const subject = exported === 'default' ? 'default' : binding;
-      await eachSurvivor(kills.planted.entries(), expired, async ([index, mutant]) => {
-        if (record.mutants.sites[index].confirmed !== false || !mutant.virtual) return false;
-        const seen = new Set();
-        async function* examples() {
-          for (const c of usable) {
-            if (!c.receiver && !c.world && !c.standIn && literalData(c.args) && Object.hasOwn(c.outcome ?? {}, 'returned'))
-              yield {args:c.args, kind:'argument'};
-          }
-          if (!searchOwn || searchOwn.member || expired()) return;
-          const start = usable.find(c => !c.via && !c.receiver && !c.standIn);
-          if (!start) return;
-          const recipe = { from:start.draw ?? start.i, changes:[] };
-          const statement = statementOf(listed, at, mutant.lines[0]);
-          const moves = arrayMoves(reading?.sf, unit, mutant.lines, start.args);
-          if (statement) moves.push(...await searchOwn.changes(recipe, searchOwn.plan([statement]).literals));
-          for (const move of moves.slice(0, SURVIVOR_TRIES)) {
-            if (expired()) return;
-            const c = (await searchOwn.run({...recipe, changes:[move]}))?.case;
-            if (c && !c.world && !c.standIn && literalData(c.args) && Object.hasOwn(c.outcome ?? {}, 'returned'))
-              yield {args:c.args, kind:'argument'};
-          }
-        }
-        for await (const proposal of examples()) {
+      try {
+        const added = [];
+        const subject = exported === 'default' ? 'default' : binding;
+        const routes = preparedExamples ? preparationRoutes(reading, unit, expired) : [];
+        const lookup = preparedExamples && own && constructorLookup(reading, unit);
+        const routeTypes = new Map();
+        for (const route of routes) {
           if (expired()) break;
-          const key = JSON.stringify(proposal);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const title = unit + ' observed example ' + (added.length + 1);
-          const block = expected => [
-            'it(' + JSON.stringify(title) + ', async () => {',
-            "  const subject = await import('" + place.importFrom + "');",
-            '  expect(await subject[' + JSON.stringify(subject) + '](' + proposal.args.map(a => JSON.stringify(a)).join(', ') +
-              ')).toStrictEqual(' + JSON.stringify(expected) + ');', '});', ''
-          ].join('\n');
-          const run = async (body, against) => checkOf({...built, text: record.text + '\n' + body}, {against});
-          const expected = await separatingValue(async (mutated) => {
-            const result = await run(block({$probe:true}), mutated ? mutant.virtual : null);
-            if (result.s.world || result.s.unsettled || result.s.notModelled) return;
-            const outcome = result.outcomes.find(o => o.test === title && o.outcome === 'failed' && o.index === 0);
-            return outcome?.actual;
-          }, expired);
-          if (expected === undefined || expired()) continue;
-          const body = block(expected), original = await run(body, null);
-          if (original.s.selected !== record.check.selected + 1 || original.s.passed !== original.s.selected || original.s.world || expired()) continue;
-          const changed = await run(body, mutant.virtual);
-          if (!changed.outcomes.some(o => o.test === title && o.outcome === 'failed' && o.index === 0 && Object.hasOwn(o,'actual'))) continue;
-          record.text += '\n' + body;
-          record.check = original.s;
-          record.cases++;
-          record.examples ??= {};
-          record.examples[proposal.kind] = (record.examples[proposal.kind] ?? 0) + 1;
-          added.push(title);
-          return true;
+          try {
+            const routeSpec = specOf(candidate, own ? own.class + '.' + route : route, {project, loaded:reading});
+            if (routeSpec.declared) routeTypes.set(route, routeSpec);
+          } catch { /* cannot draw admitted inputs for this operation */ }
         }
-        return false;
-      });
-      if (added.length) {
-        const previous = originalRecord.mutants;
-        const score = structuredClone(previous);
-        let complete = true, changed = 0;
-        for (const [i, mutant] of kills.planted.entries()) {
-          if (expired() || !mutant.virtual) { complete = false; break; }
-          const r = await checkOf({...built, text:record.text}, {against:mutant.virtual});
-          if (!r.s.selected || r.s.world || r.s.notModelled || r.s.unsettled) { complete = false; break; }
-          const failed = r.s.passed < r.s.selected;
-          if (previous.sites[i].confirmed === true && !failed) { complete = false; break; }
-          score.sites[i].confirmed = failed;
-          const proved = r.outcomes.some(o => added.includes(o.test) && o.outcome === 'failed' && o.index === 0 && literalData(o.actual));
-          if (proved && previous.sites[i].confirmed === false) {
-            changed++;
-            if (mutant.killer === null) { score.killed++; score.kinds[mutant.kind].killed++; }
+        await eachSurvivor(kills.planted.entries(), expired, async ([index, mutant]) => {
+          if (record.mutants.sites[index].confirmed !== false || !mutant.virtual) return false;
+          if (added.length) {
+            const current = await checkOf({...built, text:record.text}, {against:mutant.virtual});
+            if (current.outcomes.some(o => added.includes(o.test) && o.outcome === 'failed' && o.index === 0 && observedReturn(o.actual))) return false;
+          }
+          const seen = new Set();
+          async function* examples() {
+            if (lookup && declared) {
+              const base = kept.find(c => c.receiver?.kind === 'constructed' && literalData(c.receiver.args));
+              for (const c of usable) {
+                if (!base || expired()) break;
+                if (c.world || c.standIn || c.receiver?.kind !== 'constructed' || !literalData(c.receiver.args) || !literalData(c.args)) continue;
+                if (c.receiver.declared && admitted(c.receiver.declared, c.receiver.args, {nullable, exactOptional}) !== 'yes') continue;
+                const value = c.receiver.args[lookup.slot];
+                if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+                for (const key of Object.keys(value)) {
+                  const args = [...c.args];
+                  args[lookup.param] = key;
+                  if (admitted(declared, args, {nullable, exactOptional}) === 'yes')
+                    yield {args, ctor:c.receiver.args, baseCtor:base.receiver.args, kind:'prepared', source:'constructor'};
+                }
+              }
+            }
+            for (const [route, routeSpec] of routeTypes) {
+              for (const c of usable) {
+                if (expired()) return;
+                if (c.world || c.standIn || !literalData(c.args) || (own && c.receiver?.kind !== 'constructed')) continue;
+                const ctor = own ? c.receiver.args ?? [] : [];
+                if (!literalData(ctor) || (c.receiver?.declared &&
+                    admitted(c.receiver.declared, ctor, {nullable, exactOptional}) !== 'yes')) continue;
+                const env = Environment.writer(seed, c.draw ?? c.i);
+                const drawn = render(inputsFor(routeSpec, seed, c.draw ?? c.i, env));
+                for (const seedArgs of [c.args, drawn]) {
+                  if (literalData(seedArgs) && seedArgs.length <= routeSpec.declared.params.length && admitted(routeSpec.declared, seedArgs, {nullable, exactOptional}) === 'yes')
+                    yield {args:c.args, route, seedArgs, ctor, kind:'prepared', source:'public-call'};
+                }
+              }
+            }
+            if (!argumentExamples || own) return;
+            for (const c of usable) {
+              if (!c.receiver && !c.world && !c.standIn && literalData(c.args) && Object.hasOwn(c.outcome ?? {}, 'returned'))
+                yield {args:c.args, kind:'argument', source:'drawn'};
+            }
+            if (!searchOwn || searchOwn.member || expired()) return;
+            const start = usable.find(c => !c.via && !c.receiver && !c.standIn);
+            if (!start) return;
+            const recipe = { from:start.draw ?? start.i, changes:[] };
+            const statement = statementOf(listed, at, mutant.lines[0]);
+            const moves = arrayMoves(reading?.sf, unit, mutant.lines, start.args);
+            if (statement) moves.push(...await searchOwn.changes(recipe, searchOwn.plan([statement]).literals));
+            for (const move of moves.slice(0, SURVIVOR_TRIES)) {
+              if (expired()) return;
+              const c = (await searchOwn.run({...recipe, changes:[move]}))?.case;
+              if (c && !c.world && !c.standIn && literalData(c.args) && Object.hasOwn(c.outcome ?? {}, 'returned'))
+                yield {args:c.args, kind:'argument', source:'aimed'};
+            }
+          }
+          // An unavailable plan or a failed fresh load leaves this site as it was.
+          async function* available() {
+            try { yield* examples(); } catch { return; }
+          }
+          for await (const proposal of available()) {
+            if (expired()) break;
+            const key = JSON.stringify(proposal);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const title = unit + ' observed example ' + (added.length + 1);
+            const prepared = proposal.kind === 'prepared';
+            const api = resetRow?.mockObject;
+            const argsText = args => args.map(a => JSON.stringify(a)).join(', ');
+            const block = (expected, setup = true) => [
+              'it(' + JSON.stringify(title) + ', async () => {',
+              ...(prepared ? ["  const {" + api + ": runner} = await import('" + resetRow.globalsModule + "');",
+                '  runner.' + resetRow.moduleReset + '();'] : []),
+              "  const subject = await import('" + place.importFrom + "');",
+              ...(own ? ['  const instance = new subject[' + JSON.stringify(own.exported || own.class) + '](' + argsText(!setup && proposal.baseCtor ? proposal.baseCtor : proposal.ctor) + ');'] : []),
+              ...(proposal.route && setup ? ['  await ' + (own ? 'instance' : 'subject') + '[' + JSON.stringify(proposal.route) + '](' + argsText(proposal.seedArgs) + ');'] : []),
+              '  expect(await ' + (own ? 'instance' : 'subject') + '[' + JSON.stringify(own ? unit.split('.').at(-1) : subject) + '](' +
+                argsText(proposal.args) + ')).toStrictEqual(' + JSON.stringify(expected) + ');', '});', ''
+            ].join('\n');
+            const run = async (body, against) => checkOf({...built, text: record.text + '\n' + body}, {against});
+            const expected = await separatingValue(async (mutated) => {
+              const result = await run(block({$probe:true}), mutated ? mutant.virtual : null);
+              if (result.s.world || result.s.unsettled || result.s.notModelled) return;
+              const outcome = result.outcomes.find(o => o.test === title && o.outcome === 'failed' && o.index === 0);
+              return outcome?.actual;
+            }, expired);
+            if (expected === undefined || expired()) continue;
+            if (prepared) {
+              const before = await run(block(expected, false), null);
+              if (before.s.world || !before.outcomes.some(o => o.test === title && o.outcome === 'failed' && o.index === 0 && Object.hasOwn(o, 'actual'))) continue;
+            }
+            const body = block(expected), original = await run(body, null);
+            if (original.s.selected !== record.check.selected + 1 || original.s.passed !== original.s.selected || original.s.world || expired()) continue;
+            const changed = await run(body, mutant.virtual);
+            if (!changed.outcomes.some(o => o.test === title && o.outcome === 'failed' && o.index === 0 && Object.hasOwn(o,'actual'))) continue;
+            record.text += '\n' + body;
+            record.check = original.s;
+            record.cases++;
+            record.examples ??= {};
+            record.examples[proposal.kind] = (record.examples[proposal.kind] ?? 0) + 1;
+            (record.examples.sites ??= []).push({source:proposal.source, kind:mutant.kind, lines:mutant.lines});
+            added.push(title);
+            return true;
+          }
+          return false;
+        });
+        if (added.length) {
+          const previous = originalRecord.mutants;
+          const score = structuredClone(previous);
+          let complete = true, changed = 0;
+          for (const [i, mutant] of kills.planted.entries()) {
+            if (expired() || !mutant.virtual) { complete = false; break; }
+            const r = await checkOf({...built, text:record.text}, {against:mutant.virtual});
+            if (!r.s.selected || r.s.world || r.s.notModelled || r.s.unsettled) { complete = false; break; }
+            const failed = r.s.passed < r.s.selected;
+            if (previous.sites[i].confirmed === true && !failed) { complete = false; break; }
+            score.sites[i].confirmed = failed;
+            const proved = r.outcomes.some(o => added.includes(o.test) && o.outcome === 'failed' && o.index === 0 && observedReturn(o.actual));
+            if (proved && previous.sites[i].confirmed === false) {
+              changed++;
+              if (mutant.killer === null) { score.killed++; score.kinds[mutant.kind].killed++; }
+            }
+          }
+          if (complete && changed && score.killed <= score.planted) {
+            score.confirmed = score.sites.filter(s => s.confirmed === true).length;
+            delete score.none;
+            record.mutants = score;
+          } else {
+            Object.assign(record, originalRecord);
+            delete record.examples;
           }
         }
-        if (complete && changed) {
-          score.confirmed = score.sites.filter(s => s.confirmed === true).length;
-          delete score.none;
-          record.mutants = score;
-        } else {
-          Object.assign(record, originalRecord);
-          delete record.examples;
-        }
+      } catch {
+        // Failure to prepare or evaluate a supplemental case leaves the
+        // verified original text and its mutation accounting intact.
+        Object.assign(record, originalRecord);
+        delete record.examples;
       }
     }
     return record;
