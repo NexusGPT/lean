@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {runPair,RECIPE_BYTES} from '../exec/run.mjs';
 import {judgeWitness,judgeKept} from '../exec/replay-judge.mjs';
@@ -38,6 +41,20 @@ assert.equal(actual.worldChoices?.conflict,true);
 assert.equal(actual.retirement,undefined,'a world conflict cannot retire an input');
 assert.equal(fresh.verdict,'ASK','a fresh legacy replay cannot publish a contradictory world as a witness');
 assert.equal(fresh.worldChoices?.conflict,true);
+const scratch=mkdtempSync(path.join(tmpdir(),'conflicting-replay-'));
+try {
+  const file=path.join(scratch,'rows.jsonl');
+  const item={...common,witness:{unit:common.unit,bound:{seed:common.seed,n:common.n},witness:searched.witnesses[0]}};
+  writeFileSync(file,JSON.stringify(item)+'\n');
+  const entry=fileURLToPath(new URL('../exec/replay-batch.mjs',import.meta.url));
+  const batch=spawnSync(process.execPath,[entry,'--list',file,'--item-seconds','0','--call-seconds','0'],{encoding:'utf8'});
+  assert.equal(batch.status,0,batch.stderr);
+  const [line,summary]=batch.stdout.trim().split('\n').map(line=>JSON.parse(line));
+  assert.equal(line.result,'does not repeat',JSON.stringify(line));
+  assert.equal(line.worldChoices?.conflict,true);
+  assert.equal(summary.processes,0,'the input already establishes its world conflict');
+} finally { rmSync(scratch,{recursive:true,force:true}); }
+
 assert.equal(refused.result,'does not repeat');
 const recipe=await judgeWitness({unit:'read',w:{worldChoices:conflict,input:{source:'search'}},
   once:()=>assert.fail('a missing recipe does not override a known conflict')});

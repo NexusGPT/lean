@@ -38,6 +38,11 @@ try {
   assert.equal(conflicting.verdict,'ASK');
   assert.equal(conflicting.compared,0);
   assert.match(conflicting.reason,/world/);
+  const conflictedStop=resume({...item,exactReplay:{...exactReplay,worldChoices:{version:1,conflict:true}}},'0');
+  assert.equal(conflictedStop.verdict,'ASK');
+  assert.equal(conflictedStop.compared,0);
+  assert.equal(conflictedStop.worldChoices?.conflict,true);
+
   const other=resume({...item,unit:'other',exactReplay});
   assert.equal(other.verdict,'ASK');
   assert.match(other.reason,/unit|match/);
