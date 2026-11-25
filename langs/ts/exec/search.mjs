@@ -2305,7 +2305,11 @@ const valueText = (v) => (v === undefined ? 'undefined' : Object.is(v, -0) ? '-0
 const mapKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among a world leaf's keys (run.mjs worldLeavesOf)
 const changeText = (c) => c.op === 'world-kind' ? `world ${c.at[1]} := ${c.value}` : c.op === 'world' ? `world ${c.at[1]}${c.at.slice(2).map((k) => (typeof k === 'number' ? `[${k}]` : mapKey(k) ? `.get(${valueText(k.map)})` : `.${k}`)).join('')} = ${valueText(c.value)}` : `${c.at.map((k, i) => (i === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join('')} ${c.op}${c.op === 'set' || c.op === 'push' ? ' ' + valueText(c.value) : c.op === 'grow' ? ' ' + c.to : c.op === 'instance' ? ' ' + c.cls : ''}`;
 const changeTexts = (c) => [changeText(c), ...(c.also ?? []).map(changeText)].join(' & '); // (lane hs-paired-leaves) a paired change: both leaves, in one change
-export const recipeText = (r) => ({ from: r.from, changes: r.changes.map(changeTexts), ...(r.aim ? { aim: r.aim } : {}) });
+export const recipeText = r => {
+  const replies = r.changes.filter(c => c.reply).map(c => ({ call: c.at[1], ...c.reply }));
+  return { from: r.from, changes: r.changes.map(changeTexts), ...(r.aim ? { aim: r.aim } : {}),
+    ...(replies.length ? { underAnswers: replies } : {}) };
+};
 const recipeKey = (r) => `${r.from}|${r.changes.map(changeTexts).join(';')}`;
 // a change on a leaf the recipe already changed replaces that change, so a kept input's next step is one leaf away from it
 const extend = (r, c) => { const ks = new Set([c, ...(c.also ?? [])].map((x) => JSON.stringify(x.at))), leafOp = (x) => ['set', 'delete', 'world', 'world-kind'].includes(x.op); const keep = r.changes.filter((x) => !(ks.has(JSON.stringify(x.at)) && leafOp(x) && leafOp(c))); return { from: r.from, changes: [...keep, c] }; }; // (lane hs-paired-leaves) a paired change replaces the changes on both its leaves

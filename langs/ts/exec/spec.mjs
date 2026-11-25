@@ -6,6 +6,7 @@
 import { selfPath, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { ts, loadProgram, topLevelFunctions, unitNamed, primitiveBrand, installedDeclaration } from '../common.mjs';
 import { hookTable, hookRecordSpec } from '../hooks.mjs';
+import { replyUses } from './parsed-reply.mjs';
 import { usage, mergeUsage, newNode } from './usage.mjs';
 import { valuesOf, searchValuesOf } from './conversions.mjs';
 import { forInKeys } from './forin.mjs'; // (lane w9bf) the keys a for-in over a drawn object reads
@@ -706,6 +707,17 @@ export function specOf(file, unitName, opts = {}) {
   // where the declared type gives no shape, plus the compared literals a declared leaf admits drawn first
   let shaped = false;
   let otherLoaded; const other = () => (otherLoaded ??= loadProgram(opts.usageFrom, { project: false })); // the other version, read once for its reads and its changed comparisons
+  if (opts.replyUses && opts.usageFrom) {
+    const here = replyUses(u, checker);
+    if (here.length) {
+      try {
+        const peer = other();
+        const prior = replyUses(unitNamed(peer.sf, unitName), peer.checker);
+        const keys = new Set(prior.map(x => JSON.stringify(x)));
+        opts.replyUses.push(...here.filter(x => keys.has(JSON.stringify(x))));
+      } catch { /* A missing peer binding supplies no answer. */ }
+    }
+  }
   if (opts.usageFrom || opts.usage) {
     let use = null;
     try { use = usage(sf, unitName, checker); } catch { use = null; }
