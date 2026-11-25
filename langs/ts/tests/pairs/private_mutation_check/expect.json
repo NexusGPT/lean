@@ -1,0 +1,40 @@
+{
+  "candidateOnly": [
+    {
+      "file": "unit.ts",
+      "unit": "flag",
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "needs": {
+            "export": {
+              "name": "flag"
+            }
+          },
+          "mutants": {
+            "confirmed": 1
+          }
+        }
+      ]
+    },
+    {
+      "file": "unit.ts",
+      "unit": "remember",
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "needs": {
+            "export": {
+              "name": "remember"
+            }
+          },
+          "mutants": {
+            "confirmed": 0
+          }
+        }
+      ]
+    }
+  ]
+}
