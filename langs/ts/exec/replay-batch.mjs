@@ -26,6 +26,7 @@ import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { workerSandbox, workerFlagsFrom, workerEnv } from './run.mjs';
 import { superviseReplayChild } from './replay-child.mjs';
+import {conflictingWorld} from './world-choices.mjs';
 import { retiredWords, witnessOf } from './replay-judge.mjs';
 
 export async function runReplayList({resume = false} = {}) {
@@ -45,13 +46,21 @@ for (const [j, l] of fs.readFileSync(listF, 'utf8').split('\n').filter((x) => x.
   const got = witnessOf(doc ?? {}, x);
   items.push({ k: j, itemSeconds, parent: path.resolve(x.parent), candidate: path.resolve(x.candidate), unit: x.unit, witness: got.w, kept: got.kept, ...(resume ? {resume:true, exactReplay:x.exactReplay, unitSeconds:itemSeconds} : {}), historyPlan: got.historyPlan, project: x.project ?? true, seed: Number(x.seed ?? got.seed), n: Number(x.n ?? got.n), ms: Number(x.ms ?? got.ms) });
 }
-// the reads of every item's run together: the permission model's flags of each (run.mjs workerSandbox), once each
-const flags = []; for (const it of items) for (const f of workerSandbox({ parent: it.parent, candidate: it.candidate, unit: it.unit, project: it.project }).flags) if (!flags.includes(f)) flags.push(f);
 const lines = new Array(items.length).fill(null);
 const w0 = Date.now(); let readingSeconds = 0, childCpu = 0, processes = 0, printed = 0;
 const say = () => { while (printed < items.length && lines[printed]) { console.log(JSON.stringify(lines[printed])); printed++; } };
 const answer = (k, line) => { if (lines[k]) return; const it = items[k]; if (resume && !line.verdict) line = { ...line, verdict:'ASK', compared:0, reason: [line.why, it.exactReplay?.retirement?.count ? retiredWords(it.exactReplay.retirement.count) : null].filter(Boolean).join('; ') };
   lines[k] = { k, unit: it.unit, input: it.witness?.input ?? null, ...line }; say(); };
+// A recorded conflict needs no replay. Publish it before a worker or call
+// deadline can replace known evidence with an unavailable result.
+for (const it of items) {
+  const conflict = conflictingWorld(it.witness) || (resume &&
+    (conflictingWorld(it.exactReplay) || it.kept.map(conflictingWorld).find(Boolean)));
+  if (conflict) answer(it.k, {...(resume ? {} : {result:'does not repeat'}),...conflict});
+}
+const pending = items.filter(it => !lines[it.k]);
+// the reads of every item's run together: the permission model's flags of each (run.mjs workerSandbox), once each
+const flags = []; for (const it of pending) for (const f of workerSandbox({ parent: it.parent, candidate: it.candidate, unit: it.unit, project: it.project }).flags) if (!flags.includes(f)) flags.push(f);
 const procCpu = (pid) => { try { const f = fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' '); return (Number(f[11]) + Number(f[12])) / 100; } catch { return null; } };
 const runChild = async rest => {
   processes++;
