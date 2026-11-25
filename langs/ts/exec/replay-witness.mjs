@@ -20,7 +20,7 @@ import path from 'node:path';
 import { startClosed } from './closed-host.mjs'; // (m-hard-ask, design/host-closed.md) the first stage: nothing heavy before the test
 await startClosed();
 const { runPair } = await import('./run.mjs');
-const { judgeWitness, witnessOf, RESULTS } = await import('./replay-judge.mjs');
+const { judgeKept, judgeWitness, witnessOf, RESULTS } = await import('./replay-judge.mjs');
 
 const a = process.argv.slice(2);
 const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
@@ -34,8 +34,11 @@ const unitSeconds = opt('--unit-seconds', undefined);
 const ticks = () => { try { const f = fs.readFileSync('/proc/self/stat', 'utf8').split(') ')[1].split(' '); return (Number(f[13]) + Number(f[14]) + Number(f[11]) + Number(f[12])) / 100; } catch { return null; } }; // own and waited-for children's CPU seconds (Linux)
 const t0 = ticks(), w0 = Date.now();
 try {
+  const judge = async w => {
   const once = async (vary, field, rd) => runPair({ parent: path.resolve(parent), candidate: path.resolve(candidate), unit, seed, n, ms, project, ...(unitSeconds ? { unitSeconds } : {}), replay: { input: w.input, ...((w.quiet ?? w.record?.quiet) ? { quiet: w.quiet ?? w.record.quiet } : {}), vary, ...(field ? { field } : {}), ...(rd ?? {}) } });
-  const { result, why, ...extra } = await judgeWitness({ unit, w, once, historyPlan: got.historyPlan });
+  return judgeWitness({ unit, w, once, historyPlan: got.historyPlan });
+  };
+  const { result, why, ...extra } = await judgeKept({unit, ...got, judge});
   const t1 = ticks();
   console.log(JSON.stringify({ unit, input: w?.input ?? null, result, why, seed, n, ...extra, cpuSeconds: t0 === null || t1 === null ? null : Math.round((t1 - t0) * 100) / 100, wallSeconds: Math.round((Date.now() - w0) / 10) / 100 }));
   process.exit(RESULTS[result]);

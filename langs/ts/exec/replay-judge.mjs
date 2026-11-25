@@ -202,5 +202,55 @@ export function witnessOf(doc, explicit = {}) {
   const counts = [explicit.n, bound.n].filter(v => v != null).map(Number);
   const unique = xs => xs.length && xs.every(v => Number.isSafeInteger(v) && v === xs[0]);
   const historyPlan = unique(seeds) && unique(counts) ? { seed: seeds[0], n: counts[0] } : null;
-  return { w, historyPlan, seed: w?.record?.seed ?? bound.seed ?? 1, n: bound.n ?? 100, ms: bound.ms ?? 2000 };
+  return { w, kept: keptWitnesses(doc), historyPlan, seed: w?.record?.seed ?? bound.seed ?? 1, n: bound.n ?? 100, ms: bound.ms ?? 2000 };
+}
+// Replay only. An ordinary equal observation retires that witness. Unavailable
+// or unstable evidence never authorizes a new comparison or an agreement.
+export function keptWitnesses(doc) {
+  const main = doc?.witness ?? doc;
+  const seen = new Set(), kept = [];
+  for (const w of [main, ...(Array.isArray(doc?.witnesses) ? doc.witnesses : [])]) {
+    if (!w) continue;
+    const key = text([w.input, w.args, w.where?.field, w.where?.at ?? '', w.where?.parent, w.where?.candidate,
+      w.recipeData, w.programData, w.quiet ?? w.record?.quiet]);
+    if (!seen.has(key)) { seen.add(key); kept.push(w); }
+  }
+  return kept;
+}
+
+const ordinaryEqual = r => r.result === 'does not repeat' && r.nonrepeat?.failed === 'ordinary-equal' &&
+  (!r.historyReplay || r.historyReplay.status === 'compared');
+export const retiredWords = n => n === 1 ? '1 drawn input gave a difference that did not repeat'
+  : `${n} drawn inputs gave differences that did not repeat`;
+
+export async function judgeKept({unit, w, kept = [w], historyPlan, judge}) {
+  const first = await judge(w);
+  if (broken('retire-ordinary-equal') || !ordinaryEqual(first)) return first;
+  const {createHash} = await import('node:crypto');
+  const {witnessSides} = await import('./run.mjs');
+  const retired = [], inputs = new Set();
+  let unresolved, alternative;
+  const signature = keptSignature(createHash, unit, historyPlan, kept);
+  for (let index = 0; index < kept.length; index++) {
+    const evidence = kept[index], r = index === 0 ? first : await judge(evidence);
+    const input = witnessSides(evidence.input, evidence.input).parent;
+    if (ordinaryEqual(r)) {
+      retired.push({witness:index, input, ordinary:r.nonrepeat.ordinary});
+      inputs.add(text([evidence.input,evidence.quiet ?? evidence.record?.quiet]));
+    } else if (r.result === 'repeats') {
+      alternative = {witness:index,input};
+      const why = retiredWords(inputs.size) + '; retained witness ' + index + ' repeats: ' + r.why;
+      return {...r, why, retirement:{version:3,signature,count:inputs.size,retired,alternative,eligible:false}};
+    } else unresolved ??= r;
+  }
+  const r = unresolved ?? first;
+  return {...r, why:r.why + '; ' + retiredWords(inputs.size),
+    retirement:{version:3,signature,count:inputs.size,retired,eligible:!unresolved}};
+}
+
+export function keptSignature(createHash, unit, plan, kept) {
+  const h = createHash('sha256');
+  h.update(text([unit,plan?.seed ?? null,plan?.n ?? null]));
+  for (const w of kept) h.update(text([w.input, w.args, w.where, w.parent, w.candidate, w.recipeData, w.programData, w.quiet ?? w.record?.quiet]));
+  return h.digest('hex');
 }

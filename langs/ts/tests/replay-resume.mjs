@@ -9,7 +9,7 @@ const entry=s=>fileURLToPath(new URL('../exec/'+s+'.mjs',import.meta.url));
 try {
   const parent=path.join(dir,'parent.ts'),candidate=path.join(dir,'candidate.ts'),unit='read';
   fs.writeFileSync(parent,'export function read(n: number) {\n return n;\n}\n');
-  fs.writeFileSync(candidate,'export function read(n: number) {\n return n + 0;\n}\n');
+  fs.writeFileSync(candidate,'export function read(n: number) {\n return +n;\n}\n');
   const seed=1,n=12;
   const {runPair}=await import('../exec/run.mjs');
   const opts={parent,candidate,unit,n,seed,project:false,ms:800};
@@ -40,5 +40,21 @@ try {
   const moved=resume({...item,exactReplay:{...exactReplay,nonrepeat:{...exactReplay.nonrepeat,failed:'moved-unstable'}}});
   assert.equal(moved.verdict,'ASK');
   assert.equal(moved.compared,0);
+  const few={...item,n:5,witness:{...witness,bound:{n:5,seed}}};
+  const f=await runPair({...opts,n:5,replay:{input:1}});
+  few.witness.witness={...w,args:f.replay.args};
+  const retiredFew=call('replay-batch',few);
+  const small=resume({...few,exactReplay:retiredFew});
+  assert.equal(small.verdict,'ASK',JSON.stringify(small));
+  assert.equal(small.compared,4);
+  assert.match(small.reason,/floor/);
+  fs.writeFileSync(candidate,'export function read(n: number) {\n return n + 0;\n}\n');
+  const changed=await runPair({...opts,replay:{input:1}});
+  const secondItem={...item,witness:{...witness,witness:{...w,args:changed.replay.args}}};
+  const anew=call('replay-batch',secondItem);
+  assert.equal(anew.retirement?.eligible,true,JSON.stringify(anew));
+  const alternative=resume({...secondItem,exactReplay:anew});
+  assert.equal(alternative.verdict,'WITNESS',JSON.stringify(alternative));
+  assert.equal(alternative.replay.result,'repeats');
   console.log('replay-resume: discarded draw excluded, floor and reach retained, spent budget and unstable or unrelated row stay open');
 } finally {fs.rmSync(dir,{recursive:true,force:true});}

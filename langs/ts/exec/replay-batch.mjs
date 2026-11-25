@@ -25,26 +25,32 @@ import path from 'node:path';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { workerSandbox, workerFlagsFrom, workerEnv } from './run.mjs';
-import { witnessOf } from './replay-judge.mjs';
+import { retiredWords, witnessOf } from './replay-judge.mjs';
 
+export async function runReplayList({resume = false} = {}) {
 const a = process.argv.slice(2);
 const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
 const listF = opt('--list'); if (!listF) { console.log(JSON.stringify({ error: '--list is required' })); process.exit(2); }
 const itemSeconds = Number(opt('--item-seconds', 60)), callSeconds = Number(opt('--call-seconds', 3600));
+if (resume && (!a.includes('--item-seconds') || !a.includes('--call-seconds') ||
+    ![itemSeconds,callSeconds].every(v => Number.isFinite(v) && v >= 0))) {
+  console.log(JSON.stringify({error:'resume requires the remaining --item-seconds of CPU and --call-seconds of wall time'})); process.exitCode = 2; return;
+}
 const here = path.dirname(fileURLToPath(import.meta.url)), workerFile = path.join(here, 'replay-batch-worker.mjs');
 const items = [];
 for (const [j, l] of fs.readFileSync(listF, 'utf8').split('\n').filter((x) => x.trim()).entries()) {
   let x; try { x = JSON.parse(l); } catch (e) { console.log(JSON.stringify({ error: `line ${j + 1} of the list is not JSON: ${e.message}` })); process.exit(2); }
   const doc = x.witness ?? (x.witnessFile ? JSON.parse(fs.readFileSync(x.witnessFile, 'utf8')) : null);
   const got = witnessOf(doc ?? {}, x);
-  items.push({ k: j, parent: path.resolve(x.parent), candidate: path.resolve(x.candidate), unit: x.unit, witness: got.w, historyPlan: got.historyPlan, project: x.project ?? true, seed: Number(x.seed ?? got.seed), n: Number(x.n ?? got.n), ms: Number(x.ms ?? got.ms) });
+  items.push({ k: j, parent: path.resolve(x.parent), candidate: path.resolve(x.candidate), unit: x.unit, witness: got.w, kept: got.kept, ...(resume ? {resume:true, exactReplay:x.exactReplay, unitSeconds:itemSeconds} : {}), historyPlan: got.historyPlan, project: x.project ?? true, seed: Number(x.seed ?? got.seed), n: Number(x.n ?? got.n), ms: Number(x.ms ?? got.ms) });
 }
 // the reads of every item's run together: the permission model's flags of each (run.mjs workerSandbox), once each
 const flags = []; for (const it of items) for (const f of workerSandbox({ parent: it.parent, candidate: it.candidate, unit: it.unit, project: it.project }).flags) if (!flags.includes(f)) flags.push(f);
 const lines = new Array(items.length).fill(null);
 const w0 = Date.now(); let readingSeconds = 0, childCpu = 0, processes = 0, printed = 0;
 const say = () => { while (printed < items.length && lines[printed]) { console.log(JSON.stringify(lines[printed])); printed++; } };
-const answer = (k, line) => { if (lines[k]) return; const it = items[k]; lines[k] = { k, unit: it.unit, input: it.witness?.input ?? null, ...line }; say(); };
+const answer = (k, line) => { if (lines[k]) return; const it = items[k]; if (resume && !line.verdict) line = { ...line, verdict:'ASK', compared:0, reason: [line.why, it.exactReplay?.retirement?.count ? retiredWords(it.exactReplay.retirement.count) : null].filter(Boolean).join('; ') };
+  lines[k] = { k, unit: it.unit, input: it.witness?.input ?? null, ...line }; say(); };
 const procCpu = (pid) => { try { const f = fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' '); return (Number(f[11]) + Number(f[12])) / 100; } catch { return null; } };
 const runChild = (rest) => new Promise((resolve) => {
   processes++;
@@ -66,6 +72,8 @@ const runChild = (rest) => new Promise((resolve) => {
   child.on('exit', (code, signal) => { if (cur !== null) answer(cur, { result: 'cannot be replayed', why: `the replay's process exited (${signal ?? `code ${code}`}) during the item` }); end('exit'); });
   child.send({ items: rest });
 });
+if (resume && (!(itemSeconds > 0) || !(callSeconds > 0))) for (const it of items)
+  answer(it.k, {why:'the remaining pull request budget is exhausted'});
 let next = 0;
 while (next < items.length) {
   const rest = items.slice(next).filter((it) => !lines[it.k]);
@@ -76,6 +84,9 @@ while (next < items.length) {
 }
 for (const it of items) if (!lines[it.k]) answer(it.k, { result: 'cannot be replayed', why: `the call passed its bound of ${callSeconds} s of wall (--call-seconds) before this item` });
 say();
-const results = {}; for (const l of lines) results[l.result] = (results[l.result] ?? 0) + 1;
+const results = {}; for (const l of lines) { const word = resume ? l.verdict : l.result; results[word] = (results[word] ?? 0) + 1; }
 console.log(JSON.stringify({ done: true, items: items.length, answered: lines.filter(Boolean).length, results, readingSeconds: Math.round(readingSeconds * 100) / 100, cpuSeconds: Math.round(childCpu * 100) / 100, wallSeconds: Math.round((Date.now() - w0) / 10) / 100, processes }));
 process.exit(lines.every(Boolean) ? 0 : 4);
+
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await runReplayList();

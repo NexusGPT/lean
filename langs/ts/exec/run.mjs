@@ -3755,6 +3755,7 @@ async function runModuleUnitDrawn(opts) {
     bound.reach = { source: 'module marks', targets: all.length, reached: all.filter(hit).length, notReached: all.filter((t) => !hit(t)).map((t) => ({ side: t[0], line: t[1].line, ...(t[1].nested ? { nested: true } : {}) })), ...(broken('reach-completed') ? {} : { completed: all.filter(hit).map(([side, x]) => ({ side, line: x.line })) }), ...(counting ? { statements: all.map(([side, x]) => ({ side, line: x.line, ...(x.nested ? { nested: true } : {}), loads: countOf([side, x]), ...(!hit([side, x]) && whyNot([side, x]) ? { why: whyNot([side, x]) } : {}) })) } : {}) };
   };
   for (let i = 0; i < n; i++) {
+    if (opts.retired?.draws.includes(i)) continue;
     if (extra.over(diffs)) break;
     step('module', i); const modMs0 = boundNow(); // (design/held-witness-first.md) this input's cost, for the control's gate
     const oP = injectedCut('parent', i) ?? await observeModule(sides.parent, i, seed, ms, roots.parent, false, 'parent'); realmGuard('parent', `module evaluation (input ${i})`, i, true); // (m-hard-ask, design/realm-guard.md)
@@ -4430,7 +4431,7 @@ async function runPairOnce(opts) {
   let programRun = null;
   if (spec.isMethod && !spec.isStatic && !spec.accessor && spec.unit.split('.')[1] !== 'constructor') {
     const { runPrograms } = await import('./programs.mjs'); step('programs');
-    try { programRun = await recording(records, () => runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference, realmGuard, realmGive }, maxCpuMs: broken('programs-share') ? Infinity : (opts.boundSeconds ?? unitSecondsValue(opts.unitSeconds)) * 1000 / 4 })); } catch (e) { if (e instanceof BudgetError) programRun = { verdict: 'ASK', reason: `budget: ${e.message}`, programs: 0, commands: 0 }; else throw e; }
+    try { programRun = await recording(records, () => runPrograms({ retired:opts.retired?.programs, files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference, realmGuard, realmGive }, maxCpuMs: broken('programs-share') ? Infinity : (opts.boundSeconds ?? unitSecondsValue(opts.unitSeconds)) * 1000 / 4 })); } catch (e) { if (e instanceof BudgetError) programRun = { verdict: 'ASK', reason: `budget: ${e.message}`, programs: 0, commands: 0 }; else throw e; }
   }
   const unitMsAll = unitSecondsValue(opts.unitSeconds) * 1000; let drawCpu = 0, drawCount = 0, drawMax = 0; const drawCost = new Map(); // (lane w9fd) a draw's measured CPU: the searches past a witness start only with two draws' worth left
   const extra = extraDraws(opts, () => boundNow() > unitMsAll * REACH_CEILING); // (lane w9fd2) the ceiling in the worker's own CPU, as the harness's bound counts it: lean's reading of the project before the unit began is inside it
@@ -4438,6 +4439,7 @@ async function runPairOnce(opts) {
   // verdict (a render-impure REFUSE) (lane hs-inputs-additive: the draws' body, shared with the late phase)
   const STOP = Symbol('stop');
   const runInput = async (i) => {
+    if (opts.retired?.[quiet ? 'quietDraws' : 'draws'].includes(i)) return null;
     const d0 = boundNow();
     step('lane B', i); let sides = await mountSides(i);
     if (sides?.dropped) { harnessAsk = null; return null; } // (design/one-argument.md) dropped on both sides, counted in bound.sameArgument
@@ -4595,7 +4597,9 @@ async function runPairOnce(opts) {
     const makeAim = () => aim = !late && !diffs.length && !plan.signature?.total && !broken('aim-floor') && !broken('completing-floor') && !broken('one-argument')
       ? completingAim(behaviourRecords, Math.min(n, completingFloor()), i => drawnIndex(i) >= 0, r => changes(r)) : null;
     let aimCount = 0;
-    const pairOf = async (recipe) => { step('search', recipe.from); const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return searchFree({ sides, oP, oC }, () => mountSides(recipe.from, recipe)); };
+    const pairOf = async (recipe) => {
+      if (opts.retired?.recipes.includes(JSON.stringify(recipeDataOf(recipe, null)))) return null;
+      step('search', recipe.from); const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return searchFree({ sides, oP, oC }, () => mountSides(recipe.from, recipe)); };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
     let unconfirmed = 0;
     const run = async (recipe) => {
@@ -4692,7 +4696,9 @@ async function runPairOnce(opts) {
   if (keepsWorld && wPlan && !harnessAsk && !sawJsx && worldStarts.length && !diffs.length && !worldFits(worldLeft)) worldSummary = { source: 'world', notStarted: true, starts: worldStarts.length, tried: 0, stop: `not started: the unit's bound leaves ${Math.max(0, Math.round(Math.min(worldLeft, unitMsAll * REACH_CEILING - boundNow()) / 100) / 10)} s of CPU before its ceiling, under two runs of the costliest draw (${Math.round(Math.max(meanDraw, drawMax) / 100) / 10} s each)` };
   if (wPlan && !harnessAsk && !sawJsx && worldStarts.length && (!diffs.length ? !keepsWorld || worldFits(worldLeft) : (goalHunks && goalHunks.size && !extra.full && shareFits(worldLeft)))) { // (lane w9fd) two draws' worth left, past a witness
     let unconfirmed = 0;
-    const pairOf = async (recipe, world) => { step('world', recipe.from); const sides = await mountSides(recipe.from, recipe, world); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return searchFree({ sides, oP, oC }, () => mountSides(recipe.from, recipe, world)); };
+    const pairOf = async (recipe, world) => {
+      if (opts.retired?.recipes.includes(JSON.stringify(recipeDataOf(recipe, world)))) return null;
+      step('world', recipe.from); const sides = await mountSides(recipe.from, recipe, world); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return searchFree({ sides, oP, oC }, () => mountSides(recipe.from, recipe, world)); };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
     const run = async (recipe, world) => {
       const a = await pairOf(recipe, world); if (!a) return { status: 'skip', answered: [], ran: 0, threw: false, infected: false, at: null };

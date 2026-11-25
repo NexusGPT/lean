@@ -18,7 +18,7 @@ import { broken } from '../break.mjs';
 // Past its share the stage stops between commands (or between the commands' specs it reads first, one per method of
 // the class: a class of a hundred handlers spends minutes there), PASS-bounded with the programs and commands it ran and
 // the share named (stop); the draws then run. LEAN_BREAK=programs-share: no share, the stage runs to its own end.
-export async function runPrograms({ files, roots, spec, seed, ms, rt, project, recordHead, programs = 12, maxLen = 5, maxCpuMs = Infinity, replay = null, cpuMs = () => { const c = process.cpuUsage(); return (c.user + c.system) / 1000; } }) {
+export async function runPrograms({ files, roots, spec, seed, ms, rt, project, recordHead, programs = 12, maxLen = 5, retired, maxCpuMs = Infinity, replay = null, cpuMs = () => { const c = process.cpuUsage(); return (c.user + c.system) / 1000; } }) {
   const cpu0 = cpuMs(), spent = () => cpuMs() - cpu0;
   const share = `the stage's share of the unit's CPU bound, ${Math.round(maxCpuMs / 1000)} s, was spent`;
   const className = spec.className;
@@ -113,14 +113,16 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
   const all = [...Array.from({ length: programs }, (_, p) => () => draw(p)), ...later.map((pr) => () => pr)];
   for (let p = 0; p < all.length; p++) {
     if (spent() > maxCpuMs) return { verdict: 'PASS-bounded', programs: ran, commands, methods: cmds, stop: share, ...(later.length ? { later: later.length } : {}) };
-    let program = all[p](); ran++; commands += program.length;
+    let program = all[p]();
+    if (retired?.includes(JSON.stringify(program))) continue;
+    ran++; commands += program.length;
     const r = await run(program);
     if (r.cut) return { verdict: 'PASS-bounded', programs: ran, commands, methods: cmds, stop: share, ...(later.length ? { later: later.length } : {}) };
     if (r.harness) { if (p >= programs) continue; return { verdict: 'ASK', reason: `program ${p}: ${r.harness}`, programs: ran, commands, methods: cmds }; } // a later step that cannot run (its reader is no method on the instance) shows nothing; the drawn programs keep their ASK
     if (r.built) return { verdict: 'PASS-bounded', programs: 0, commands: 0, methods: [], skipped: 'the two constructions build different instances, so the instances differ before any command; the constructor reports it' };
     if (r.diverged === undefined) continue;
     program = program.slice(0, r.diverged + 1); let last = r; // the divergence and what led to it
-    for (let i = program.length - 2; i >= 0; i--) { const trial = program.filter((_, j) => j !== i); const t = await run(trial); if (t.diverged !== undefined) { program = trial; last = t; } }
+    for (let i = program.length - 2; i >= 0; i--) { const trial = program.filter((_, j) => j !== i); if (retired?.includes(JSON.stringify(trial))) continue; const t = await run(trial); if (t.diverged !== undefined) { program = trial; last = t; } }
     // (lane m-speed, design/witness-control.md) the program that diverged is run twice more on fresh instances of both
     // versions: a side whose two runs differ differs from itself, and the divergence is the harness's (state carried
     // between loads), not the change's. The programs stage then reads ASK and the draws decide the unit. A replay that
@@ -135,6 +137,7 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
         control = { state: 'clean' };
       }
     } // greedy deletion: a command whose removal keeps a divergence was not needed
+    if (retired?.includes(JSON.stringify(program))) continue;
     return { verdict: 'WITNESS', ...(control ? { control } : {}), record: last.record, ...(broken('witness-recipe-data') ? {} : { programData: program.map((c) => ({ ...c })) }), program: last.steps, divergence: { command: last.diverged, method: last.steps[last.diverged].method, where: last.where, parent: last.parent, candidate: last.candidate }, seed, programIndex: p, programs: ran, commands, methods: cmds, ...(p >= programs ? { laterStep: true } : {}) };
   }
   return { verdict: 'PASS-bounded', programs: ran, commands, methods: cmds, ...(later.length ? { later: later.length } : {}) };

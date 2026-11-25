@@ -132,3 +132,9 @@ The final rejecting comparison carries nonrepeat version 1. For each side it pai
 ### A numbered draw after an early seeded fault
 
 When both direct sides end at the same fault recorded by the fake and the kept observations show both sides had returned, a numbered draw can be replayed with its original prefix. The seed and draw count must be known. Each trial runs the ordinary draw loop from zero up to the recorded index, under the existing bounds. The moved trial changes the clock and random stream only at the target. Both trials use the same witness judgment as a direct replay. A search recipe does not record the intervening fault and answer history. Its direct negative result carries that reason. The optional historyReplay record keeps the bounded direct and reconstructed observations and the route. LEAN_BREAK=replay-draw-history keeps the direct judgment.
+
+### Retiring a failed witness and resuming a unit
+
+A completed ordinary pair with equal observations retires the witness. A missing history, unstable moved comparison, field or full mismatch, and unavailable comparison do not. Exact replay tries the row's remaining kept witnesses in order. Its retirement ledger identifies each witness and its bounded evidence. It can authorize a separate search only when every kept witness retired. LEAN_BREAK=retire-ordinary-equal restores the first judgment.
+
+The explicit exec/replay-resume.mjs entry consumes that ledger, the exact unit and the original plan under the caller's remaining CPU and wall budget. It sets the retired selectors aside. A fresh difference must pass exact replay. A bounded agreement needs positive common-input, complete reach and completing-floor evidence. Every verdict carries the count of retired inputs. The original search does not perform pre-publication retirement.
