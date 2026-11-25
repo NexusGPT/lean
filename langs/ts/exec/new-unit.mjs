@@ -1366,6 +1366,8 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
       const desc = Object.getOwnPropertyDescriptor(g, name);
       return !!desc && Object.hasOwn(desc, 'value') && desc.value === value;
     };
+    // Keep reads on the live module namespace; out.exports is its load-time snapshot.
+    out.bindingValue = (name) => mod.namespace[name];
     out.originals = [...originalFiles]; out.metUnmocked = [...metUnmocked]; // (lane m-mock-factory)
     Object.defineProperty(out, 'repoModules', { value: () => [...cache].filter(([f]) => path.resolve(f) !== path.resolve(file) && !/[\\/]node_modules[\\/]/.test(f)), enumerable: false }); // (lane m-hard-ask, design/new-unit-installed.md) boundOutcome
     Object.defineProperty(out, 'unitText', { value: () => { for (const [f, m] of cache) if (path.resolve(f) === path.resolve(file)) return m.leanJs ?? null; return null; }, enumerable: false });
@@ -1662,6 +1664,10 @@ async function runNewInner(opts) {
   // reads it beside the cases and names the statements no input completes (design/w9ct-behaviour-records.md)
   const record = beginRecord({ unit, file: abs, side: 'candidate', leanHead: opts.recordHead ?? 'unknown', seed, tag: 'C', statements: newProbes ? newProbes.entry.reach.filter((r) => newProbes.statements.includes(`C:s${r.id}`)) : [], branches: newProbes?.entry.table ?? [] });
   const stop = (extra) => { addStop(record, 'draw', extra.reason); return { ...base, verdict: 'ASK', loaded: true, faults, bound, ...extra, records: [...book.list(), coverage('draw', extra.reason)], declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}) }; };
+  const mutableExports = broken('written-argument-state') ? [] : (reading?.sf?.statements ?? [])
+    .filter((st) => ts.isVariableStatement(st) && st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
+      (st.declarationList.flags & ts.NodeFlags.Let))
+    .flatMap((st) => st.declarationList.declarations.filter((v) => ts.isIdentifier(v.name)).map((v) => v.name.text));
   stageClock.leave(); stageClock.enter('draws');
   for (let i = 0; i < n; i++) {
     const env = Environment.writer(seed, i); env.shapes = spec;
@@ -1762,10 +1768,19 @@ async function runNewInner(opts) {
     // exported caller of it was drawn
     const caseOf = () => {
       const c = callCase({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph: reach.graphWorld });
-      if (c && !broken('written-argument-state') && !threw && observation.raw?.returned === undefined &&
+      if (c && !only && !broken('written-argument-state') && !threw && observation.raw?.returned === undefined &&
           !world.length && !observation.drives?.length && !observation.pending?.length) {
         const writes = changedArgumentValues(shown, observation.heap);
         if (writes.length) c.argumentWrites = writes;
+        if (mutableExports.length && shown.every((v) => v === null || ['number', 'string', 'boolean'].includes(typeof v))) {
+          const updates = [];
+          for (const name of mutableExports) {
+            const value = loaded.bindingValue(name);
+            if ((value === null || typeof value === 'string' || typeof value === 'boolean' || (Number.isFinite(value) && !Object.is(value, -0))) &&
+                !Object.is(loaded.exports[name], value)) updates.push({ name, value });
+          }
+          if (updates.length) c.exportWrites = updates;
+        }
       }
       return c;
     };
