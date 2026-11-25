@@ -1,6 +1,6 @@
 # call-memory: one call of the unit is bounded in memory, as it is in time
 
-Switch: `LEAN_BREAK=call-memory`. Test: `tests/call-memory.mjs`. Code: `exec/call-memory.mjs`, `exec/callee-trace.mjs`
+Switches: `LEAN_BREAK=call-memory`, `LEAN_BREAK=call-memory-count`. Test: `tests/call-memory.mjs`. Code: `exec/call-memory.mjs`, `exec/callee-trace.mjs`
 factHook, `exec/run.mjs` guardedCall and cutKind, `exec/new-unit.mjs` (the words of a stopped input).
 
 ## What was missing
@@ -34,6 +34,13 @@ guardedCall reads the stop when the call ends, however it ended (a return, a thr
 observation is a timed-out one: a clock cut (design/clock-cuts.md) whose bound is named `call, memory`, beside `call`
 (the CPU bound) and `call, starved`. A new unit's stopped input says `timeout (the call's memory bound: ...)`.
 What the stopped call built is garbage from then on; the worker lives and the draws go on.
+
+The count of open guarded calls is put back by a call's end to what the call found at its start; it is never counted
+down (`LEAN_BREAK=call-memory-count`: counted down). The engine's stop of a call ends the whole stack and runs no
+`finally` of a guarded call made inside the stopped one (measured on node:vm: an outer timeout of 100 ms around an inner
+call leaves the inner `finally` unrun). Counted down, one such stop leaves a call open for good: the marks then read
+the heap outside every call, the lowest reading is never renewed, so memory lean's own structures build over many
+inputs counts as built by "the call", and a stop once raised is thrown at every later mark of the process.
 
 The constants are shares of the limit the engine states (`v8.getHeapStatistics().heap_size_limit`), so the rule holds
 for every worker heap. One reading costs microseconds; 1,024 calls between two readings keep the hook's cost at one

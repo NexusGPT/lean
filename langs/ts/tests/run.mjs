@@ -283,9 +283,9 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   for (const [section, closed] of [[exp.b, false], [exp.bClosed, true]]) for (const [unit, want] of Object.entries(section ?? {})) {
     const tag = closed ? 'bc_' : 'b_';
     const r = crun('node', [path.join(here, '../exec/run.mjs'), '--parent', pairFile(d, 'parent'), '--candidate', pairFile(d, 'candidate'), ...(exp.parentAs ? ['--parent-as', path.join(d, exp.parentAs)] : []), '--unit', unit, '--n', '30', ...seedArgs, ...projectArgs, '--out', path.join(tmpd, `${tag}${artifactName(unit)}.json`)], { files: pairFolderFiles(d), outs: [path.join(tmpd, `${tag}${artifactName(unit)}.json`)], env: closed ? null : envOf(unit) });
-    let got = 'no result';
-    try { got = JSON.parse(fs.readFileSync(path.join(tmpd, `${tag}${artifactName(unit)}.json`), 'utf8')).verdict; } catch { /* keep */ }
-    add('pair', name, `lane B ${unit} ${want}${closed ? ' (the host realm closed: the default)' : said(unit)}`, got === want, got);
+    let got = 'no result', why = ''; // (the lead, 25 Nov) a row that fails says the run's own reason: it is gone with the suite's work folder otherwise
+    try { const res = JSON.parse(fs.readFileSync(path.join(tmpd, `${tag}${artifactName(unit)}.json`), 'utf8')); got = res.verdict; why = String(res.reason ?? ''); } catch { /* keep */ }
+    add('pair', name, `lane B ${unit} ${want}${closed ? ' (the host realm closed: the default)' : said(unit)}`, got === want, got === want || !why ? got : `${got}: ${why.replace(/[|\s]+/g, ' ').slice(0, 300)}`);
   }
   // lane B under a stated environment (`bUnder` in expect.json: `{ "K=V,K2=V2": { unit: verdict } }`): the same run with
   // those variables set, the `--break` of a mechanism a switch turns off (LEAN_FAKES=recording: the behavioural fakes

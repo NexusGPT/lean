@@ -16,10 +16,16 @@ export class CallMemoryStop extends Error {}
 
 const state = { depth: 0, n: 0, base: null, stop: null };
 const mb = (bytes) => Math.round(bytes / 1048576);
-// a guarded call starts: the outermost one opens a new count (a call made inside it, a driven callback, shares it)
-export const callMemoryEnter = () => { if (state.depth++ === 0) { state.n = 0; state.base = null; state.stop = null; } };
-// a guarded call ends: the stop that was raised inside the outermost call that is running, or null
-export const callMemoryLeave = () => { if (state.depth > 0) state.depth--; return state.stop; };
+// a guarded call starts: the outermost one opens a new count (a call made inside it, a driven callback, shares it).
+// Returns the number of guarded calls that were open, which the call's end puts back
+export const callMemoryEnter = () => { const open = state.depth; if (open === 0) { state.n = 0; state.base = null; state.stop = null; } state.depth = open + 1; return open; };
+// a guarded call ends: the stop that was raised inside the outermost call that is running, or null. The number of open
+// calls is PUT BACK to what this call found, never counted down: the engine's stop of a call runs no `finally` of a
+// guarded call made inside it (node:vm ends the whole stack; run.mjs holdHostState says the same of the host state), so
+// a call made inside a stopped one never ends here, and a count that is counted down would stay one too high for good:
+// the marks would then read the heap outside every call, against a lowest reading that is never renewed, and a stop
+// once raised would be thrown at every later mark of the process. LEAN_BREAK=call-memory-count: counted down, as that
+export const callMemoryLeave = (open) => { if (broken('call-memory-count') || !Number.isInteger(open)) { if (state.depth > 0) state.depth--; } else state.depth = open; return state.stop; };
 // the hook of every marked call: nothing outside a guarded call; inside, the stop once raised, else a reading every
 // CALL_MEMORY_EVERY calls. The base is the lowest reading of the call, so what a collection frees is never counted as built
 export function callMemoryProbe() {
