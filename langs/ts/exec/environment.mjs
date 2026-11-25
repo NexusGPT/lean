@@ -1442,7 +1442,18 @@ export function wholeNames(file, runner) {
   let sel = null; try { sel = testSelection(file); } catch { sel = null; }
   let named = 0, bare = 0;
   const examples = sel && !sel.unread && typeof sel.nearest === 'function' ? sel.nearest(file).slice(0, OWN_TESTS_READ).map((x) => x.example) : [];
-  for (const t of examples) for (const m of (text(t) ?? '').matchAll(OWN_RELATIVE)) { const at = path.resolve(path.dirname(t), m[2]); if (isFile(at)) named++; else if (withExt(at)) bare++; }
+  for (const t of examples) {
+    const source = text(t) ?? '';
+    // Explicit type-only declarations disappear before the native resolver sees the test.
+    const erased = broken('native-runtime-imports') ? [] : ts.createSourceFile(t, source, ts.ScriptTarget.Latest).statements
+      .filter((st) => (ts.isImportDeclaration(st) && st.importClause?.isTypeOnly) || (ts.isExportDeclaration(st) && st.isTypeOnly));
+    for (const m of source.matchAll(OWN_RELATIVE)) {
+      const atName = m.index + m[0].lastIndexOf(m[2]);
+      if (erased.some((st) => st.pos <= atName && atName < st.end)) continue;
+      const at = path.resolve(path.dirname(t), m[2]);
+      if (isFile(at)) named++; else if (withExt(at)) bare++;
+    }
+  }
   const whole = !(bare > named);
   wholeAt.set(key, whole); return whole;
 }
