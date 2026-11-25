@@ -31,7 +31,7 @@ import { jestModuleKind, jestTestForm, testSelection, launcherOf, wholeNames, no
 import { CLOCK_EPOCH } from './record.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
 import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
-import { addInput, statementTable, summaryOf } from './behaviour.mjs'; // (lane w9ct) the behaviour record the writer prints (design/w9ct-behaviour-records.md)
+import { addInput, completingAim, statementTable, summaryOf } from './behaviour.mjs'; // (lane w9ct) the behaviour record the writer prints (design/w9ct-behaviour-records.md)
 import { searchInputs, applyRecipe, recipeText, MEET_TIER } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
 
 import { constructorLookup, preparationRoutes, arrayMoves, literalData, observedReturn, separatingValue, eachSurvivor, EXAMPLE_SHARE } from './written-examples.mjs';
@@ -2920,6 +2920,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
       if (r?.load) { entry.load = r.load; break; }
       if (r) { entry.killer = c.i; entry.how = r.how; break; }
     }
+    Object.defineProperty(entry, 'span', {value:[m.site.start, m.site.end]});
     Object.defineProperty(entry, 'virtual', { value: virtual, enumerable: false }); // (lane hs-survivor-search) a survivor's text, searched against
     planted.push(entry);
   }
@@ -4483,6 +4484,22 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
               if (c && !c.world && !c.standIn && literalData(c.args) && Object.hasOwn(c.outcome ?? {}, 'returned'))
                 yield {args:c.args, kind:'argument', source:'aimed'};
             }
+            if (!behaviourRecord || broken('aim-floor') || expired()) return;
+            const target = searchOwn.holding(...mutant.span);
+            if (!target) return;
+            const {literals} = searchOwn.plan([target]);
+            const aim = completingAim({candidate:behaviourRecord}, 1,
+              i => Number.isInteger(i) && i >= 0 && i < searchOwn.maxInputs,
+              r => searchOwn.changes(r, literals), target);
+            while (aim && !expired()) {
+              const next = await aim.next(expired);
+              if (!next || expired()) return;
+              const result = await searchOwn.run(next);
+              const c = result?.case;
+              if (result?.hits.has(target) && c && !c.world && !c.standIn &&
+                  literalData(c.args) && Object.hasOwn(c.outcome ?? {}, 'returned'))
+                yield {args:c.args, kind:'argument', source:'statement-aim', target};
+            }
           }
           // An unavailable plan or a failed fresh load leaves this site as it was.
           async function* available() {
@@ -4528,7 +4545,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
             record.cases++;
             record.examples ??= {};
             record.examples[proposal.kind] = (record.examples[proposal.kind] ?? 0) + 1;
-            (record.examples.sites ??= []).push({source:proposal.source, kind:mutant.kind, lines:mutant.lines});
+            (record.examples.sites ??= []).push({source:proposal.source, kind:mutant.kind, lines:mutant.lines,
+              ...(proposal.target ? {statement:proposal.target} : {})});
             added.push(title);
             return true;
           }
@@ -4546,6 +4564,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
             if (previous.sites[i].confirmed === true && !failed) { complete = false; break; }
             score.sites[i].confirmed = failed;
             const proved = r.outcomes.some(o => added.includes(o.test) && o.outcome === 'failed' && o.index === 0 && observedReturn(o.actual));
+            if (failed && previous.sites[i].confirmed !== true && !proved) { complete = false; break; }
             if (proved && previous.sites[i].confirmed === false) {
               changed++;
               if (mutant.killer === null) { score.killed++; score.kinds[mutant.kind].killed++; }

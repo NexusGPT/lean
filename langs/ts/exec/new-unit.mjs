@@ -2305,6 +2305,14 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
   const meets = searchMeets();
   return {
     maxInputs: n, ms: unitSecondsValue(unitSeconds) * 1000 * SEARCH_SHARE,
+    holding(start, end) {
+      let selected = null;
+      for (const row of P.rows) {
+        if (row.start > start || row.end < end || !P.statements.includes(`C:s${row.id}`)) continue;
+        if (!selected || row.end - row.start < selected.end - selected.start) selected = row;
+      }
+      return selected ? `C:s${selected.id}` : null;
+    },
     plan(missed) {
       const ids = new Set(missed.map((t) => Number(t.slice(t.indexOf(':s') + 2))));
       const lines = new Set(P.rows.filter((r) => ids.has(r.id)).map((r) => r.line)); // a statement's first line: the conditions above it, and its own
