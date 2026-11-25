@@ -1,0 +1,46 @@
+{
+  "candidateOnly": [
+    {
+      "file": "candidate.ts",
+      "unit": "Box.label",
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "text": "unexpected import arguments",
+          "check": {
+            "failed": 0
+          },
+          "mutants": {
+            "confirmed": 1
+          },
+          "world": {
+            "loadCalls": [
+              {
+                "spec": "adapter",
+                "name": "prepare",
+                "args": [
+                  {
+                    "host": {
+                      "$fake": "module:process"
+                    }
+                  }
+                ],
+                "hosts": [
+                  {
+                    "steps": [
+                      0,
+                      "host"
+                    ],
+                    "host": "process"
+                  }
+                ],
+                "identity": "module:adapter.prepare()#1"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
