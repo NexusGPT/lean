@@ -1,0 +1,14 @@
+{
+  "candidateOnly": [
+    {
+      "file": "candidate.ts",
+      "unit": "Box.matches",
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test"
+        }
+      ]
+    }
+  ]
+}
