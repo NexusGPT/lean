@@ -48,6 +48,24 @@ for (const [p, u, want] of [['i-ctl', 'f', 'WITNESS'], ['b1c', 'rate', 'WITNESS'
 { let src = ''; try { src = fs.readFileSync(path.join(ts, 'exec', 'realm-guard.mjs'), 'utf8'); } catch { src = ''; } const at = src.indexOf('// ---- body'), body = at < 0 ? '' : src.slice(at).split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   const calls = [...body.matchAll(/[\w\])'"`]\s*\.\s*[A-Za-z_$][\w$]*\s*\(/g)].map((m) => m[0]);
   check(at >= 0 && calls.length === 0, `7. the detector's body: ${calls.length} member call(s)${calls.length ? ': ' + calls.slice(0, 5).join(' | ') : ''}`); }
+// The loader attributes ordinary extensions imported by the unit; a sighting at unit end has no side.
+for (const [pair, verdict] of [['imported-equal', 'PASS-bounded'], ['imported-different', 'WITNESS']]) {
+  const dir = path.join(F, pair), out = path.join(tmp, pair + '.json');
+  const proc = spawnSync(process.execPath, [path.join(ts, 'exec/run.mjs'), '--parent', path.join(dir, 'parent/main.ts'),
+    '--candidate', path.join(dir, 'candidate/main.ts'), '--unit', 'read', '--n', '4', '--no-project', '--out', out], { env, cwd: ts });
+  const row = proc.status === 0 && fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : {};
+  check(row.verdict === verdict && row.hostRealm?.changes?.some(x => x.at.startsWith('load')), pair + ': ' + row.verdict);
+}
+{
+  const { realmStart, realmEnd } = await import('../exec/realm-guard.mjs');
+  realmStart();
+  try {
+    Object.defineProperty(String.prototype, 'lengthNote', { value: 1, configurable: true });
+    const found = realmEnd();
+    check(found?.ask && /unattributed phase/.test(found.words), 'a member first seen at unit end stays open');
+  } finally { Reflect.deleteProperty(String.prototype, 'lengthNote'); }
+}
+// The replaced-member case above uses the existing split fixture.
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(bad ? `realm-guard: ${bad} of ${n} check(s) failed` : `realm-guard: ${n} checks pass`);
 process.exit(bad ? 1 : 0);
