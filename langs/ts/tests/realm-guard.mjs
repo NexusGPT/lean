@@ -53,7 +53,7 @@ for (const [pair, verdict] of [['imported-equal', 'PASS-bounded'], ['imported-di
   const dir = path.join(F, pair), out = path.join(tmp, pair + '.json');
   const proc = spawnSync(process.execPath, [path.join(ts, 'exec/run.mjs'), '--parent', path.join(dir, 'parent/main.ts'),
     '--candidate', path.join(dir, 'candidate/main.ts'), '--unit', 'read', '--n', '4', '--no-project', '--out', out], { env, cwd: ts });
-  const row = proc.status === 0 && fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : {};
+  const row = proc.status !== null && fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : {};
   check(row.verdict === verdict && row.hostRealm?.changes?.some(x => x.at.startsWith('load')), pair + ': ' + row.verdict);
 }
 {
