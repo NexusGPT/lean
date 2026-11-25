@@ -3047,7 +3047,8 @@ export function absentOutsideReads() {
 // (design/witness-replay.md) a search or world witness's recipe as data: the change objects and the world's answers,
 // kept when every value is plain data and the whole is at most RECIPE_BYTES (the stored text of the 447's search
 // witnesses: median 109 bytes, the largest 4,059); else the reason it is not kept
-export const RECIPE_BYTES = 4096;
+import {WorldChoices, keptChoices, mergeChoices, mountedChoices, RECIPE_BYTES} from './world-choices.mjs';
+export {RECIPE_BYTES};
 export function recipeDataOf(recipe, world) {
   let why = null;
   const plain = (v, depth = 0) => { if (why) return; if (depth > 40) { why = 'nested deeper than 40'; return; } if (v === undefined) { why = 'an undefined value'; return; } if (v === null || ['string', 'boolean'].includes(typeof v)) return; if (typeof v === 'number') { if (!Number.isFinite(v)) why = 'a number JSON cannot hold'; return; } if (typeof v !== 'object') { why = `a ${typeof v} value`; return; } if (v.__isFake) { why = 'a fake of the world'; return; } if (Object.getPrototypeOf(v) !== Object.prototype && !Array.isArray(v)) { why = 'an object that is not plain'; return; } for (const x of Object.values(v)) plain(x, depth + 1); };
@@ -3461,9 +3462,9 @@ function classStatics(getters, exportsObj, read) {
   if (exportsObj && (typeof exportsObj === 'object' || typeof exportsObj === 'function')) for (const k of Object.keys(exportsObj).filter((x) => !x.startsWith('__lean')).sort()) if (!Object.hasOwn(out, k)) take(k, () => exportsObj[k]);
   return Object.keys(out).length ? out : null;
 }
-async function observeModule(side, i, seed, ms, root, vary = false, who = null) {
+async function observeModule(side, i, seed, ms, root, vary = false, who = null, choices = null) {
   await warmCompile(side, root, who); // the import graph compiled once, outside this input's bound
-  const env = new Environment(seed * 7919 + i); env.wholeLoad = true;
+  const env = new Environment(seed * 7919 + i); env.choices = choices; env.wholeLoad = true;
   if (vary) { env.replaySalt = 0x2d1f5a5a; env.replayRng = makeRng(((seed * 7919 + i) ^ 0x2d1f5a5a) >>> 0); } // (design/witness-replay.md) the replay's clock and Math.random moved // (design/load-trace-guard.md) the observation is the load: the load's own count guard
   env.loadCoercions = []; // (lane m-tail-proof, design/load-coercions.md) the handles the load coerced, with lean's primitive
   const box = sandbox(env, root);
@@ -3729,7 +3730,9 @@ async function runModuleUnitDrawn(opts) {
   // (design/witness-replay.md) one recorded evaluation on both versions, once: no loop, no control, no record
   if (opts.replay && Number.isInteger(opts.replay.input)) {
     const i = opts.replay.input, vary = !!opts.replay.vary;
-    const oP = await observeModule(sides.parent, i, seed, ms, roots.parent, vary), oC = await observeModule(sides.candidate, i, seed, ms, roots.candidate, vary);
+    const plan = opts.replay.worldChoices && !broken('witness-world-choices') ? mountedChoices(opts.replay.worldChoices) : null;
+    const oP = await observeModule(sides.parent, i, seed, ms, roots.parent, vary, null, plan && new WorldChoices(plan));
+    const oC = await observeModule(sides.candidate, i, seed, ms, roots.candidate, vary, null, plan && new WorldChoices(plan));
     if (oP.harness || oC.harness) return { verdict: 'REPLAY', unit, replay: { input: i, harness: `${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}` } };
     const cP = comparable(oP, oC), cC = comparable(oC, oP), same = JSON.stringify(cP) === JSON.stringify(cC);
     const rw = { parent: cP, candidate: cC, where: same ? null : moduleDifference(sides, oP, oC, cP, cC) }; if (rw.where) observedSides(rw);
@@ -3758,8 +3761,9 @@ async function runModuleUnitDrawn(opts) {
     if (opts.retired?.draws.includes(i)) continue;
     if (extra.over(diffs)) break;
     step('module', i); const modMs0 = boundNow(); // (design/held-witness-first.md) this input's cost, for the control's gate
-    const oP = injectedCut('parent', i) ?? await observeModule(sides.parent, i, seed, ms, roots.parent, false, 'parent'); realmGuard('parent', `module evaluation (input ${i})`, i, true); // (m-hard-ask, design/realm-guard.md)
-    const oC = injectedCut('candidate', i) ?? await observeModule(sides.candidate, i, seed, ms, roots.candidate, false, 'candidate'); realmGuard('candidate', `module evaluation (input ${i})`, i, true); // (m-hard-ask, clock-cuts on module units) the tests' injected cut first
+    const capture = !broken('witness-world-choices'), pChoices = capture && new WorldChoices(), cChoices = capture && new WorldChoices();
+    const oP = injectedCut('parent', i) ?? await observeModule(sides.parent, i, seed, ms, roots.parent, false, 'parent',pChoices || null); realmGuard('parent', `module evaluation (input ${i})`, i, true); // (m-hard-ask, design/realm-guard.md)
+    const oC = injectedCut('candidate', i) ?? await observeModule(sides.candidate, i, seed, ms, roots.candidate, false, 'candidate',cChoices || null); realmGuard('candidate', `module evaluation (input ${i})`, i, true); // (m-hard-ask, clock-cuts on module units) the tests' injected cut first
     ranModule++;
     if (oP.harness === 'timeout' || oC.harness === 'timeout') moduleCuts.push(clockCut(i, oP, oC));
     if (!oP.harness && !oC.harness) {
@@ -3779,7 +3783,7 @@ async function runModuleUnitDrawn(opts) {
     const cP = comparable(oP, oC), cC = comparable(oC, oP);
     if (JSON.stringify(cP) === JSON.stringify(cC)) continue;
     if (measuring()) witnessLine({ parentFile: parent, unit, input: i });
-    if (keepDifference(diffs, { input: i, args: [], parent: cP, candidate: cC, where: moduleDifference(sides, oP, oC, cP, cC) })) { extra.full = true; break; }
+    if (keepDifference(diffs, { ...mergeChoices(pChoices,cChoices), input: i, args: [], parent: cP, candidate: cC, where: moduleDifference(sides, oP, oC, cP, cC) })) { extra.full = true; break; }
     if (diffs.length === 1 && !diffs[0].controlledFirst && !broken('held-witness-first') && !broken('witness-control') && !broken('held-witness')) { // (design/held-witness-first.md) the module's first witness: its control at once
       const d = diffs[0], hw = { input: d.input, phase: 'the witness control', control: 'not run' };
       { const cost = boundNow() - modMs0, left = unitSecondsValue(opts.unitSeconds) * 1000 - boundNow(); if (!broken('gate-costliest') && left < 2 * cost) { const why = `the unit's bound leaves ${Math.max(0, Math.round(left / 1000))} s of CPU, its control needs two more evaluations of each version (${Math.round(cost / 1000)} s each pair)`; return { verdict: 'ASK', kind: 'held-witness', unit, reason: `held witness: input ${d.input} differs; its control was not run: ${why}; a witness without its control is not yet a WITNESS`, witnesses: [d], heldWitness: hw, bound: { ...bound, heldWitness: hw, controlNotRun: why } }; } }
@@ -4279,6 +4283,8 @@ async function runPairOnce(opts) {
   // apart (today's ASK, compared); an input is counted once, however often it is mounted again
   const sameArg = { drawn: 0, compared: 0, dropped: 0, byCause: {}, drawnApart: 0 }, sameArgSeen = new Set();
   let quiet = false, quietHandles = false; // quietHandles: the pass also gave the world's plain answer (a handle) where a varied answer had ended a run; (lane m-loadfail, design/quiet-pass.md) the quiet pass is running: every environment mounted from now on draws no seeded fault
+  const captureChoices = !broken('witness-world-choices');
+  const worldChoicePlan = captureChoices && opts.replay?.worldChoices ? mountedChoices(opts.replay.worldChoices) : null;
   const mountSides = async (i, recipe = null, world = null, files = [['parent', parent], ['candidate', candidate]], aside = false) => { // files, aside (design/w9cw-hunk-witnesses.md): a side mounted aside (the candidate with one hunk reverted) records no fact // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
     const sides = {}, recipesOf = {};
     const j = drawnIndex(i); // (lane w9cz) the drawn index; an observed input (j < 0) is seeded past the drawn ones
@@ -4312,6 +4318,7 @@ async function runPairOnce(opts) {
       env.trace.length = 0; env.pending.length = 0; env.calls.clear(); dropLoadTimers(env); // what the module did while loading is not the unit's behaviour
       if (probes) env.siteState.hits = new Set(); // the branches the call reaches, not the load
       const kinds = recipe?.changes?.filter((c) => c.op === 'world-kind').map((c) => [c.at[1], c.value]) ?? []; // (lane w9bm) the reach search's unblock changes (search.mjs unblockChanges): the world search's menu, set the same way
+      if (captureChoices && !aside) env.choices = new WorldChoices(worldChoicePlan);
       env.answered.length = 0; env.worldSet = world?.length || kinds.length ? new Map([...(world ?? []), ...kinds]) : null; if (probes) { env.siteState.values = []; env.siteState.valueAt = []; env.siteState.valueKeys = []; env.siteState.ranOwn = false; env.siteState.ranHunks = []; env.siteState.ranValue = []; env.siteState.ranStatement = []; } // the hunks the call runs (noteHunks), not the load
       if (sPlan && !sPlan.error) { env.siteState.meets = []; env.siteState.reads = []; env.siteState.meetHeld = null; env.siteState.boundOps = null; env.siteState.boundHeld = null; env.siteState.empties = []; env.siteState.held = []; env.siteState.absentLoops = 0; env.siteState.flagHeld = null; env.siteState.flagAll = null; } // the meet pairs of the call (search.mjs meetMarks), not the load
       env.untyped = null; env.worldEdits = worldEditsOf(recipe); if (env.worldEdits) for (const [p, v] of env.cache) if (env.worldEdits.has(p)) env.cache.set(p, env.edited(p, v)); // (lane w9bm) the recipe's meet changes of the world's answers: one the load already made takes them too
@@ -4394,13 +4401,13 @@ async function runPairOnce(opts) {
   // a witness's args: the input as drawn, before either call; `parent` and `candidate` keep what each call left. The two
   // sides draw their own copies from one seed, so their drawn renderings are equal; one that differs is named beside it
   const quietInfo = () => ({ faults: true, handles: quietHandles }); // (lane m-loadfail, design/quiet-pass.md) a witness found in the quiet pass says it: every replay mounts the same quiet world
-  const drawnOf = (sides) => (measuring() && witnessLine({ parentFile: parent, unit, input: crumb.input }), { ...(quiet && !broken('quiet-pass') ? { quiet: quietInfo() } : {}), ...(sides.parent.parentDrawn ? { parentArgs: sides.parent.parentDrawn } : {}), record: ((r) => (quiet && !broken('quiet-pass') ? { ...r, quiet: quietInfo() } : r))(witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: crumb.input, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } })), args: sides.parent.drawn, ...(JSON.stringify(sides.parent.drawn) !== JSON.stringify(sides.candidate.drawn) ? { drawnCandidate: sides.candidate.drawn } : {}), ...(sides.parent.observed ? { observed: sides.parent.observed } : {}) }); // (lane w9cz) a witness on an observed input names the test that made the call
+  const drawnOf = (sides) => (measuring() && witnessLine({ parentFile: parent, unit, input: crumb.input }), { ...keptChoices(sides), ...(quiet && !broken('quiet-pass') ? { quiet: quietInfo() } : {}), ...(sides.parent.parentDrawn ? { parentArgs: sides.parent.parentDrawn } : {}), record: ((r) => (quiet && !broken('quiet-pass') ? { ...r, quiet: quietInfo() } : r))(witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: crumb.input, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } })), args: sides.parent.drawn, ...(JSON.stringify(sides.parent.drawn) !== JSON.stringify(sides.candidate.drawn) ? { drawnCandidate: sides.candidate.drawn } : {}), ...(sides.parent.observed ? { observed: sides.parent.observed } : {}) }); // (lane w9cz) a witness on an observed input names the test that made the call
   const observeSide = async (sides, name) => { crumb.side = name; tellCrumb(); captureActive(sides[name].env, true); try { // (m-hard-ask, design/realm-guard.md) the guard after each side's input: in the finally below
     const inj = crumb.phase === 'lane B' ? injectedCut(name, crumb.input) : null; if (inj) return inj; realmGive(sides[name].realmHeld); sides[name].realmHeld = null; return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); realmGuard(name, `input ${crumb.input}`, crumb.input, true); } }; // the side being observed joins the breadcrumb
   const observeBoth = (sides, record) => (record ? recording(records, async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')]) : (async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')])());
   // (design/witness-replay.md) one recorded drawn input on both versions, once: no draw, no search, no record
   if (opts.replay && Array.isArray(opts.replay.program)) { // (design/witness-replay.md) one recorded program, both versions, once
-    let pr; try { const { runPrograms } = await import("./programs.mjs"); pr = await runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference, realmGuard, realmGive }, replay: { program: opts.replay.program, vary: !!opts.replay.vary } }); } catch (e) { return { verdict: 'REPLAY', unit, replay: { harness: `the program's replay threw: ${String(e?.message ?? e).slice(0, 200)}` } }; }
+    let pr; try { const { runPrograms } = await import("./programs.mjs"); pr = await runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference, realmGuard, realmGive }, replay: { worldChoices:opts.replay.worldChoices, program: opts.replay.program, vary: !!opts.replay.vary } }); } catch (e) { return { verdict: 'REPLAY', unit, replay: { harness: `the program's replay threw: ${String(e?.message ?? e).slice(0, 200)}` } }; }
     const x = pr?.replayed; if (!x) return { verdict: 'REPLAY', unit, replay: { harness: 'the unit runs no program (no class, or no method on both sides)' } };
     if (x.harness) return { verdict: 'REPLAY', unit, replay: { harness: String(x.harness).slice(0, 300) } };
     const args = (x.steps ?? []).map((c) => c.args);
@@ -4988,7 +4995,7 @@ async function runPairOnce(opts) {
     if (programRun.verdict === 'WITNESS') {
       const mine = programRun.program.some((c) => c.method === member);
       bound.programs.divergence = { method: programRun.divergence.method, commands: programRun.program.length, program: programRun.program, mine };
-      if (mine) return { verdict: 'WITNESS', unit, witnesses: [{ ...(programRun.control ? { control: programRun.control } : {}), record: programRun.record, input: `program ${programRun.programIndex}`, program: programRun.program, ...(programRun.programData ? { programData: programRun.programData } : {}), args: programRun.program.map((c) => c.args), parent: programRun.divergence.parent, candidate: programRun.divergence.candidate, where: { ...programRun.divergence.where, command: programRun.divergence.command, method: programRun.divergence.method } }, ...diffs], bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
+      if (mine) return { verdict: 'WITNESS', unit, witnesses: [{ ...(programRun.control ? { control: programRun.control } : {}), ...(programRun.worldChoices ? {worldChoices:programRun.worldChoices} : {}), record: programRun.record, input: `program ${programRun.programIndex}`, program: programRun.program, ...(programRun.programData ? { programData: programRun.programData } : {}), args: programRun.program.map((c) => c.args), parent: programRun.divergence.parent, candidate: programRun.divergence.candidate, where: { ...programRun.divergence.where, command: programRun.divergence.command, method: programRun.divergence.method } }, ...diffs], bound, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } };
     }
   }
   // races (design/schedules.md): an async unit called twice, the second call arriving while the first is pending, every

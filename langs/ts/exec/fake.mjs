@@ -297,7 +297,8 @@ export class Environment {
     if (tspec.kind === 'field') return this.typed(path, tspec.spec, tspec.optional);
     if (tspec.kind === 'function') return this.fake(`${path}#fn`, tspec.returns ? { kind: 'method', returns: tspec.returns } : null);
     const sh = this.shapes ?? {};
-    const h = createHash('sha256').update(`${this.drawSeed}:typed:${path}`).digest().readUInt32BE(0);
+    const drawnSeed = createHash('sha256').update(`${this.drawSeed}:typed:${path}`).digest().readUInt32BE(0);
+    const h = this.choices?.take('typed',path,drawnSeed) ?? drawnSeed;
     const g = generator(h, sh.defs ?? {}, sh.literals ?? [], 0, sh.strings ?? [], sh.regexes ?? [], null, null, undefined, null, null, { pool: this.inputPool ?? null, grows: false, parsed: sh.parsed ?? null, fixtures: sh.fixtures ?? null }); // (lane w9em) the input's pool its arguments made, read; a string the unit parses; (lane hs-fixture-inputs) the package's harvested records and field values
     (this.typedSpecs ??= new Map()).set(path, tspec); // (lane hs-typed) the declared shape of the answer: run.mjs worldListsOf reads a list's element type from it
     const v = this.edited(path, optional && g.rng() < 0.3 ? undefined : g.gen(tspec, 0, this, path));
@@ -391,12 +392,13 @@ export class Environment {
   modelOf(path) { return modelAt(this, path); }
   // whether a call faults: about one call in twelve, decided by the seed and the call's path
   faultDraw(path) {
+    const effective = v => this.choices?.take('fault', path, v) ?? v;
     if (runnerSurface(String(path))) return false; // (lane m-hard-survivors, design/runner-faults.md) a call of a test runner's own API is the harness, not the world: no seeded fault
-    if (!broken('fault-once') && FAULT_RATION.active && this.worldSet?.get(`fault:${path}`) === undefined && FAULT_ENDED.has(String(path).replace(/\(\)#\d+$/, '')) && createHash('sha256').update(`${this.drawSeed}:fault-share:${path}`).digest().readUInt32BE(0) % FAULT_SHARE !== 0) return false; // (lane m-hard-survivors, design/fault-once.md) this call site's fault already ended a run of the unit: the fault case is observed; its other answers are drawn now
+    if (!broken('fault-once') && FAULT_RATION.active && this.worldSet?.get(`fault:${path}`) === undefined && FAULT_ENDED.has(String(path).replace(/\(\)#\d+$/, '')) && createHash('sha256').update(`${this.drawSeed}:fault-share:${path}`).digest().readUInt32BE(0) % FAULT_SHARE !== 0) return effective(false); // (lane m-hard-survivors, design/fault-once.md) this call site's fault already ended a run of the unit: the fault case is observed; its other answers are drawn now
     const set = this.worldSet?.get(`fault:${path}`); // a world recipe's choice for this call (search.mjs searchWorld): 'fault' or 'ok'
     const h = set === undefined ? createHash('sha256').update(`${this.drawSeed}:fault:${path}`).digest() : null;
     if (isRendering()) return false; // (lane hs-render-requests) a render's reach into a fake never faults
-    const fault = set === undefined ? !this.quietFaults && h.readUInt32BE(0) / 4294967296 < 1 / 12 : set === 'fault'; // quietFaults (lane w9bf, exec/drives.mjs): an input of a unit whose change sits in a function it hands out, run with no seeded fault
+    const fault = effective(set === undefined ? !this.quietFaults && h.readUInt32BE(0) / 4294967296 < 1 / 12 : set === 'fault'); // quietFaults (lane w9bf, exec/drives.mjs): an input of a unit whose change sits in a function it hands out, run with no seeded fault
     if (fault) this.answered.push({ path: `fault:${path}`, kind: 'fault' }); // a fault is an answer of the world too: the world search may take it back
     else if (set === undefined && !this.loading && this.catchMove?.()) this.answered.push({ path: `fault:${path}`, kind: 'ok', alts: ['fault'] }); // (lane w9eo) a call in a try block whose catch holds a change (search.mjs catchTries): the world search may make it fail
     return fault;
@@ -457,7 +459,9 @@ export class Environment {
   primitive(kind, path) {
     pastDeadline(this);
     // deterministic per (seed, demand index): the same demand sequence gives the same value on both sides
-    const h = createHash('sha256').update(`${this.drawSeed}:${isRendering() ? 'render' : this.demand++}:${kind}:${path}`).digest(); // (lane hs-render-requests) a render's demand moves no draw of the unit's
+    const demand = isRendering() ? 'render' : this.demand++;
+    const index = demand === 'render' ? demand : this.choices?.take(kind,path,demand) ?? demand;
+    const h = createHash('sha256').update(`${this.drawSeed}:${index}:${kind}:${path}`).digest(); // (lane hs-render-requests) a render's demand moves no draw of the unit's
     const u = h.readUInt32BE(0) / 4294967296;
     if (kind === 'number') return Math.floor(u * 200) - 50;
     if (kind === 'string') return `s${h.readUInt16BE(4).toString(36)}`;
@@ -511,17 +515,20 @@ export class Environment {
     let v;
     const set = d === 0 ? undefined : this.worldSet?.get(path); // a world recipe's answer: one of the same menu, on both sides alike
     if (set !== undefined) v = KIND_SET_VALUES.has(set) ? this.kindSet(path, set) : set === 'fake' || set.startsWith('proto:') ? this.fake(path) : set.startsWith('ref:') ? this.held(set.slice(4)) : set.startsWith('lit:') ? JSON.parse(set.slice(4)) : set.startsWith('num:') ? Number(set.slice(4)) : set.startsWith('cls:') ? classAnswer(this, set.slice(4)) : WORLD_VALUES[set](); // `lit:<json>`: a literal a guard compares the read against (exec/compared.mjs), outside the menu; `num:<text>` a number JSON cannot hold (NaN, -0; exec/conversions.mjs)
-    else if (leaf) v = null;
-    // (design/observed-members.md) a run made to vary the world (`handlesOnly`, new-unit.mjs's last varied run) answers
-    // every request a handle: a concrete falsy answer that two draws gave alike by chance is a drawn handle there
-    else if (d === 0 || u < 0.55 || this.calledHere(path) || this.handlesOnly) v = this.fake(path); // a member the running statement calls: a function (calledHere)
-    else if (u < 0.65) v = null;
-    else if (u < 0.72) v = undefined;
-    else if (u < 0.79) v = [];
-    else if (u < 0.85) v = '';
-    else if (u < 0.90) v = 0;
-    else if (u < 0.95) v = false;
-    else v = true;
+    else {
+      let choice;
+      if (leaf) choice = 'null';
+      else if (d === 0 || u < 0.55 || this.calledHere(path) || this.handlesOnly) choice = 'fake';
+      else if (u < 0.65) choice = 'null';
+      else if (u < 0.72) choice = 'undefined';
+      else if (u < 0.79) choice = 'list';
+      else if (u < 0.85) choice = 'empty';
+      else if (u < 0.90) choice = 'zero';
+      else if (u < 0.95) choice = 'false';
+      else choice = 'true';
+      choice = this.choices?.take('menu',path,choice) ?? choice;
+      v = choice === 'fake' ? this.fake(path) : WORLD_VALUES[choice]();
+    }
     v = this.edited(path, v);
     this.cache.set(path, v);
     if (d > 0) { if (!isReading()) this.answered.push({ path, kind: worldKind(v) }); (this.untyped ??= new Set()).add(path); } // (lane w9bm) untyped: the paths answered from the untyped menu, where a meet may set any primitive
@@ -627,7 +634,8 @@ export class Environment {
     if (this.loading || depthOf(path) > 8) return this.fake(path);
     const sh = this.shapes ?? {};
     const pool = [...(sh.strings ?? []), ...(sh.literals ?? []), null, undefined, true, false, 0, '', EMPTY_LIST];
-    const u = createHash('sha256').update(`${this.drawSeed}:drawn:${path}`).digest().readUInt32BE(0) / 4294967296;
+    const bits = createHash('sha256').update(`${this.drawSeed}:drawn:${path}`).digest().readUInt32BE(0);
+    const u = (this.choices?.take('drawn',path,bits) ?? bits) / 4294967296;
     const parsed = sh.jsonKeys?.length && depthOf(path) > 0 && sh.jsonKeys.includes(/\.([A-Za-z_$][\w$]*)$/.exec(path)?.[1]); // (lane hs-state) a member the unit hands to JSON.parse: a JSON text one time in five
     let v = u < 0.4 || (here && this.calledHere(path)) ? this.fake(path) : parsed && u < 0.6 ? JSON_TEXTS[Math.floor(((u - 0.4) / 0.2) * JSON_TEXTS.length)] : pool[Math.min(pool.length - 1, Math.floor(((u - 0.4) / 0.6) * pool.length))];
     if (v === EMPTY_LIST) v = [];

@@ -142,8 +142,16 @@ export async function judgeWitness({ unit, w, once, historyPlan, checkpoint, all
   // (lane m-hard-ask-own-names) a witness with no input (a row that is no witness, a record without one) is answered, never
   // thrown at: text(undefined) is no string. LEAN_BREAK=replay-no-input: read on, as before
   if (w.input === undefined && !broken('replay-no-input')) return out('cannot be replayed', 'the witness holds no input');
-  const rd = Number.isInteger(w.input) ? null : isProgram ? (Array.isArray(w.programData) ? { program: w.programData } : null) : (w.recipeData && w.recipeData.recipe ? { recipe: w.recipeData.recipe, world: w.recipeData.world ?? null } : null);
+  let rd = Number.isInteger(w.input) ? null : isProgram ? (Array.isArray(w.programData) ? { program: w.programData } : null) : (w.recipeData && w.recipeData.recipe ? { recipe: w.recipeData.recipe, world: w.recipeData.world ?? null } : null);
   if (!Number.isInteger(w.input) && !rd) return out('cannot be replayed', w.recipeData?.omitted ? `the witness's recipe was not kept as data: ${w.recipeData.omitted}` : isProgram ? `the program witness keeps its program only as steps of rendered arguments (no programData)` : `the witness's input is not a drawn one (${text(w.input).slice(0, 160)}): its changes are kept only as text in its record (no recipeData)`);
+  if (w.worldChoices && !broken('witness-world-choices')) {
+    if (w.worldChoices.conflict) return out('cannot be replayed','the witness has conflicting effective choices for the same fake request');
+    if (!w.worldChoices.omitted) {
+      const {mountedChoices} = await import('./world-choices.mjs');
+      if (!mountedChoices(w.worldChoices)) return out('cannot be replayed','the witness has an invalid or oversized effective choice record');
+      rd = {...rd,worldChoices:w.worldChoices};
+    }
+  }
   // the recorded difference: both full results, or (a row keeps only the difference) its where: the field, the path at it
   // and each side's value there, as lane B's firstDifference wrote them
   const full = !!(w.parent && w.candidate), wh = w.where && typeof w.where.field === 'string' && 'parent' in w.where && 'candidate' in w.where ? w.where : null;
@@ -263,6 +271,6 @@ export async function judgeKept({unit, w, kept = [w], historyPlan, judge}) {
 export function keptSignature(createHash, unit, plan, kept) {
   const h = createHash('sha256');
   h.update(text([unit,plan?.seed ?? null,plan?.n ?? null]));
-  for (const w of kept) h.update(text([w.input, w.args, w.where, w.parent, w.candidate, w.recipeData, w.programData, w.quiet ?? w.record?.quiet]));
+  for (const w of kept) h.update(text([w.input, w.args, w.where, w.parent, w.candidate, w.recipeData, w.programData, w.worldChoices, w.quiet ?? w.record?.quiet]));
   return h.digest('hex');
 }

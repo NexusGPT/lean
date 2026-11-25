@@ -4,6 +4,7 @@
 // two sides' observations (outcome, the instance's fields, the trace, the reachable graph) are compared; the first
 // divergence is shrunk by deleting commands while a divergence stays, and the shrunk program is the WITNESS. A clean
 // run is PASS-bounded with the program and command counts in the certificate (bound.programs).
+import {WorldChoices, keptChoices, mountedChoices} from './world-choices.mjs';
 import { snapshot, witnessRecord } from './record.mjs';
 import { Environment, renderDrawn, makeRng, render } from './fake.mjs';
 import { specOf, argsFor } from './spec.mjs';
@@ -52,6 +53,7 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
     const sides = {}, seen = { parent: [], candidate: [] }; // seen: each side's observations, command by command (the witness control)
     for (const name of ['parent', 'candidate']) {
       const env = new Environment(seed * 7919 + 4242); env.shapes = spec;
+      if (!broken('witness-world-choices')) env.choices = new WorldChoices(replay?.worldChoices ? mountedChoices(replay.worldChoices) : null);
       if (replay?.vary) { env.replaySalt = 0x2d1f5a5a; env.replayRng = makeRng(((seed * 7919 + 4242) ^ 0x2d1f5a5a) >>> 0); } // (design/witness-replay.md) the replay's clock and Math.random moved
       if (program.some((c) => c.later)) env.quietFaults = true; // (lane hs-state) a later step reads what a completed unit left: no seeded fault ends the unit early (the drawn programs and the draws keep theirs)
       let exportsObj;
@@ -92,7 +94,7 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
       }
       if (obs.parent.harness || obs.candidate.harness) return { harness: `command ${k} (${c.method}): ${obs.parent.harness ? 'parent ' + obs.parent.harness : 'candidate ' + obs.candidate.harness}` };
       steps.push({ method: c.method, args: obs.parentArgs });
-      if (JSON.stringify(obs.parent) !== JSON.stringify(obs.candidate)) return { seen, record: witnessRecord({ seed, leanHead: recordHead ?? 'unknown', input: null, sides, invocation: { kind: 'program', className } }), diverged: k, steps, parent: obs.parent, candidate: obs.candidate, where: rt.firstDifference(obs.parent, obs.candidate) };
+      if (JSON.stringify(obs.parent) !== JSON.stringify(obs.candidate)) return { seen, ...keptChoices(sides), record: witnessRecord({ seed, leanHead: recordHead ?? 'unknown', input: null, sides, invocation: { kind: 'program', className } }), diverged: k, steps, parent: obs.parent, candidate: obs.candidate, where: rt.firstDifference(obs.parent, obs.candidate) };
     }
     return { steps, record: witnessRecord({ seed, leanHead: recordHead ?? 'unknown', input: null, sides, invocation: { kind: 'program', className } }) };
   };
@@ -138,7 +140,7 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
       }
     } // greedy deletion: a command whose removal keeps a divergence was not needed
     if (retired?.includes(JSON.stringify(program))) continue;
-    return { verdict: 'WITNESS', ...(control ? { control } : {}), record: last.record, ...(broken('witness-recipe-data') ? {} : { programData: program.map((c) => ({ ...c })) }), program: last.steps, divergence: { command: last.diverged, method: last.steps[last.diverged].method, where: last.where, parent: last.parent, candidate: last.candidate }, seed, programIndex: p, programs: ran, commands, methods: cmds, ...(p >= programs ? { laterStep: true } : {}) };
+    return { verdict: 'WITNESS', ...(control ? { control } : {}), ...(last.worldChoices ? {worldChoices:last.worldChoices} : {}), record: last.record, ...(broken('witness-recipe-data') ? {} : { programData: program.map((c) => ({ ...c })) }), program: last.steps, divergence: { command: last.diverged, method: last.steps[last.diverged].method, where: last.where, parent: last.parent, candidate: last.candidate }, seed, programIndex: p, programs: ran, commands, methods: cmds, ...(p >= programs ? { laterStep: true } : {}) };
   }
   return { verdict: 'PASS-bounded', programs: ran, commands, methods: cmds, ...(later.length ? { later: later.length } : {}) };
 }

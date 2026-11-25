@@ -8,7 +8,10 @@ import {runPair} from '../exec/run.mjs';
 import {judgeWitness} from '../exec/replay-judge.mjs';
 const dir=fileURLToPath(new URL('./fixtures/replay-draw-history/',import.meta.url));
 const opts={parent:path.join(dir,'parent.ts'),candidate:path.join(dir,'candidate.ts'),unit:'inspect',n:9,seed:276,ms:1200,project:false};
-const found=await runPair(opts), w=found.witnesses?.find(w=>w.input===3);
+const found=await runPair(opts), saved=found.witnesses?.find(w=>w.input===3);
+// The earlier-draw path serves stored witnesses made before effective choices were kept.
+const w=saved && {...saved};
+if (w) delete w.worldChoices;
 assert.ok(w,found.reason);
 const once=(vary,field,rd)=>runPair({...opts,replay:{input:w.input,vary,...(field?{field}:{}),...rd}});
 const zero=await runPair({...opts,replay:{input:0}}), direct=await once(false);
