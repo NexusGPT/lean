@@ -1177,6 +1177,7 @@ export const MECHANISMS = {
   'replay-nonrepeat-detail': 'omit the observations and comparison route when a recorded difference fails to repeat',
   'cpu-cut-inputs': 'omit per-input CPU and argument sizes at a worker processor stop',
   'common-domain': 'keep separately drawn arguments across renamed and retyped positions',
+  'typed-index-member': 'omit examples of the indexed members both units read',
   'clock-timeline': 'separate seeded clock reads from the virtual timer cursor',
   'timeout-detail': 'omit the trigger, clock limit, load factor and execution phase of a side timeout',
   'written-score': 'omit the written text run and catch counts and its evaluation words',
