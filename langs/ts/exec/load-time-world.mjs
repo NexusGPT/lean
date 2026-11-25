@@ -68,6 +68,17 @@ function scalar(v) {
     (typeof v === 'number' && Number.isFinite(v) && !Object.is(v, -0));
 }
 
+// Validate the recorded evidence again at the point that chooses the retry.
+export function matchesLoadRequest(binding, site) {
+  const observed = value => scalar(value) || (value && typeof value === 'object' &&
+    Object.keys(value).length === 1 && typeof value.export === 'string' && value.export.length > 0);
+  return !!binding && !!site && binding.binding === site.binding && binding.module === site.module &&
+    binding.member === site.member && binding.operation === site.operation &&
+    typeof site.entry === 'string' && site.entry.length > 0 && Array.isArray(site.inputs) &&
+    (site.operation === 'call' || (['import', 'named-import'].includes(site.operation) && !site.inputs.length)) &&
+    site.inputs.every(observed) && observed(site.result);
+}
+
 // Only the successful installed edge in THIS evaluation can identify a
 // reference. A structurally identical object has no matching export.
 export function readLoadWorld(mod, edges) {
