@@ -1023,6 +1023,7 @@ async function adviceLabels(add) {
     ['deleted-place-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'deleted-place.mjs'), '--break']); add('runtime', 'deleted-place --break', 'red without the mechanism', r.status === 1, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('FAIL')).join(' | ').slice(0, 300)); }],
     // (lane m-catch-deleted-change, design/completing-floor.md) a bounded PASS names the inputs that complete its changed statements (reach.completing) and asks under the floor
     ['cpu-cut-inputs', scriptRow('runtime', 'cpu-cut-inputs', 'read input cost and size from the existing processor-cut record', [path.join(here, 'cpu-cut-inputs.mjs')], lastLine)],
+    ['replay-nonrepeat-detail', scriptRow('runtime', 'replay-nonrepeat-detail', 'bounded observations from a nonrepeating exact replay', [path.join(here, 'replay-nonrepeat-detail.mjs')], lastLine)],
     ['clock-timeline', scriptRow('runtime', 'clock-timeline', 'the seed and fired timers drive one observable timeline', [path.join(here, 'clock-timeline.mjs')], lastLine)],
     ['timeout-detail', scriptRow('runtime', 'timeout-detail', 'record the bound and phase of a side cut on input zero', [path.join(here, 'timeout-detail.mjs')], lastLine)],
     ['written-score', scriptRow('runtime', 'written-score', 'distinguish a timed-out written test score from caught none', [path.join(here, 'written-score.mjs')], lastLine)],
