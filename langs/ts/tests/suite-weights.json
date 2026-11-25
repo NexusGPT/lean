@@ -4,6 +4,7 @@
  "lean_pairs": "numbers,clock_read",
  "weight": "mean busy cores",
  "keys": {
+  "runtime/written-score": 1,
   "runtime/timeout-detail": 1,
   "runtime/aim-floor": 1,
   "conformance/model numbers,clock_read": 1.06,

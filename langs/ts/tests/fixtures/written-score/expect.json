@@ -1,0 +1,11 @@
+{
+  "pr": {
+    "rows": [
+      {
+        "file": "index.ts",
+        "unit": "limit",
+        "verdict": "NEW"
+      }
+    ]
+  }
+}
