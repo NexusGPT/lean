@@ -1,0 +1,44 @@
+{
+  "candidateOnly": [
+    {
+      "file": "unit.ts",
+      "unit": "finish",
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "argumentState": {
+            "arguments": [
+              0
+            ]
+          },
+          "mutants": {
+            "sites": [
+              {
+                "kind": "dropped-assignment",
+                "lines": [
+                  2,
+                  2
+                ],
+                "was": "state.ready = true;",
+                "confirmed": true
+              },
+              {
+                "kind": "boolean",
+                "lines": [
+                  2,
+                  2
+                ],
+                "was": "true",
+                "confirmed": true
+              }
+            ],
+            "planted": 2,
+            "killed": 2,
+            "confirmed": 2
+          }
+        }
+      ]
+    }
+  ]
+}
