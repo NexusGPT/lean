@@ -1201,6 +1201,8 @@ export const MECHANISMS = {
   'hunk-search-key': 'exec/run.mjs, pr.mjs: no row.hunkSearch (the hunks with no witness, the sequences or their gate, the share and the fit\'s room), as before (lane m-hard-survivors-parity-cost; test hunk-search-key)',
   'written-kills': 'exec/new-test.mjs: the written text is not run against the planted changes; the record keeps lean\'s count alone (lane m-hard-survivors-written-kills; test written-confirm)',
   'written-argument-state': 'omit assertions on observed argument and public binding changes after a void call',
+  'written-separating-examples': 'leave the original examples on surviving planted changes',
+  'written-public-preparation': 'omit setup through a public operation on the state being read',
   'written-mutant-export': 'check planted changes without the export the original written test requires',
   'written-none': 'exec/new-test.mjs mutantsOf: no mutants.none on the record (why nothing was killed: no site, budget, survived), as before (lane m-hard-survivors-written-kills; test written-none)',
   'whole-message': 'exec/new-test.mjs thrownMatcher: a thrown message asserted by a string, a part of it, as before (lane m-hard-survivors-written-kills; test written-confirm)',
