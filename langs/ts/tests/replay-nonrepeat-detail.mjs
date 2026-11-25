@@ -78,11 +78,16 @@ const where = (parent, candidate) => ({ field: 'outcome', at: '', parent, candid
 const compact = { input: 0, args: [], where: where('a'.repeat(1200), 'b'.repeat(1200)) };
 const changed = await compare('read', compact, async vary => {
   const p = vary ? 'e' : 'c', c = vary ? 'f' : 'd';
-  return replay({outcome:p, unrelated:'unrecorded-private-field'}, {outcome:c}, where(p,c));
+  return replay({outcome:p, unrelated:'unrecorded-private-field'}, {outcome:c, unrelated:'unrecorded-private-field'}, where(p,c));
 }, 'does not repeat');
 assert.equal(changed.failed, 'field-mismatch');
 assert.equal(changed.comparison, 'field');
 assert.equal(changed.field, 'outcome');
 assert.ok(!JSON.stringify(changed).includes('unrecorded-private-field'));
+// A mismatch that retains a stable sibling difference still repeats.
+await compare('read', compact, async vary => {
+  const p = vary ? 'e' : 'c', c = vary ? 'f' : 'd';
+  return replay({outcome:p, stable:1}, {outcome:c, stable:2}, where(p,c));
+}, 'repeats');
 await compare('read', full, async () => ({verdict:'ASK',reason:'fixture unavailable'}), 'cannot be replayed');
 console.log('replay-nonrepeat-detail:', count, 'unchanged judgments and bounded diagnostics pass');

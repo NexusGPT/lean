@@ -124,3 +124,7 @@ the same keys in another order differ at no place. The standard is the one of th
   alone makes answers `does not repeat`. Before the ruling these pairs answered `does not repeat`: tests/witness-replay.mjs
   clock, tests/witness-replay-chance.mjs uuid, bytes and values, tests/witness-replay-batch.mjs the clock item, tests/witness-replay-module.mjs clock.
 - Switch replay-stable-paths; tests/witness-replay-stable.mjs (and its row under the switch: red without the mechanism).
+
+## Diagnostics for a difference that did not repeat
+
+The final rejecting comparison carries nonrepeat version 1. For each side it pairs the original rendered observation with its replay, using witnessSides and SIDE_LIMIT, and names the first structural difference before abbreviation. A compact witness exposes only its recorded field. The ordinary replay is always present and an available varied pair is kept beside it. The route names the requested unit, invocation and input kind and any recorded through-path. No preceding unit is requested by exact replay. The wording and decision come from the existing comparison. LEAN_BREAK=replay-nonrepeat-detail removes only this diagnostic. The single and batch entries use the same judge.

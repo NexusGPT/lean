@@ -25,6 +25,54 @@ export function stablePlaces(x, v) {
   const held = new Set(stable.map((s) => s.path));
   return { stable, moved: [...new Set([...dx.keys(), ...dv.keys()])].filter((at) => !held.has(at)) };
 }
+// The diagnostic reads only rendered witness observations. The comparison runs
+// first and keeps its own outcome, including the stable-place exception.
+async function nonrepeatDetail({ unit, w, full, wh, ordinary, varied, movedAttempted, failed, input }) {
+  const { witnessSides, SIDE_LIMIT } = await import('./run.mjs');
+  const label = s => s.length <= SIDE_LIMIT ? s : s.slice(0, SIDE_LIMIT - 1) + '…';
+  const absent = { $absent: true };
+  const pointerKey = key => key.replaceAll('~', '~0').replaceAll('/', '~1');
+  function firstDifference(left, right) {
+    const pending = [{ a: left, b: right, at: '' }];
+    const missing = Symbol('absent property');
+    while (pending.length) {
+      const { a, b, at } = pending.pop();
+      if (Object.is(a, b)) continue;
+      if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object' ||
+          Array.isArray(a) !== Array.isArray(b)) return at;
+      const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])];
+      for (let i = keys.length - 1; i >= 0; i--) {
+        const key = keys[i];
+        pending.push({ a: Object.hasOwn(a, key) ? a[key] : missing, b: Object.hasOwn(b, key) ? b[key] : missing,
+          at: label(at + '/' + pointerKey(key)) });
+      }
+    }
+    return null;
+  }
+  const present = (obj, key) => obj != null && Object.hasOwn(obj, key) && obj[key] !== undefined ? obj[key] : absent;
+  function view(pair, side, difference) {
+    if (full) return present(pair, side);
+    if (typeof difference?.field === 'string') return { field: difference.field, at: difference.at ?? '', value: present(difference, side) };
+    return { field: wh.field, at: '', value: present(pair[side], wh.field) };
+  }
+  function sideEvidence(pair, side) {
+    const original = view(w, side, wh), observed = view(pair, side, pair.atField);
+    const bounded = witnessSides(original, observed);
+    return { witness: bounded.parent, replay: bounded.candidate, at: label(bounded.at),
+      firstDifference: firstDifference(original, observed) };
+  }
+  const pairEvidence = pair => ({ parent: sideEvidence(pair, 'parent'), candidate: sideEvidence(pair, 'candidate') });
+  const route = { unit: label(typeof unit === 'string' ? unit : ''), input, entry: unit === '(module)' ? 'module-load' : input === 'program' ? 'program-steps' : 'mounted-call',
+    priorUnits: 'not-requested', movedAttempted };
+  const through = w.through?.[0]?.path;
+  if (Array.isArray(through) && through.length && through.every(name => typeof name === 'string')) {
+    route.searchThrough = label(through.join(' -> '));
+    route.searchThroughCount = w.through.length;
+  }
+  return { version: 1, failed, comparison: full ? 'full' : 'field', ...(full ? {} : { field: label(wh.field) }),
+    route, ordinary: pairEvidence(ordinary), ...(varied && !varied.harness && Object.hasOwn(varied, 'parent') && Object.hasOwn(varied, 'candidate') ? { moved: pairEvidence(varied) } : {}) };
+}
+
 export async function judgeWitness({ unit, w, once }) {
   const out = (result, why, extra = {}) => ({ result, why, ...extra });
   if (!w || typeof w !== 'object') return out('cannot be replayed', 'no witness');
@@ -50,7 +98,14 @@ export async function judgeWitness({ unit, w, once }) {
   const x = r.replay;
   if (x.harness) return out('cannot be replayed', `the replay stopped in the harness: ${x.harness}`);
   if (text(x.args) !== text(w.args)) return out('cannot be replayed', 'the input drawn again is not the recorded one (other arguments): the run that made the witness drew under another plan (n, observed calls or lean head)', { args: x.args });
-  if (text(x.parent) === text(x.candidate)) return out('does not repeat', 'the recorded input gives the two versions equal results');
+  let varied, movedAttempted = false;
+  const rejected = async (judgment, failed) => {
+    if (broken('replay-nonrepeat-detail')) return judgment;
+    const input = isProgram ? 'program' : Number.isInteger(w.input) ? 'draw' : 'recipe';
+    const nonrepeat = await nonrepeatDetail({ unit, w, full, wh, ordinary: x, varied, movedAttempted, failed, input });
+    return { ...judgment, nonrepeat };
+  };
+  if (text(x.parent) === text(x.candidate)) return rejected(out('does not repeat', 'the recorded input gives the two versions equal results'), 'ordinary-equal');
   // the record not given again (both full results, or a row's difference at its field): its old answer, word for word
   const notAgain = (() => {
     if (!full && diffOf(x.atField) !== diffOf(wh)) return out('does not repeat', `the recorded input gives another difference at ${wh.field} than the witness's`);
@@ -60,9 +115,11 @@ export async function judgeWitness({ unit, w, once }) {
   // (design/witness-replay.md, "A difference that holds at one place") LEAN_BREAK=replay-stable-paths: a record not
   // given again stops here, and the moved run is judged whole, never by its places, as before
   const places = !broken('replay-stable-paths');
-  if (notAgain && !places) return notAgain;
+  if (notAgain && !places) return rejected(notAgain, full ? 'full-result-mismatch' : 'field-mismatch');
+  movedAttempted = true;
   const v = (await once(true, field, rd))?.replay;
-  if ((!v || v.harness) && notAgain) return notAgain;
+  varied = v;
+  if ((!v || v.harness) && notAgain) return rejected(notAgain, full ? 'full-result-mismatch' : 'field-mismatch');
   if (!v || v.harness) return out('cannot be replayed', `the replay with the clock and the random source moved stopped: ${v?.harness ?? 'no result'}`);
   // the whole judgement, as before: the record given again, and the moved run differs in the same fields with the same values
   const whole = text(v.parent) !== text(v.candidate) && (full ? sameWay(v) === sameWay(x) : diffOf(v.atField) === diffOf(wh));
@@ -79,10 +136,10 @@ export async function judgeWitness({ unit, w, once }) {
       : `the recorded input gives ${full ? 'both recorded results' : 'the recorded difference (where)'}, and with the clock and the random source moved the two results differ again with the same values at ${stable.length} place(s) (${named})${tail}`;
     return out('repeats', why, { fields: [...new Set(stable.map((s) => s.path.split('/')[1]).filter(Boolean))], judged: 'stable places', stablePlaces: stable.length, movedPlaces: moved.length, stable: stable.slice(0, 8), ...(notAgain ? { rerecorded: { parent: x.parent, candidate: x.candidate } } : {}) });
   }
-  if (notAgain) return notAgain;
-  if (text(v.parent) === text(v.candidate)) return out('does not repeat', 'with the clock and the random source moved, the two versions give equal results: the difference follows the clock or the random source');
-  if (!full && diffOf(v.atField) !== diffOf(wh)) return out('does not repeat', 'with the clock and the random source moved, the two versions differ in another way at the recorded field: the difference follows the clock or the random source');
-  if (full && sameWay(v) !== sameWay(x)) return out('does not repeat', 'with the clock and the random source moved, the two versions differ in another way: the difference follows the clock or the random source', { fields: (x.differences ?? []).map((d) => d.field), movedFields: (v.differences ?? []).map((d) => d.field) });
+  if (notAgain) return rejected(notAgain, full ? 'full-result-mismatch' : 'field-mismatch');
+  if (text(v.parent) === text(v.candidate)) return rejected(out('does not repeat', 'with the clock and the random source moved, the two versions give equal results: the difference follows the clock or the random source'), 'moved-unstable');
+  if (!full && diffOf(v.atField) !== diffOf(wh)) return rejected(out('does not repeat', 'with the clock and the random source moved, the two versions differ in another way at the recorded field: the difference follows the clock or the random source'), 'moved-unstable');
+  if (full && sameWay(v) !== sameWay(x)) return rejected(out('does not repeat', 'with the clock and the random source moved, the two versions differ in another way: the difference follows the clock or the random source', { fields: (x.differences ?? []).map((d) => d.field), movedFields: (v.differences ?? []).map((d) => d.field) }), 'moved-unstable');
   return out('does not repeat', 'with the clock and the random source moved, the two versions differ in another way: the difference follows the clock or the random source');
 }
 // a row or a witness as the entries take it: the witness, and the seed, n and ms of the run that made it
