@@ -34,7 +34,7 @@ import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant l
 import { addInput, completingAim, statementTable, summaryOf } from './behaviour.mjs'; // (lane w9ct) the behaviour record the writer prints (design/w9ct-behaviour-records.md)
 import { searchInputs, applyRecipe, recipeText, MEET_TIER } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
 
-import { constructorLookup, preparationRoutes, arrayMoves, literalData, observedReturn, separatingValue, eachSurvivor, EXAMPLE_SHARE } from './written-examples.mjs';
+import { stateObservers, constructorLookup, preparationRoutes, arrayMoves, literalData, observedReturn, separatingValue, eachSurvivor, EXAMPLE_SHARE } from './written-examples.mjs';
 
 export const CASES = 12; // the cases a proposed test holds at most (design/constants.md)
 // (lane m-speed) LEAN_UNIT_TRACE=1, a measuring aid off by default: a new unit's thread CPU by stage, each stage's own
@@ -4428,7 +4428,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // missing import, absent case or world request provides no expected value.
     const argumentExamples = !broken('written-separating-examples');
     const preparedExamples = !(own && needsExport) && !broken('written-public-preparation') && !!resetRow?.moduleReset;
-    if ((argumentExamples || preparedExamples) && checking && !scripted && !built.callers &&
+    const afterWrite = !broken('state-after-write') && !!resetRow?.moduleReset && !(own && needsExport);
+    if ((argumentExamples || preparedExamples || afterWrite) && checking && !scripted && !built.callers &&
         (!through || needsExport) && binding && DIALECT[dialect]?.style === 'expect' &&
         record.check?.passed && record.check.selected === record.check.passed &&
         record.mutants?.sites?.some(s => s.confirmed === false)) {
@@ -4442,6 +4443,14 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
         const subject = exported === 'default' ? 'default' : binding;
         const routes = preparedExamples ? preparationRoutes(reading, unit, expired) : [];
         const lookup = preparedExamples && own && constructorLookup(reading, unit);
+        const observers = afterWrite && declared ? stateObservers(reading, unit, expired) : [];
+        const declarations = new Map();
+        for (const name of new Set(observers.flatMap(o => [o.name, ...o.seeds]))) {
+          try {
+            const spec = specOf(candidate, own ? own.class + '.' + name : name, {project, loaded:reading});
+            if (spec.declared) declarations.set(name, spec);
+          } catch { /* no declared call */ }
+        }
         const routeTypes = new Map();
         for (const route of routes) {
           if (expired()) break;
@@ -4458,6 +4467,42 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
           }
           const seen = new Set();
           async function* examples() {
+            for (const observer of observers) {
+              const spec = declarations.get(observer.name);
+              if (!spec) continue;
+              const used = new Set();
+              for (const c of usable) {
+                if (expired()) return;
+                if (c.world || c.standIn || !literalData(c.args) || admitted(declared, c.args, {nullable, exactOptional}) !== 'yes') continue;
+                const ctor = own ? c.receiver?.args ?? [] : [];
+                if (!literalData(ctor) || (own && (c.receiver?.kind !== 'constructed' || (c.receiver.declared ?
+                    admitted(c.receiver.declared, ctor, {nullable, exactOptional}) !== 'yes' : !(observer.implicitCtor && !ctor.length))))) continue;
+                function argsFor(call) {
+                  const drawn = render(inputsFor(call, seed, c.draw ?? c.i, Environment.writer(seed, c.draw ?? c.i)));
+                  const count = call.declared.params.length;
+                  if (!Array.isArray(drawn)) return [];
+                  const same = [...c.args.slice(0, count), ...drawn.slice(c.args.length)];
+                  return [same, drawn].filter(args => args.length <= count && literalData(args) &&
+                    admitted(call.declared, args, {nullable, exactOptional}) === 'yes');
+                }
+                const readings = argsFor(spec).map(args => args.map(a => JSON.stringify(a)));
+                const prefix = c.args.slice(0, spec.declared.params.length - 1);
+                if (observer.option && prefix.length === spec.declared.params.length - 1 && prefix.every((v, k) =>
+                    member(spec.declared.params[k].spec, v, spec.declared.defs, {side:'input', nullable, exactOptional}) === 'yes')) {
+                  readings.push([...prefix.map(a => JSON.stringify(a)), observer.option]);
+                }
+                for (const readingArgs of readings) {
+                  for (const route of [null, ...observer.seeds]) {
+                    if (route && !declarations.has(route)) continue;
+                    for (const seedArgs of route ? argsFor(declarations.get(route)) : [[]]) {
+                      const plan = {kind:'afterWrite',source:'public-observer',args:c.args,ctor,observer:observer.name,readingArgs,route,seedArgs};
+                      const key = JSON.stringify(plan);
+                      if (!used.has(key)) { used.add(key); yield plan; }
+                    }
+                  }
+                }
+              }
+            }
             if (lookup && declared) {
               const base = kept.find(c => c.receiver?.kind === 'constructed' && literalData(c.receiver.args));
               for (const c of usable) {
@@ -4539,13 +4584,15 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
             const argsText = args => args.map(a => JSON.stringify(a)).join(', ');
             const block = (expected, setup = true) => [
               'it(' + JSON.stringify(title) + ', async () => {',
-              ...(prepared ? ["  const {" + api + ": runner} = await import('" + resetRow.globalsModule + "');",
+              ...(prepared || proposal.observer ? ["  const {" + api + ": runner} = await import('" + resetRow.globalsModule + "');",
                 '  runner.' + resetRow.moduleReset + '();'] : []),
               "  const subject = await import('" + place.importFrom + "');",
               ...(own ? ['  const instance = new subject[' + JSON.stringify(own.exported || own.class) + '](' + argsText(!setup && proposal.baseCtor ? proposal.baseCtor : proposal.ctor) + ');'] : []),
-              ...(proposal.route && setup ? ['  await ' + (own ? 'instance' : 'subject') + '[' + JSON.stringify(proposal.route) + '](' + argsText(proposal.seedArgs) + ');'] : []),
-              '  expect(await ' + (own ? 'instance' : 'subject') + '[' + JSON.stringify(own ? unit.split('.').at(-1) : subject) + '](' +
-                argsText(proposal.args) + ')).toStrictEqual(' + JSON.stringify(expected) + ');', '});', ''
+              ...(proposal.route && (setup || proposal.observer) ? ['  await ' + (own ? 'instance' : 'subject') + '[' + JSON.stringify(proposal.route) + '](' + argsText(proposal.seedArgs) + ');'] : []),
+              ...(proposal.observer && setup ? ['  await ' + (own ? 'instance' : 'subject') + '[' +
+                JSON.stringify(own ? unit.split('.').at(-1) : subject) + '](' + argsText(proposal.args) + ');'] : []),
+              '  expect(await ' + (own ? 'instance' : 'subject') + '[' + JSON.stringify(proposal.observer ?? (own ? unit.split('.').at(-1) : subject)) + '](' +
+                (proposal.observer ? proposal.readingArgs.join(', ') : argsText(proposal.args)) + ')).toStrictEqual(' + JSON.stringify(expected) + ');', '});', ''
             ].join('\n');
             const run = async (body, against) => checkOf({...built, text: record.text + '\n' + body}, {against});
             const expected = await separatingValue(async (mutated) => {
@@ -4555,7 +4602,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
               return outcome?.actual;
             }, expired);
             if (expected === undefined || expired()) continue;
-            if (prepared) {
+            if (prepared || proposal.observer) {
               const before = await run(block(expected, false), null);
               if (before.s.world || !before.outcomes.some(o => o.test === title && o.outcome === 'failed' && o.index === 0 && Object.hasOwn(o, 'actual'))) continue;
             }

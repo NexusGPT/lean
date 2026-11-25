@@ -152,3 +152,74 @@ export function constructorLookup(reading, unit) {
   walk(method.body);
   return link;
 }
+
+// Candidate observers must name storage also referenced by the command. The
+// generated test must still distinguish the command from omitting it and from
+// a plant. Symbol overlap alone cannot establish either property.
+export function stateObservers(reading, unit, expired) {
+  if (!reading?.checker || !reading.sf) return [];
+  const {sf, checker} = reading;
+  const [name, member] = unit.split('.');
+  const owner = sf.statements.find(s => s.name?.text === name);
+  const target = member ? owner?.members?.find(s => s.name?.text === member && publicMember(s)) : owner;
+  if (!target?.body) return [];
+  const operations = (member ? owner.members : sf.statements).filter(s => s.body && s.name && ts.isIdentifier(s.name) &&
+    publicMember(s) && (member ? ts.isMethodDeclaration(s) : ts.isFunctionDeclaration(s) &&
+      s.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) && !s.modifiers?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword)));
+  const refs = s => {
+    const symbols = new Set();
+    const visit = n => {
+      if (expired() || ts.isFunctionLike(n)) return;
+      if (ts.isIdentifier(n) || ts.isPrivateIdentifier(n)) {
+        const sym = checker.getSymbolAtLocation(n);
+        const decl = sym?.valueDeclaration;
+        if (decl && (decl.parent?.parent?.parent === sf || (decl.parent === owner && member) ||
+            (decl.parent === sf && ts.isFunctionDeclaration(decl) && decl.parameters.length === 0))) symbols.add(sym);
+      }
+      ts.forEachChild(n,visit);
+    };
+    visit(s.body);
+    return symbols;
+  };
+  // Readers that already supply literal outcomes have no need for another
+  // operation unless their body may also write observable storage.
+  let writes = false;
+  const findWrite = n => {
+    if (writes || expired() || ts.isFunctionLike(n)) return;
+    if ((ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) || ts.isDeleteExpression(n) ||
+        (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression))) writes = true;
+    else ts.forEachChild(n, findWrite);
+  };
+  findWrite(target.body);
+  if (!writes) return [];
+  const used = refs(target);
+  const implicitCtor = !!member && !owner.heritageClauses?.length && !owner.members.some(ts.isConstructorDeclaration);
+  return operations.filter(s => s !== target && [...refs(s)].some(id => used.has(id)))
+    .map(s => ({
+      name: s.name.text,
+      implicitCtor,
+      option: predicateOptions(s.parameters.at(-1)?.type),
+      seeds: preparationRoutes(reading, member ? name + '.' + s.name.text : s.name.text, expired)
+        .filter(n => n !== target.name.text && n !== s.name.text),
+    }));
+}
+
+// A closed, inline option type can require a predicate even when the reader
+// short-circuits before calling it. A total boolean function inhabits precisely
+// this signature. Other callable, intersection and named types keep their draw.
+function predicateOptions(node) {
+  if (!node || !ts.isTypeLiteralNode(node)) return null;
+  const fields = [];
+  let predicate = false;
+  for (const m of node.members) {
+    if (!ts.isPropertySignature(m) || !ts.isIdentifier(m.name) || m.name.text === '__proto__') return null;
+    const t = m.type;
+    if (t?.kind === ts.SyntaxKind.BooleanKeyword) fields.push(JSON.stringify(m.name.text) + ': false');
+    else if (t && ts.isFunctionTypeNode(t) && !t.typeParameters && t.type.kind === ts.SyntaxKind.BooleanKeyword) {
+      fields.push(JSON.stringify(m.name.text) + ': () => false');
+      predicate = true;
+    } else return null;
+  }
+  return predicate ? '{' + fields.join(', ') + '}' : null;
+}
