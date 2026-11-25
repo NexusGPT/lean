@@ -42,6 +42,20 @@
           }
         }
       ]
+    },
+    {
+      "file": "constructed.ts",
+      "unit": "Index.read",
+      "project": true,
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "examples": {
+            "prepared": 1
+          }
+        }
+      ]
     }
   ]
 }
