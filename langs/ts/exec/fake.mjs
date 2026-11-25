@@ -253,11 +253,20 @@ export class Environment {
     this.answers = null;    // (lane w9al) while a list, every request of the unit with what the world answered it, in request order (answerOf)
   }
   // clock answers advance with the seeded history and are recorded beside port requests
-  clock(path, args = [], op = 'call') {
+  clock(path, args = [], op = 'call', precise = false) {
     { const s = this.drawSeed; if (this.clockSeed !== s) { this.clockSeed = s; this.clockRng = makeRng(this.replaySalt ? (s ^ 0x636c6f63 ^ this.replaySalt) : s ^ 0x636c6f63); } } // (lane w9ff) the clock's stream follows the draw seed: the load's while loading, the input's after
     const step = this.clockHeld ? (this.clockHeld.drawn.length ? this.clockHeld.drawn.shift() : this.clockHeld.spare()) : this.clockRng(); // (lane hs-render-pure) the purity check's second render reads the instants the first read (clockMark)
     this.clockDrawn?.push(step);
-    this.clockMillis = (this.clockMillis ?? (this.drawSeed >>> 0) % 1000000) + 1 + Math.floor(step * 17);
+    const tick = 1 + Math.floor(step * 17);
+    if (broken('clock-timeline')) {
+      this.clockMillis = (this.clockMillis ?? (this.drawSeed >>> 0) % 1000000) + tick;
+    } else {
+      const seed = this.drawSeed >>> 0;
+      this.clockOrigin ??= seed % 1000000 + (1 + seed % 1000) / 1024;
+      this.timers.now += tick;
+      const instant = this.clockOrigin + this.timers.now;
+      this.clockMillis = precise ? instant : Math.floor(instant);
+    }
     this.record(op, path, args.map((x) => render(x)));
     if (this.answers && !this.loading && !broken('new-test-world')) this.answers.push({ op, path, args: args.map((x) => render(x)), clock: this.clockMillis, ...driveTag(this) }); // (lane w9al) the instant handed, before the reader's epoch
     else if (this.loading && this.loadAnswers) this.loadAnswers.push({ op, path, clock: this.clockMillis }); // (lane p-load-world, design/load-clock.md) the instant a read of the clock at load took (new-unit.mjs loadAsk)
@@ -267,14 +276,18 @@ export class Environment {
   // the same instant. clockMark() before the first render journals its clock steps; clockHold(mark) before the second
   // starts the clock where the first found it and answers the same steps in order (a read past them steps on a spare
   // stream, never the run's); clockRelease(held) leaves the clock where the first render left it, as if the second never ran
-  clockMark() { const m = { millis: this.clockMillis, seed: this.clockSeed, drawn: [] }; this.clockDrawn = m.drawn; return m; }
+  clockMark() { const m = { millis: this.clockMillis, seed: this.clockSeed, now: this.timers.now, origin: this.clockOrigin, drawn: [] }; this.clockDrawn = m.drawn; return m; }
   clockHold(m) {
-    const after = { millis: this.clockMillis, seed: this.clockSeed };
+    const after = { millis: this.clockMillis, now: this.timers.now, origin: this.clockOrigin };
     this.clockDrawn = null;
-    if (m.seed == null || m.seed === this.clockSeed) { this.clockMillis = m.millis; this.clockHeld = { drawn: m.drawn.slice(), spare: makeRng((this.drawSeed ^ 0x72656e64) >>> 0) }; } // the stream the first render stepped (or began); a mark taken under another stream (a load in between) holds nothing
+    if (m.seed == null || m.seed === this.clockSeed) { this.restoreClock(m); this.clockHeld = { drawn: m.drawn.slice(), spare: makeRng((this.drawSeed ^ 0x72656e64) >>> 0) }; } // the stream the first render stepped (or began); a mark taken under another stream (a load in between) holds nothing
     return after;
   }
-  clockRelease(after) { this.clockHeld = null; this.clockDrawn = null; this.clockMillis = after.millis; }
+  restoreClock(mark) {
+    this.clockMillis = mark.millis;
+    if (!broken('clock-timeline')) { this.timers.now = mark.now; this.clockOrigin = mark.origin; }
+  }
+  clockRelease(after) { this.clockHeld = null; this.clockDrawn = null; this.restoreClock(after); }
   // A typed answer: the value at `path` generated from its declared shape, seeded by (seed, path) so the same question
   // has the same answer on both sides and in any order. A method member is a callable fake that answers its return
   // type; a service is a fake with typed members.

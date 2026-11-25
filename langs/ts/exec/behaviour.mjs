@@ -192,17 +192,33 @@ function* drawnEdits(value, donor, at = []) {
   }
 }
 
-export function completingAim(records, floor, isDraw, changes) {
-  if (!records || floor < 2) return null;
+export function completingAim(records, floor, isDraw, changes, statementId = null) {
+  if (!records || (!statementId && floor < 2)) return null;
+  const sides = [records.parent, records.candidate].filter(Boolean);
+  let ordinary = sides[0].inputs.filter(e => isDraw(e.i) && Array.isArray(e.args));
+  if (statementId) {
+    ordinary = ordinary.filter(e => e.admitted === 'yes' && !e.asked && !e.via && !e.receiver &&
+      (e.family === 'edge' || e.family === 'seeded'));
+  }
   const targets = [];
-  for (const side of [records.parent, records.candidate]) {
+  for (const side of sides) {
     for (const statement of side.statements) {
       const seeds = side.inputs.filter(e => e.completed?.includes(statement.id));
-      if (seeds.length && seeds.length < floor) targets.push({ id: statement.id, seeds, count: seeds.length, arguments: new Set(seeds.map(e => JSON.stringify(e.args))) });
+      if (statementId) {
+        if (statement.id !== statementId || !ordinary.length) continue;
+        // Unlike a request for more agreeing inputs, a survivor can have no
+        // completing draw yet. Start with completing arguments when available.
+        const ranked = [...ordinary].sort((a, b) => Number(!!b.completed?.includes(statementId)) - Number(!!a.completed?.includes(statementId)));
+        const distinct = new Map();
+        for (const seed of ranked) {
+          const key = JSON.stringify(seed.args);
+          if (!distinct.has(key)) distinct.set(key, seed);
+        }
+        targets.push({id:statementId, seeds:[...distinct.values()], count:0, arguments:new Set()});
+      } else if (seeds.length && seeds.length < floor) targets.push({ id: statement.id, seeds, count: seeds.length, arguments: new Set(seeds.map(e => JSON.stringify(e.args))) });
     }
   }
   if (!targets.length) return null;
-  const ordinary = records.parent.inputs.filter(e => isDraw(e.i) && Array.isArray(e.args));
   const donors = [...new Map(ordinary.map(e => [JSON.stringify(e.args), e.args])).values()];
   async function* recipes(target) {
     for (const seed of target.seeds) {

@@ -461,6 +461,7 @@ export const MECHANISMS = {
   'w9dj-environment-trace': 'exec/new-unit.mjs loadCandidate environmentEntries (read by loadReads, loadAskedSpecs, scriptCases, new-test.mjs killsOf): the requests the environment\'s setup files make while the sandbox installs them stay on the module\'s load trace and on a script\'s run, so a package whose vitest setup calls a package or registers a hook reads as loading asking the world, and every unit of it reaching a module binding set at load is refused (lane w9dj)',
   // lane w9dn (tests/new-unit-test.mjs: a .mjs function unit's test imports it with its extension)
   // m-reach (tests/new-unit-test.mjs node-esm, node-esm-moved, node-bare)
+  'callback-result': 'leave indexed handles inside a driven callback argument unrestated',
   'import-value-replay': 'withhold a call depending on a linked package identity and a host reference used only for comparison',
   'component-load-context': 'a component module export test inherits the server renderer environment even though it never renders',
   'native-runtime-imports': 'exec/environment.mjs wholeNames counts erased type-only imports as runner resolution evidence',
@@ -1161,6 +1162,7 @@ export const MECHANISMS = {
   'kill-at': 'pr.mjs --kill-at: the worker deadline ignores the caller\'s kill, so a run killed in its intake writes no report and no row (lane m-built-output, design/built-output.md; tests/built-output.mjs)',
   'intake-named': 'pr.mjs noteProgress, ci/supervise.mjs reconcileTasks: the rows of a stopped run do not name the phase and the file the worker was reading (lane m-built-output, design/built-output.md; tests/built-output.mjs)',
   'clock-cuts-all': 'exec/run.mjs clockCutsRecord, runPair killAt, exec/new-unit.mjs runNew: the first form of the clock-cut record (counts and the first five inputs), no kill, no new unit draws (m-hard-ask, design/clock-cuts.md; tests/clock-cuts-injected.mjs)',
+  'bound-definition': 'skip the comparison of a moved export through the files the module run loaded',
   'import-bind-moved': 'exec/import-bind.mjs rebindings: a function moved between a local declaration and an import of a relative module, with the same declaration text, is not the same binding: the module unit asks, as before (m-hard-ask, design/import-bind.md; pair moved_fn_same)',
   'import-bind-free': 'exec/import-bind.mjs movedText: a moved declaration of the same text reads the same whatever the names of its module it reads bind where it moved, as before (m-hard-ask, design/import-bind.md; pairs moved_fn_free_const, moved_fn_free_helper)',
   'import-binding-guards': 'exec/spec.mjs specOf (the lead, design/import-binding.md "Only the names a condition reads"): every name the unit reads that its file imports gives its values to the draws, a name outside every condition too, as the merge of 23 Nov had it (tests/import-binding.mjs)',
@@ -1176,6 +1178,8 @@ export const MECHANISMS = {
   'retire-ordinary-equal': 'keep the first replay judgment alone and leave retired inputs open',
   'replay-draw-history': 'replay just the target when both ordinary sides ended at the same seeded fault',
   'replay-nonrepeat-detail': 'omit the observations and comparison route when a recorded difference fails to repeat',
+  'cpu-cut-inputs': 'omit per-input CPU and argument sizes at a worker processor stop',
+  'clock-timeline': 'separate seeded clock reads from the virtual timer cursor',
   'timeout-detail': 'omit the trigger, clock limit, load factor and execution phase of a side timeout',
   'written-score': 'omit the written text run and catch counts and its evaluation words',
   'aim-floor': 'leave the completing floor to ordinary draws; no aimed input search',
@@ -1206,6 +1210,8 @@ export const MECHANISMS = {
   'hunk-search-key': 'exec/run.mjs, pr.mjs: no row.hunkSearch (the hunks with no witness, the sequences or their gate, the share and the fit\'s room), as before (lane m-hard-survivors-parity-cost; test hunk-search-key)',
   'written-kills': 'exec/new-test.mjs: the written text is not run against the planted changes; the record keeps lean\'s count alone (lane m-hard-survivors-written-kills; test written-confirm)',
   'written-argument-state': 'omit assertions on observed argument and public binding changes after a void call',
+  'written-separating-examples': 'leave the original examples on surviving planted changes',
+  'written-public-preparation': 'omit setup through a public operation on the state being read',
   'written-mutant-export': 'check planted changes without the export the original written test requires',
   'written-none': 'exec/new-test.mjs mutantsOf: no mutants.none on the record (why nothing was killed: no site, budget, survived), as before (lane m-hard-survivors-written-kills; test written-none)',
   'whole-message': 'exec/new-test.mjs thrownMatcher: a thrown message asserted by a string, a part of it, as before (lane m-hard-survivors-written-kills; test written-confirm)',

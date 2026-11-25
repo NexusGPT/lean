@@ -1,0 +1,35 @@
+{
+  "candidateOnly": [
+    {
+      "file": "unit.ts",
+      "unit": "items",
+      "project": true,
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "examples": {
+            "argument": 1
+          },
+          "mutants": {
+            "confirmed": 1
+          }
+        }
+      ]
+    },
+    {
+      "file": "nested.ts",
+      "unit": "values",
+      "project": true,
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "examples": {
+            "argument": 1
+          }
+        }
+      ]
+    }
+  ]
+}

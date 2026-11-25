@@ -1,0 +1,16 @@
+{
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "observe": "WITNESS"
+  },
+  "break": [
+    {
+      "mechanism": "clock-timeline",
+      "b": {
+        "observe": "ASK"
+      }
+    }
+  ]
+}

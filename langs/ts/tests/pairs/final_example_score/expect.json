@@ -1,0 +1,23 @@
+{
+  "candidateOnly": [
+    {
+      "file": "unit.ts",
+      "unit": "items",
+      "project": true,
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "mutants": {
+            "confirmed": 1,
+            "written": {
+              "ran": 1,
+              "caught": 1,
+              "words": "caught changes"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

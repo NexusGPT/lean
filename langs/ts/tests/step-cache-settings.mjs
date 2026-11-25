@@ -28,7 +28,7 @@ const pairRun = (dir, extra, out) => {
   return { status: r.status, cache: j?.cache ?? null, rows: j?.rows ?? null };
 };
 // 1. a sample of row settings: the fakes mode, the network mode, the reach families, the time zone
-const SAMPLE = [['LEAN_FAKES', 'recording'], ['LEAN_NET', 'deny'], ['LEAN_REACH', 'none'], ['TZ', 'Asia/Tokyo']];
+const SAMPLE = [['LEAN_FAKES', 'recording'], ['LEAN_NET', 'deny'], ['LEAN_REACH', 'none'], ['LEAN_CALLBACK_RESULT', 'off'], ['TZ', 'Asia/Tokyo']];
 SAMPLE.forEach(([k, v], i) => {
   const dir = path.join(tmp, `cache-${i}`);
   const a = pairRun(dir, { [k]: v }, path.join(tmp, `a-${i}.json`));

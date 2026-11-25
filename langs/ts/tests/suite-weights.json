@@ -4,15 +4,18 @@
  "lean_pairs": "numbers,clock_read",
  "weight": "mean busy cores",
  "keys": {
+  "runtime/separating-examples": 1,
   "runtime/written-score": 1,
   "runtime/timeout-detail": 1,
   "runtime/replay-world-choices": 1,
+  "runtime/cpu-cut-inputs": 1,
   "runtime/replay-history-stop": 1,
   "runtime/replay-key-order": 1,
   "runtime/replay-draw-history": 1,
   "runtime/replay-retired": 1,
   "runtime/replay-resume": 1,
   "runtime/replay-nonrepeat-detail": 1,
+  "runtime/clock-timeline": 1,
   "runtime/aim-floor": 1,
   "conformance/model numbers,clock_read": 1.06,
   "runtime/self-pair numbers,clock_read": 1.6,
@@ -438,6 +441,7 @@
   "witness-lines": 0.99
  },
  "keys_p90": {
+  "runtime/separating-examples": 1,
   "conformance/model numbers,clock_read": 1.86,
   "runtime/self-pair numbers,clock_read": 2.67,
   "shared/filter_then_sum": 0.96,

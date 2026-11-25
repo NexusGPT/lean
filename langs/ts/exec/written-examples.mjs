@@ -1,0 +1,154 @@
+import { ts, topLevelFunctions } from '../common.mjs';
+import { chainOf, rootsOf } from './hunk-proposals.mjs';
+
+export const EXTRA_EXAMPLES = 3;
+export const EXAMPLE_SHARE = 0.1;
+
+// Only data that can be printed literally with the same runtime meaning.
+export function literalData(v) {
+  if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
+  if (typeof v === 'number') return Number.isFinite(v) && !Object.is(v, -0);
+  if (Array.isArray(v)) return v.every(literalData);
+  return !!v && typeof v === 'object' && [null, Object.prototype].includes(Object.getPrototypeOf(v)) &&
+    Object.entries(v).every(([k, x]) => !k.startsWith('$') && k !== '__proto__' && literalData(x));
+}
+
+// The runner renders an actual undefined return with this tag. A host error
+// has no observed assertion operand and comes back as bare undefined.
+export const observedReturn = v => literalData(v) || (v?.$undefined === true && Object.keys(v).length === 1);
+
+export async function separatingValue(observe, expired) {
+  const read = async (mutated) => {
+    if (expired()) return;
+    try { return await observe(mutated); } catch { return undefined; }
+  };
+  const a = await read(false);
+  if (!literalData(a)) return;
+  const b = await read(true);
+  if (!observedReturn(b) || JSON.stringify(b) === JSON.stringify(a)) return;
+  const again = await read(false);
+  if (JSON.stringify(again) === JSON.stringify(a)) return a;
+}
+
+export async function eachSurvivor(sites, expired, visit) {
+  let kept = 0;
+  for (const site of sites) {
+    if (kept >= EXTRA_EXAMPLES || expired()) break;
+    if (await visit(site)) kept++;
+  }
+}
+
+// An array shape guard names both the path and an inhabitant shape. A plan
+// only proposes a value: the normal draw must admit it and run the unit.
+export function arrayMoves(sf, name, lines, args = []) {
+  const st = sf && topLevelFunctions(sf).get(name);
+  if (!st?.body) return [];
+  const roots = rootsOf(st), moves = [];
+  const visit = n => {
+    const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+    if (line >= lines[0] && line <= lines[1] && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) &&
+        ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'Array' &&
+        n.expression.name.text === 'isArray' && n.arguments.length === 1) {
+      const chain = chainOf(n.arguments[0]), root = chain && roots.get(chain.root);
+      if (root) {
+        const [index, ...keys] = [...root, ...chain.keys];
+        if (keys.every(k => k !== '__proto__' && typeof k === 'string')) {
+          const populate = (old, depth) => {
+            if (depth === keys.length) return [1];
+            const base = literalData(old) && old && typeof old === 'object' && !Array.isArray(old) ? old : {};
+            const key = keys[depth];
+            return {...base, [key]:populate(base[key], depth + 1)};
+          };
+          moves.push({at:[index], op:'set', value:populate(args[index], 0)});
+        }
+      }
+    }
+    if (!ts.isFunctionLike(n)) ts.forEachChild(n, visit);
+  };
+  visit(st.body);
+  return moves;
+}
+
+const publicMember = n => !n.name?.getText().startsWith('#') && !n.modifiers?.some(m =>
+  [ts.SyntaxKind.PrivateKeyword, ts.SyntaxKind.ProtectedKeyword, ts.SyntaxKind.StaticKeyword].includes(m.kind));
+
+// Find state by checker symbol identity. A call on that state is a possible
+// write; the before/after observation decides whether it actually changed it.
+export function preparationRoutes(reading, unit, expired = () => false) {
+  if (!reading?.checker || !reading.sf) return [];
+  const {sf, checker} = reading, [top, method] = unit.split('.');
+  const owner = sf.statements.find(n => n.name?.text === top);
+  const target = method ? owner?.members?.find(n => n.name?.text === method && publicMember(n)) : owner;
+  if (!target?.body || (method && owner.members.some(n => ts.isConstructorDeclaration(n) && !publicMember(n)))) return [];
+  const symbol = n => checker.getSymbolAtLocation(n);
+  const stateOf = (n, aliases = new Set()) => {
+    if (ts.isPropertyAccessExpression(n) && n.expression.kind === ts.SyntaxKind.ThisKeyword) return symbol(n.name) ?? 'this.' + n.name.text;
+    if (ts.isIdentifier(n)) {
+      const sym = symbol(n);
+      const def = sym?.valueDeclaration;
+      if (def?.parent?.parent?.parent === sf) return sym;
+      if (def && ts.isVariableDeclaration(def) && def.initializer && (def.parent.flags & ts.NodeFlags.Const) && !aliases.has(sym)) {
+        aliases.add(sym);
+        return stateOf(def.initializer, aliases);
+      }
+    }
+    if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) return stateOf(n.expression, aliases);
+  };
+  const visit = (n, see) => { if (expired()) return; see(n); if (!ts.isFunctionLike(n)) ts.forEachChild(n, child => visit(child, see)); };
+  const reads = new Set();
+  visit(target.body, n => { const sym = stateOf(n); if (sym) reads.add(sym); });
+  const routes = [];
+  for (const n of method ? owner.members : sf.statements) {
+    if (expired()) break;
+    if (n === target || !n.body || !n.name || !ts.isIdentifier(n.name) || !publicMember(n)) continue;
+    if (method ? !ts.isMethodDeclaration(n) : !ts.isFunctionDeclaration(n) ||
+        !n.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ||
+        n.modifiers?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword)) continue;
+    let writes = false;
+    visit(n.body, x => {
+      let receiver;
+      if (ts.isBinaryExpression(x) && x.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+          x.operatorToken.kind <= ts.SyntaxKind.LastAssignment) receiver = x.left;
+      if (ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression)) receiver = x.expression.expression;
+      if (receiver && reads.has(stateOf(receiver))) writes = true;
+    });
+    if (writes) routes.push(n.name.text);
+  }
+  return routes;
+}
+
+// A reader indexing a constructor-owned dictionary relates two independent
+// draws. Read the key from an actual constructor argument and still require
+// admission by the method's declaration and a changed runtime observation.
+export function constructorLookup(reading, unit) {
+  const [className, methodName] = unit.split('.');
+  if (!methodName) return;
+  const cls = reading?.sf?.statements.find(n => ts.isClassDeclaration(n) && n.name?.text === className);
+  const ctor = cls?.members.find(ts.isConstructorDeclaration);
+  const method = cls?.members.find(n => ts.isMethodDeclaration(n) && n.name.getText() === methodName);
+  if (!ctor || !method?.body || !publicMember(ctor) || !publicMember(method)) return;
+  const fields = new Map();
+  for (const [i,p] of ctor.parameters.entries()) {
+    if (ts.isIdentifier(p.name) && ts.isParameterPropertyDeclaration(p, ctor)) fields.set(p.name.text, i);
+  }
+  for (const s of ctor.body?.statements ?? []) {
+    if (!ts.isExpressionStatement(s) || !ts.isBinaryExpression(s.expression)) continue;
+    const {left, right, operatorToken} = s.expression;
+    if (operatorToken.kind !== ts.SyntaxKind.EqualsToken || !ts.isPropertyAccessExpression(left) ||
+        left.expression.kind !== ts.SyntaxKind.ThisKeyword || !ts.isIdentifier(right)) continue;
+    const i = ctor.parameters.findIndex(p => ts.isIdentifier(p.name) && p.name.text === right.text);
+    if (i >= 0) fields.set(left.name.text, i);
+  }
+  let link;
+  const walk = n => {
+    if (ts.isElementAccessExpression(n) && ts.isPropertyAccessExpression(n.expression) &&
+        n.expression.expression.kind === ts.SyntaxKind.ThisKeyword && ts.isIdentifier(n.argumentExpression)) {
+      const slot = fields.get(n.expression.name.text);
+      const param = method.parameters.findIndex(p => ts.isIdentifier(p.name) && p.name.text === n.argumentExpression.text);
+      if (slot !== undefined && param >= 0) link = {slot,param};
+    }
+    if (!ts.isFunctionLike(n)) ts.forEachChild(n,walk);
+  };
+  walk(method.body);
+  return link;
+}

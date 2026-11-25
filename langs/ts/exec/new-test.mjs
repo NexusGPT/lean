@@ -20,8 +20,8 @@ import { runTests, ofRunner, TEST_MODULES } from './new-tests.mjs'; // (lane w9d
 import { environmentOf, ownRun, namingRun, siblingRun, readsAs, aliasTarget } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration; (lane hs-runner-manifest) the repository's run of a file
 import { ownMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) a builtin's member lean linked as Node's own
 import { inputsFor, WORLD, changedTurn } from './gen.mjs';
-import { edgeInput, member } from './declared.mjs';
-import { HANDED_CALL } from './spec.mjs';
+import { admitted, edgeInput, member } from './declared.mjs';
+import { HANDED_CALL, specOf } from './spec.mjs';
 import { pickUnit, observe, treeOf, registerSide } from './run.mjs'; // (lane w9g11) registerSide: a mutant's or a sibling's copy stands for the candidate
 import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
@@ -31,8 +31,10 @@ import { jestModuleKind, jestTestForm, testSelection, launcherOf, wholeNames, no
 import { CLOCK_EPOCH } from './record.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
 import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
-import { addInput, statementTable, summaryOf } from './behaviour.mjs'; // (lane w9ct) the behaviour record the writer prints (design/w9ct-behaviour-records.md)
+import { addInput, completingAim, statementTable, summaryOf } from './behaviour.mjs'; // (lane w9ct) the behaviour record the writer prints (design/w9ct-behaviour-records.md)
 import { searchInputs, applyRecipe, recipeText, MEET_TIER } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
+
+import { constructorLookup, preparationRoutes, arrayMoves, literalData, observedReturn, separatingValue, eachSurvivor, EXAMPLE_SHARE } from './written-examples.mjs';
 
 export const CASES = 12; // the cases a proposed test holds at most (design/constants.md)
 // (lane m-speed) LEAN_UNIT_TRACE=1, a measuring aid off by default: a new unit's thread CPU by stage, each stage's own
@@ -1085,10 +1087,15 @@ export function driveArgHandles(drives) {
   for (const d of drives ?? []) {
     if (typeof d.$fn !== 'string') continue;
     const cut = (a) => (typeof d.formals === 'number' ? (a ?? []).slice(0, d.formals) : a ?? []);
-    for (const args of [d.args, ...(d.again ?? []).map((x) => x.args)]) for (const p of fakesIn(cut(args))) if ((DRIVE_ARG.test(p) || (inner && DRIVE_ARG_INNER.test(p))) && p.startsWith(`drive${d.$fn}.`) && !out.includes(p)) out.push(p);
+    for (const args of [d.args, ...(d.again ?? []).map((x) => x.args)]) for (const p of fakesIn(cut(args))) if ((DRIVE_ARG.test(p) || (inner && (DRIVE_ARG_INNER.test(p) || d.indexedArguments?.includes(p)))) && p.startsWith(`drive${d.$fn}.`) && !out.includes(p)) out.push(p);
   }
   return out;
 }
+// Only handles passed to a formal parameter and actually restated by the writer use this route.
+function indexedDrives(c) {
+  return (c.drives ?? []).filter(d => d.indexedArguments?.length && driveArgHandles([d]).some(p => d.indexedArguments.includes(p)));
+}
+
 // the body of a stub that runs the functions it was handed as lean's fake ran them, then answers (`answer`: a thunk's text)
 export function ranOnce(a, answer, names, typed) {
   // (lane hs-http-server) `later`: a function the model ran after the current job (a server's listen callback, as Node
@@ -2893,7 +2900,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
   if (broken('new-test-mutants') || !load) return null;
   const bound = killBound(); if (bound <= 0) return { planted: [], budget: `mutants not scored: budget (the unit's share of ${Math.round(unitShare.ms / 1000)} s CPU was spent before its mutants)` };
   const hard = !broken('hs-hard-new-tests-kinds'); // (lane hs-hard-new-tests) every operator lean has: a bound, a conversion, an order of effects, a dropped cleanup
-  let sites, read; try { read = sitesOf(candidate, unit, { project: project ?? false, hard }); sites = read.sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
+  let sites, read; try { read = sitesOf(candidate, unit, { project: project ?? false, hard, callbackBodies: cases.some(c => indexedDrives(c).length) }); sites = read.sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
   const order = [], seenKind = new Set();
   sites.forEach((s, k) => { if (!seenKind.has(s.kind)) { seenKind.add(s.kind); order.push(k); } });
   sites.forEach((s, k) => { if (!order.includes(k) && order.length < MUTANTS) order.push(k); });
@@ -2918,6 +2925,8 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
       if (r?.load) { entry.load = r.load; break; }
       if (r) { entry.killer = c.i; entry.how = r.how; break; }
     }
+    Object.defineProperty(entry, 'span', {value:[m.site.start, m.site.end]});
+    if (m.site.callbackBody) Object.defineProperty(entry, 'callbackBody', { value: m.site.callbackBody });
     Object.defineProperty(entry, 'virtual', { value: virtual, enumerable: false }); // (lane hs-survivor-search) a survivor's text, searched against
     planted.push(entry);
   }
@@ -2961,15 +2970,19 @@ export async function confirmWrittenChanges(planted, over, check) {
     if (!m.virtual) { per.push('no text'); continue; }
     if (!stop && over()) stop = `the mutant loop's bound: ${ran} of ${planted.length} changes run against the text`;
     if (stop) { per.push('not run'); continue; }
-    let r; try { r = await check(m.virtual); } catch (e) { per.push(`the text could not be run: ${String(e?.message ?? e).slice(0, 80)}`); continue; }
+    let r; try { r = await check(m.virtual, m); } catch (e) { per.push(`the text could not be run: ${String(e?.message ?? e).slice(0, 80)}`); continue; }
     ran++;
     if (!r.s.selected) { per.push('the text selected nothing against the change'); continue; }
     const failed = r.s.passed < r.s.selected; if (failed) confirmed++; per.push(failed);
   }
+  return { ran, confirmed, stop, per, ...(!broken('written-score') ? { written: writtenScore(per, confirmed, stop) } : {}) };
+}
+
+function writtenScore(per, confirmed, stop) {
   const evaluated = per.filter(value => typeof value === 'boolean').length;
   const words = !evaluated ? (stop ? 'not evaluated: time' : 'not evaluated') :
     !confirmed ? 'caught none' : 'caught changes';
-  return { ran, confirmed, stop, per, ...(!broken('written-score') ? { written: { ran: evaluated, caught: confirmed, words } } : {}) };
+  return { ran: evaluated, caught: confirmed, words };
 }
 
 function mutantsOf(kills, searched = null) {
@@ -3602,7 +3615,7 @@ export function observedText({ unit, binding, defaultExport = false, importFrom,
   return { text, cases: texts.size, inputs: [...texts.values()], ...(held.length ? { packages: [...lacking.keys()].sort() } : {}), ...(broken('observed-members') ? {} : { members }) };
 }
 
-async function writeRoute({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, heldGlobals = [], reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
+async function writeRoute({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, exactOptional = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, heldGlobals = [], reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
   // the unit as the repository's runner imports it: a top-level binding the module exports under its own name, or its default
   let exported = spec?.exported ?? null, binding = unit.includes('.') ? null : unit;
   const componentSource = !broken('component-source') && !!sourceName && isComponent(String(sourceName).replace(/\.[cm]?[jt]sx?$/, ''));
@@ -3620,7 +3633,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // a caller's, a receiver's) completed, and for each statement none did, why (behaviour.mjs gapReason, one text in both
   // paths); a member's gap also names the receiver fields it reads (readsAt). `kept` and `kills` once the test has them
   let own = null;
-  const behaviour = (kept = null, kills = null) => { if (!behaviourRecord?.statements.length) return null; const table = statementTable(behaviourRecord, { kept, mutants: kills?.planted ?? null }); return behaviourRecord.summary = summaryOf(behaviourRecord, table, { readsAt: (line) => (own ? readsAt(candidate, reading, unit, line) : null) }); };
+  const behaviour = (kept = null, kills = null, source = behaviourRecord) => { if (!source?.statements.length) return null; const table = statementTable(source, { kept, mutants: kills?.planted ?? null }); return behaviourRecord.summary = summaryOf(source, table, { readsAt: (line) => (own ? readsAt(candidate, reading, unit, line) : null) }); };
   const noteOf = () => { const s = behaviour(); return s ? { statements: { listed: s.statements.length, reached: s.statements.filter((x) => x.status !== 'unreached').length, gaps: s.gaps } } : {}; };
   // (lane hs-writer-stops) the drawn cases whose spied callbacks' calls name a restated handle by its literal (handedBody)
   const restatedNote = () => { const n = [...drawn, ...(pick.through?.cases ?? [])].filter((c) => c.callbackArgsRestated).length; return n ? { callbackArgsRestated: n } : {}; };
@@ -4209,6 +4222,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     return changed;
   };
   for (;;) {
+    const writtenOf = cs => writtenReach(cs, i => !broken('guard-targets') && changedTurn(spec, i) !== null);
     const reached = new Set(kept.flatMap((c) => c.reached ?? []));
     // (lane w9ct) the record's statement table with the kept cases and the planted mutants: the lines no input completes
     // (gaps, each with its reason) and the lines a kept case completes while no mutant planted there is told apart
@@ -4243,7 +4257,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       continue;
     }
     const { text, stubs, callers, location, valueKinds } = built;
-    const record = withAbsent(candidate, { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, ...(broken('written-reach') ? {} : { written: writtenReach(kept, (i) => !broken('guard-targets') && changedTurn(spec, i) !== null) }), mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
+    const record = withAbsent(candidate, { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, ...(broken('written-reach') ? {} : { written: writtenOf(kept) }), mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
       world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, ...(kept[0].importCall ? { loadCalls: [kept[0].importCall] } : {}), ...(kept[0].importValues ? { linkedReferences: kept[0].importValues } : {}), surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
       ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
       ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
@@ -4377,9 +4391,23 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // within the mutant loop's bound; `confirmed` counts the changes the text fails on, each site says so (true, false, or
     // the run's stop), and `confirmStop` names the bound when it cut the runs. lean's own count (`killed`) stays beside it.
     // LEAN_BREAK=written-kills: no confirming run, as before
+    const bodiesOf = c => indexedDrives(c).map(d => JSON.stringify(d.drivenBody));
+    const requiredBodies = new Set(kept.flatMap(bodiesOf));
+    let confirmedBodies = new Map();
+    function confirmBody(bodies, mutant, result, selected) {
+      if (!mutant.callbackBody || result.s.selected !== selected) return;
+      const key = JSON.stringify(mutant.callbackBody);
+      if (requiredBodies.has(key) && failingCases(built, result.outcomes).some(({ c, outcome }) => outcome === 'failed' && bodiesOf(c).includes(key))) {
+        bodies.set(key, { kind: mutant.kind, lines: mutant.lines });
+      }
+    }
     if (!broken('written-kills') && checking && record.mutants && Array.isArray(kills?.planted) && kills.planted.length && Array.isArray(record.mutants.sites)) {
       const { ran, confirmed, stop, per, written } = await confirmWrittenChanges(kills.planted,
-        () => kills.clock?.over?.(), virtual => timedStage('confirm', () => checkOf({ ...built, text: record.text }, { against: virtual })));
+        () => kills.clock?.over?.(), async (virtual, mutant) => {
+          const r = await timedStage('confirm', () => checkOf({ ...built, text: record.text }, { against: virtual }));
+          confirmBody(confirmedBodies, mutant, r, kept.length);
+          return r;
+        });
       const { none: _was, ...kept0 } = record.mutants; // (design/written-kills.md) the text's count decides `none` where it ran: survived when it confirmed none
       record.mutants = { ...(broken('written-none') ? record.mutants : kept0), confirmed, ...(written ? { written } : {}), ...(!broken('written-none') && ran > 0 ? (confirmed === 0 ? { none: 'survived' } : {}) : _was ? { none: _was } : {}), ...(stop ? { confirmStop: stop } : {}), sites: record.mutants.sites.map((s, i) => ({ ...s, confirmed: per[i] ?? 'not run' })) };
     }
@@ -4394,6 +4422,229 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
         record.mutants.killed++;
         record.mutants.kinds[m.kind].killed++;
       }
+    }
+    // Search only actual survivors of the written text. Candidate and mutant
+    // probes use the runner's assertion observation, so a thrown exception,
+    // missing import, absent case or world request provides no expected value.
+    const argumentExamples = !broken('written-separating-examples');
+    const preparedExamples = !(own && needsExport) && !broken('written-public-preparation') && !!resetRow?.moduleReset;
+    if ((argumentExamples || preparedExamples) && checking && !scripted && !built.callers &&
+        (!through || needsExport) && binding && DIALECT[dialect]?.style === 'expect' &&
+        record.check?.passed && record.check.selected === record.check.passed &&
+        record.mutants?.sites?.some(s => s.confirmed === false)) {
+      const cap = clockBound(killBound() * EXAMPLE_SHARE);
+      const expired = () => cap.over() || kills.clock.over();
+      const originalRecord = { text: record.text, check: record.check, cases: record.cases, mutants: record.mutants };
+      try {
+        const added = [];
+        const supplemental = new Map();
+        let lastPassing = [];
+        const subject = exported === 'default' ? 'default' : binding;
+        const routes = preparedExamples ? preparationRoutes(reading, unit, expired) : [];
+        const lookup = preparedExamples && own && constructorLookup(reading, unit);
+        const routeTypes = new Map();
+        for (const route of routes) {
+          if (expired()) break;
+          try {
+            const routeSpec = specOf(candidate, own ? own.class + '.' + route : route, {project, loaded:reading});
+            if (routeSpec.declared) routeTypes.set(route, routeSpec);
+          } catch { /* cannot draw admitted inputs for this operation */ }
+        }
+        await eachSurvivor(kills.planted.entries(), expired, async ([index, mutant]) => {
+          if (record.mutants.sites[index].confirmed !== false || !mutant.virtual) return false;
+          if (added.length) {
+            const current = await checkOf({...built, text:record.text}, {against:mutant.virtual});
+            if (current.outcomes.some(o => added.includes(o.test) && o.outcome === 'failed' && o.index === 0 && observedReturn(o.actual))) return false;
+          }
+          const seen = new Set();
+          async function* examples() {
+            if (lookup && declared) {
+              const base = kept.find(c => c.receiver?.kind === 'constructed' && literalData(c.receiver.args));
+              for (const c of usable) {
+                if (!base || expired()) break;
+                if (c.world || c.standIn || c.receiver?.kind !== 'constructed' || !literalData(c.receiver.args) || !literalData(c.args)) continue;
+                if (c.receiver.declared && admitted(c.receiver.declared, c.receiver.args, {nullable, exactOptional}) !== 'yes') continue;
+                const value = c.receiver.args[lookup.slot];
+                if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+                for (const key of Object.keys(value)) {
+                  const args = [...c.args];
+                  args[lookup.param] = key;
+                  if (admitted(declared, args, {nullable, exactOptional}) === 'yes')
+                    yield {args, ctor:c.receiver.args, baseCtor:base.receiver.args, kind:'prepared', source:'constructor'};
+                }
+              }
+            }
+            for (const [route, routeSpec] of routeTypes) {
+              for (const c of usable) {
+                if (expired()) return;
+                if (c.world || c.standIn || !literalData(c.args) || (own && c.receiver?.kind !== 'constructed')) continue;
+                const ctor = own ? c.receiver.args ?? [] : [];
+                if (!literalData(ctor) || (c.receiver?.declared &&
+                    admitted(c.receiver.declared, ctor, {nullable, exactOptional}) !== 'yes')) continue;
+                const env = Environment.writer(seed, c.draw ?? c.i);
+                const drawn = render(inputsFor(routeSpec, seed, c.draw ?? c.i, env));
+                for (const seedArgs of [c.args, drawn]) {
+                  if (literalData(seedArgs) && seedArgs.length <= routeSpec.declared.params.length && admitted(routeSpec.declared, seedArgs, {nullable, exactOptional}) === 'yes')
+                    yield {args:c.args, route, seedArgs, ctor, kind:'prepared', source:'public-call'};
+                }
+              }
+            }
+            if (!argumentExamples || own) return;
+            for (const c of usable) {
+              if (!c.receiver && !c.world && !c.standIn && literalData(c.args) && Object.hasOwn(c.outcome ?? {}, 'returned'))
+                yield {args:c.args, kind:'argument', source:'drawn'};
+            }
+            if (!searchOwn || searchOwn.member || expired()) return;
+            const start = usable.find(c => !c.via && !c.receiver && !c.standIn);
+            if (!start) return;
+            const recipe = { from:start.draw ?? start.i, changes:[] };
+            const statement = statementOf(listed, at, mutant.lines[0]);
+            const moves = arrayMoves(reading?.sf, unit, mutant.lines, start.args);
+            if (statement) moves.push(...await searchOwn.changes(recipe, searchOwn.plan([statement]).literals));
+            for (const move of moves.slice(0, SURVIVOR_TRIES)) {
+              if (expired()) return;
+              const c = (await searchOwn.run({...recipe, changes:[move]}))?.case;
+              if (c && !c.world && !c.standIn && literalData(c.args) && Object.hasOwn(c.outcome ?? {}, 'returned'))
+                yield {args:c.args, kind:'argument', source:'aimed'};
+            }
+            if (!behaviourRecord || broken('aim-floor') || expired()) return;
+            const target = searchOwn.holding(...mutant.span);
+            if (!target) return;
+            const {literals} = searchOwn.plan([target]);
+            const aim = completingAim({candidate:behaviourRecord}, 1,
+              i => Number.isInteger(i) && i >= 0 && i < searchOwn.maxInputs,
+              r => searchOwn.changes(r, literals), target);
+            while (aim && !expired()) {
+              const next = await aim.next(expired);
+              if (!next || expired()) return;
+              const result = await searchOwn.run(next);
+              const c = result?.case;
+              if (result?.hits.has(target) && c && !c.world && !c.standIn &&
+                  literalData(c.args) && Object.hasOwn(c.outcome ?? {}, 'returned'))
+                yield {args:c.args, kind:'argument', source:'statement-aim', target};
+            }
+          }
+          // An unavailable plan or a failed fresh load leaves this site as it was.
+          async function* available() {
+            try { yield* examples(); } catch { return; }
+          }
+          for await (const proposal of available()) {
+            if (expired()) break;
+            const key = JSON.stringify(proposal);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const title = unit + ' observed example ' + (added.length + 1);
+            const prepared = proposal.kind === 'prepared';
+            const api = resetRow?.mockObject;
+            const argsText = args => args.map(a => JSON.stringify(a)).join(', ');
+            const block = (expected, setup = true) => [
+              'it(' + JSON.stringify(title) + ', async () => {',
+              ...(prepared ? ["  const {" + api + ": runner} = await import('" + resetRow.globalsModule + "');",
+                '  runner.' + resetRow.moduleReset + '();'] : []),
+              "  const subject = await import('" + place.importFrom + "');",
+              ...(own ? ['  const instance = new subject[' + JSON.stringify(own.exported || own.class) + '](' + argsText(!setup && proposal.baseCtor ? proposal.baseCtor : proposal.ctor) + ');'] : []),
+              ...(proposal.route && setup ? ['  await ' + (own ? 'instance' : 'subject') + '[' + JSON.stringify(proposal.route) + '](' + argsText(proposal.seedArgs) + ');'] : []),
+              '  expect(await ' + (own ? 'instance' : 'subject') + '[' + JSON.stringify(own ? unit.split('.').at(-1) : subject) + '](' +
+                argsText(proposal.args) + ')).toStrictEqual(' + JSON.stringify(expected) + ');', '});', ''
+            ].join('\n');
+            const run = async (body, against) => checkOf({...built, text: record.text + '\n' + body}, {against});
+            const expected = await separatingValue(async (mutated) => {
+              const result = await run(block({$probe:true}), mutated ? mutant.virtual : null);
+              if (result.s.world || result.s.unsettled || result.s.notModelled) return;
+              const outcome = result.outcomes.find(o => o.test === title && o.outcome === 'failed' && o.index === 0);
+              return outcome?.actual;
+            }, expired);
+            if (expected === undefined || expired()) continue;
+            if (prepared) {
+              const before = await run(block(expected, false), null);
+              if (before.s.world || !before.outcomes.some(o => o.test === title && o.outcome === 'failed' && o.index === 0 && Object.hasOwn(o, 'actual'))) continue;
+            }
+            const body = block(expected), original = await run(body, null);
+            if (original.s.selected !== record.check.selected + 1 || original.s.passed !== original.s.selected || original.s.world || expired()) continue;
+            const passing = original.outcomes.find(o => o.test === title && o.outcome === 'passed');
+            if (proposal.target && !passing?.reached?.includes(proposal.target)) continue;
+            const changed = await run(body, mutant.virtual);
+            if (!changed.outcomes.some(o => o.test === title && o.outcome === 'failed' && o.index === 0 && Object.hasOwn(o,'actual'))) continue;
+            record.text += '\n' + body;
+            record.check = original.s;
+            record.cases++;
+            record.examples ??= {};
+            record.examples[proposal.kind] = (record.examples[proposal.kind] ?? 0) + 1;
+            (record.examples.sites ??= []).push({source:proposal.source, kind:mutant.kind, lines:mutant.lines,
+              ...(proposal.target ? {statement:proposal.target} : {})});
+            const origin = proposal.source === 'drawn' && usable.find(c => c.args === proposal.args);
+            supplemental.set(title, {i:title, args:proposal.args, target:proposal.target,
+              draw:origin?.draw ?? origin?.i, recipe:proposal.source !== 'drawn', outcome:{returned:expected}});
+            lastPassing = original.outcomes;
+            added.push(title);
+            return true;
+          }
+          return false;
+        });
+        if (added.length) {
+          const previous = originalRecord.mutants;
+          const score = structuredClone(previous);
+          const witnesses = new Map();
+          const finalBodies = new Map();
+          let complete = [...supplemental].every(([title, c]) => !c.target ||
+            lastPassing.some(o => o.test === title && o.outcome === 'passed' && o.reached?.includes(c.target)));
+          let changed = 0;
+          for (const [i, mutant] of kills.planted.entries()) {
+            if (expired() || !mutant.virtual) { complete = false; break; }
+            const r = await checkOf({...built, text:record.text}, {against:mutant.virtual});
+            if (!r.s.selected || r.s.world || r.s.notModelled || r.s.unsettled) { complete = false; break; }
+            const failed = r.s.passed < r.s.selected;
+            if (previous.sites[i].confirmed === true && !failed) { complete = false; break; }
+            confirmBody(finalBodies, mutant, r, record.check.selected);
+            score.sites[i].confirmed = failed;
+            const proved = r.outcomes.find(o => added.includes(o.test) && o.outcome === 'failed' && o.index === 0 && observedReturn(o.actual));
+            if (failed && previous.sites[i].confirmed !== true && !proved) { complete = false; break; }
+            if (proved && previous.sites[i].confirmed === false) {
+              changed++;
+              witnesses.set(i, proved.test);
+              if (mutant.killer === null) { score.killed++; score.kinds[mutant.kind].killed++; }
+            }
+          }
+          if (complete && changed && score.killed <= score.planted && finalBodies.size === requiredBodies.size) {
+            score.confirmed = score.sites.filter(s => s.confirmed === true).length;
+            if (score.written) score.written = writtenScore(score.sites.map(s => s.confirmed), score.confirmed, null);
+            delete score.confirmStop;
+            delete score.none;
+            // Publish reach only for the accepted text, using its passing
+            // original run. A proposed argument or an expired score earns none.
+            if ([...supplemental.values()].some(c => c.target)) {
+              const extras = lastPassing.filter(o => o.outcome === 'passed' && supplemental.has(o.test))
+                .map(o => ({...supplemental.get(o.test), reached:o.reached ?? []}));
+              const finalCases = [...kept, ...extras];
+              const finalHits = new Set(finalCases.flatMap(c => c.reached ?? []));
+              const inputs = extras.map(c => ({i:c.i, family:'written example', args:c.args,
+                outcome:c.outcome, completed:c.reached, admitted:'yes', asked:false}));
+              const planted = kills.planted.map((m, i) => witnesses.has(i) ? {...m, killer:witnesses.get(i)} : m);
+              const finalWritten = record.written && writtenOf(finalCases);
+              const final = behaviour(finalCases, {planted}, {...behaviourRecord, inputs:[...behaviourRecord.inputs, ...inputs]});
+              record.statements = {...record.statements, reached:finalHits.size,
+                missed:missed.filter(id => !finalHits.has(id)).map(at),
+                unreached:unreached.filter(id => !finalHits.has(id)).map(at),
+                gaps:final.gaps, unseparated:final.unseparated, survivors:final.survivors};
+              if (finalWritten) record.written = finalWritten;
+            }
+            record.mutants = score;
+            confirmedBodies = finalBodies;
+          } else {
+            Object.assign(record, originalRecord);
+            delete record.examples;
+          }
+        }
+      } catch {
+        // Failure to prepare or evaluate a supplemental case leaves the
+        // verified original text and its mutation accounting intact.
+        Object.assign(record, originalRecord);
+        delete record.examples;
+      }
+    }
+    if (requiredBodies.size) {
+      if (record.check?.selected !== record.cases || record.check?.passed !== record.cases || confirmedBodies.size !== requiredBodies.size) return cover('no confirmed change inside the driven closure body');
+      record.callbackResult = { confirmed: true, sites: [...confirmedBodies.values()] };
     }
     return record;
   }

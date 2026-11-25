@@ -12,7 +12,7 @@ timeout record; the error, the window and the guard are read in the code.
 **The list** (a search of lean's own code for every assignment to a host object, tests/host-windows.mjs): three host
 states are set for a while where a guarded call can be on the stack: `Error.prepareStackTrace` and `Error.stackTraceLimit`
 (fake.mjs callerFile, transitions.mjs callerFile) and `process.env.LEAN_INSTALLED_PACKAGES` (new-unit.mjs installedReal,
-reached by a require the program makes). Six more are set for good or only outside a guarded call (HOST_NOT_HELD, each
+reached by a require the program makes). Eight more are set for good or only outside a guarded call (HOST_NOT_HELD, each
 with its reason). The recording window's prototype patches are closed by guardedCall's own `finally` (closeWindow), which
 runs outside the call; transitions.mjs already resets its `inside` flag at each window's opening for the same reason.
 
