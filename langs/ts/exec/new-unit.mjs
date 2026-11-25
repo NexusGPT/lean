@@ -1760,7 +1760,15 @@ async function runNewInner(opts) {
     if (only) reach.standIn.inputs++; else reach.admitted++;
     // every admitted call is a case (new-test.mjs, callCase): the same record whether the unit itself or (lane w9be) an
     // exported caller of it was drawn
-    const caseOf = () => callCase({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph: reach.graphWorld });
+    const caseOf = () => {
+      const c = callCase({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph: reach.graphWorld });
+      if (c && !broken('written-argument-state') && !threw && observation.raw?.returned === undefined &&
+          !world.length && !observation.drives?.length && !observation.pending?.length) {
+        const writes = changedArgumentValues(shown, observation.heap);
+        if (writes.length) c.argumentWrites = writes;
+      }
+      return c;
+    };
     if (world.length) {
       if (only) reach.standIn.world++; else reach.world++; for (const w of world.slice(0, 3)) reach.worldOps.set(w, (reach.worldOps.get(w) ?? 0) + 1);
       if (broken('new-test-cases')) continue;
@@ -2073,6 +2081,40 @@ function boundOutcome(env, raw, rendered) {
   }
   return realBound.length ? { returned: out, realBound } : null;
 }
+// The heap already describes the arguments after the call. Only restate trees of
+// literal data. An alias, special value, instance or truncated draw needs its own representation.
+function changedArgumentValues(before, graph) {
+  if (!graph || !before.some((v) => v && typeof v === 'object')) return [];
+  const seen = new Set();
+  const missing = Symbol();
+  const read = (value, depth) => {
+    if (value === null || typeof value === 'boolean' || typeof value === 'string' || Number.isFinite(value)) return value;
+    if (depth > 8 || !value || !Number.isInteger(value.$ref) || seen.has(value.$ref)) return missing;
+    seen.add(value.$ref);
+    const node = graph.heap[value.$ref];
+    if (!node || !['array', 'record'].includes(node.kind)) return missing;
+    if (node.kind === 'array' && Object.keys(node.edges).length !== node.edges.length) return missing;
+    const out = node.kind === 'array' ? [] : Object.create(null);
+    for (const [key, leaf] of Object.entries(node.edges)) {
+      if (key.startsWith('$') || key === '__proto__') return missing;
+      const item = read(leaf, depth + 1);
+      if (item === missing) return missing;
+      out[key] = item;
+    }
+    return out;
+  };
+  const sortedData = (value) => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
+  const writes = [];
+  for (const [index, root] of graph.roots.entries()) {
+    const after = read(root, 0);
+    if (after === missing || /"\$[a-zA-Z]|"__proto__":/.test(JSON.stringify(before[index]) ?? '')) return [];
+    if (root && typeof root === 'object' && sortedData(before[index]) !== sortedData(after))
+      writes.push({ index, after });
+  }
+  return writes;
+}
+
 function caseRecord(call) {
   const rec0 = caseRecordOf(call);
   // (lane m-hard-ask) the variables this case read unset, as the repository's test configuration leaves them (fakes/process.mjs)

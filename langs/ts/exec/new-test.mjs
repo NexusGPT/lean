@@ -3917,6 +3917,9 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   let runs = 0;
   // `against` (lane hs-literal-redraw): the file the test runs against in place of the candidate (a mutant's virtual text);
   // on the candidate itself each outcome names the statements its test completed (runTests `reach`)
+  const argumentTest = unit + ' leaves its arguments in the observed state';
+  let argumentText = null;
+  const argumentFailures = new Set();
   const checkOf = async ({ text, respec, callers }, { against = null, plain = false } = {}) => {
     const virtual = path.join(path.dirname(path.resolve(candidate)), `.lean_test_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}${pick.attempt ? `_r${pick.attempt}` : ''}${runs++ ? `_${runs}` : ''}.test${path.extname(candidate) || '.ts'}`); // (lane hs-writer-route-fallback) the second route's runs their own files
     readsAs(virtual, place.file); // (lane hs-test-environment) the copy runs under the environment of the test's place
@@ -3932,6 +3935,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       outcomes.push(...(r.outcomes ?? []));
       bad.push(...r.records.filter((x) => x.kind !== 'new:coverage' || x.phase !== 'test' || !/does not import/.test(String(x.reason))));
     }
+    if (against && text === argumentText && bad.some((r) => r.kind === 'new:test' && r.test === argumentTest && r.error?.assertion))
+      argumentFailures.add(against);
     return { s, bad, outcomes, why: bad.map((x) => x.reason ?? x.error?.assertion ?? x.error?.message ?? '').filter(Boolean) };
   };
   const checking = !broken('new-test-check') && !!load;
@@ -4299,6 +4304,34 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       }
       if (!record.throughReader && tries.length) record.throughReader = { reader: null, tried: tries.slice(0, 4) };
     }
+    // For a void command the argument left with its caller can be its only
+    // observable result. Check the complete augmented text on the original
+    // first. The ordinary written mutation loop below still decides its score.
+    if (!broken('written-argument-state') && !broken('written-kills') && checking &&
+        record.mutants?.planted > 0 && record.mutants.killed === 0 && !kills.clock?.over?.() &&
+        record.check?.passed > 0 && record.check.passed === record.check.selected &&
+        !own && !scripted && !through && !needsExport && !built.callers && binding) {
+      const c = usable.find((c) => c.argumentWrites?.length && !c.receiver && !c.via && !c.literal && !c.world && !c.callbacks?.length);
+      if (c) {
+        const target = exported === 'default' ? 'default' : binding;
+        const defs = c.args.map((v, i) => `    const arg${i} = ${JSON.stringify(v)};`);
+        const args = c.args.map((_, i) => `arg${i}`).join(', ');
+        const assertions = c.argumentWrites.map(({ index, after }) => DIALECT[dialect]?.style === 'assert'
+          ? `    assert.deepStrictEqual(arg${index}, ${JSON.stringify(after)});`
+          : `    expect(arg${index}).toStrictEqual(${JSON.stringify(after)});`);
+        const text = [record.text, `it(${JSON.stringify(argumentTest)}, async () => {`,
+          `    const target = (await import('${place.importFrom}'))[${JSON.stringify(target)}];`, ...defs,
+          `    await target(${args});`, ...assertions, '});', ''].join('\n');
+        const check = await checkOf({ ...built, text });
+        if (check.s.selected === record.check.selected + 1 && check.s.passed === check.s.selected && !check.s.world) {
+          record.text = text;
+          record.check = check.s;
+          record.cases++;
+          argumentText = text;
+          record.argumentState = { arguments: c.argumentWrites.map((w) => w.index), draw: c.i };
+        }
+      }
+    }
     // (lane m-hard-survivors-written-kills, design/written-kills.md) a kill is the written text failing: the final text runs
     // under lean's runner model against each planted change (checkOf `against`, as the literal route runs a case's text),
     // within the mutant loop's bound; `confirmed` counts the changes the text fails on, each site says so (true, false, or
@@ -4317,6 +4350,15 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       }
       const { none: _was, ...kept0 } = record.mutants; // (design/written-kills.md) the text's count decides `none` where it ran: survived when it confirmed none
       record.mutants = { ...(broken('written-none') ? record.mutants : kept0), confirmed, ...(!broken('written-none') && ran > 0 ? (confirmed === 0 ? { none: 'survived' } : {}) : _was ? { none: _was } : {}), ...(stop ? { confirmStop: stop } : {}), sites: record.mutants.sites.map((s, i) => ({ ...s, confirmed: per[i] ?? 'not run' })) };
+    }
+    if (record.argumentState) {
+      // Credit only a failed assertion in the added case of the final written
+      // text. A missing case, runner gap or expired budget earns nothing.
+      for (const [i, m] of kills.planted.entries()) {
+        if (!argumentFailures.has(m.virtual) || record.mutants.sites[i]?.confirmed !== true) continue;
+        record.mutants.killed++;
+        record.mutants.kinds[m.kind].killed++;
+      }
     }
     return record;
   }
