@@ -6,6 +6,7 @@
 import { selfPath, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import { ts, loadProgram, topLevelFunctions, unitNamed, primitiveBrand, installedDeclaration } from '../common.mjs';
 import { hookTable, hookRecordSpec } from '../hooks.mjs';
+import { indexSites } from './index-member.mjs';
 import { usage, mergeUsage, newNode } from './usage.mjs';
 import { valuesOf, searchValuesOf } from './conversions.mjs';
 import { forInKeys } from './forin.mjs'; // (lane w9bf) the keys a for-in over a drawn object reads
@@ -55,6 +56,7 @@ export function specOf(file, unitName, opts = {}) {
   const fns = topLevelFunctions(sf);
   const u = unitNamed(sf, unitName, fns); // (lane q-outside) a class's implicit constructor too
   if (!u) throw new Error(`no unit ${unitName}`);
+  let indexReads;
   const TF = ts.TypeFlags;
   const seen = new Map();
   const defs = {};
@@ -240,7 +242,15 @@ export function specOf(file, unitName, opts = {}) {
     const props = checker.getPropertiesOfType(t);
     const hasMethods = props.some((p) => checker.getSignaturesOfType(checker.getTypeOfSymbolAtLocation(p, u.node), ts.SignatureKind.Call).length);
     const ix = checker.getIndexInfoOfType(t, ts.IndexKind.String);
-    if (!props.length && ix) return { kind: 'dict', value: spec(ix.type, depth + 1) };
+    if (!props.length && ix) {
+      const dict = { kind: 'dict', value: spec(ix.type, depth + 1) };
+      if (opts.indexMembers) {
+        indexReads ??= indexSites(u.body, checker);
+        const sites = indexReads.get(t);
+        if (sites) opts.indexMembers.push([dict, sites]);
+      }
+      return dict;
+    }
     if (!props.length) { const o = { kind: 'opaque', name: key.slice(0, 40) }; seen.set(key, o); return o; }
     if (hasMethods) {
       // a service: a handle whose members are typed, so a call of one of its methods answers a value of the declared

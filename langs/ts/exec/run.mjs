@@ -53,6 +53,7 @@ import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, 
 import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, resetUnreadable, countWeak, renderStepped, noteUnreadable, noteIteratorBound, iteratorBounds, markStepped, unreadableKinds, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout, worldDeadline, FAULT_ENDED, FAULT_RATION } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits, HANDED_OWN, stateMeetsOf } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
+import { pairIndexReads } from './index-member.mjs';
 import { standInShape } from './declared.mjs'; // (lane hs-search-depth) a handle change's shape, as gen.mjs draws a service
 import { attachFixtures, guardLiterals, templateInputs, MAX_CALLS as FIXTURE_CALLS } from './fixtures.mjs'; // (lane hs-fixture-inputs) the package's tests' and fixtures' literal values (design/hs-fixture-inputs.md)
 import { enumerateHeaps } from './korat.mjs';
@@ -3501,9 +3502,17 @@ function parsedJsonKeys(file, unit) {
 // `values`: the project's values file (a path; null for none; undefined: the nearest `.lean/values.json` above the candidate)
 export function inputPlan(parent, candidate, unit, { project = true, seed = 1, values = undefined, aliases = [] } = {}) {
   const vfile = values === undefined ? findValues(candidate) : values;
-  const spec = specOf(candidate, unit, { project, usageFrom: parent, values: vfile ? readValues(vfile) : null }); // the inputs are shaped by what both versions read and compare against (usage.mjs), and the values the project lists come first
+  const indexMembers = broken('typed-index-member') ? null : [];
+  const spec = specOf(candidate, unit, { project, usageFrom: parent, indexMembers, values: vfile ? readValues(vfile) : null }); // the inputs are shaped by what both versions read and compare against (usage.mjs), and the values the project lists come first
   attachFixtures(spec, [candidate, parent, ...aliases], unit, { project }); // (lane hs-fixture-inputs) the literal values the package's tests and fixture files hold, as draw options (fixtures.mjs)
   if (!broken('hs-state-json-texts')) { const parsedBy = [parent, candidate].map((f) => parsedJsonKeys(f, unit)); if (parsedBy.some(Boolean)) { for (const v of JSON_TEXTS) if (!spec.strings.includes(v)) spec.strings.push(v); Object.defineProperty(spec, 'jsonKeys', { value: [...new Set(parsedBy.flat().filter((k) => k && k !== '*'))], enumerable: false }); } } // (lane hs-state) a unit that parses JSON meets JSON texts (parsedJsonKeys)
+  if (indexMembers?.length) {
+    const previous = [];
+    try {
+      const old = specOf(parent, unit, { project, indexMembers: previous });
+      pairIndexReads(indexMembers, previous, spec.defs, old.defs);
+    } catch { /* An unavailable parent declaration gives no paired index evidence. */ }
+  }
   const heaps = enumerateHeaps(spec, 2, seed); // the small heaps of the unit's record shapes, enumerated once; a builder makes a fresh copy per side
   spec.walkFrom = heaps.builders.length; // the generated inputs walk the compared boundaries from the first one after the enumerated heaps
   const signature = broken('hs-signature-pair') ? null : sideSignature(parent, candidate, unit, { project }); // (lane hs-signature-pair) the parent's arguments by name when the declarations differ
