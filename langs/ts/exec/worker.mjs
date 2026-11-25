@@ -21,7 +21,8 @@ process.once('message', async (m) => {
   // before the worker has run any unit: lean's own failure, which no rule keeps (run.mjs lateHook exits 1), so the worker
   // dies before its verdict, for tests/worker-last-words.mjs (its words are the test's, unchanged)
   if (process.env.LEAN_WORKER_CRASH_TEST === 'rejection-before-run') { Promise.reject(new Error('the worker crash test: a rejection after the run')); await new Promise((r) => setTimeout(r, 50)); }
-  onCrumb((c) => { if (!sent) process.send({ crumb: c }); });
+  onCrumb((crumb, cpuInput) => { if (!sent) process.send({ crumb, cpuInput }); },
+    cpuInput => { if (!sent) process.send({ cpuInput }); });
   onHeld((h) => { if (!sent) process.send({ held: h }); }); // (lane m-speed, design/held-witness.md) what the run holds before an optional stage: a kill at the bound ends with it
   useTestGraph(m.opts.testGraph); // the compiles of the tests' graph an earlier pair run of this parent made
   const result = await runPairInProcess(m.opts).catch((e) => ({ verdict: 'ASK', reason: `harness: ${crumbText()}: ${String(e && e.message || e).slice(0, 300)}` })); // an error that escapes the harness is ASK, never a crash
