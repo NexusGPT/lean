@@ -7,6 +7,8 @@
   "runtime/written-score": 1,
   "runtime/timeout-detail": 1,
   "runtime/replay-draw-history": 1,
+  "runtime/replay-retired": 1,
+  "runtime/replay-resume": 1,
   "runtime/replay-nonrepeat-detail": 1,
   "runtime/aim-floor": 1,
   "conformance/model numbers,clock_read": 1.06,
