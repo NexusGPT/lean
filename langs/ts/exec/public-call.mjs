@@ -25,7 +25,6 @@ export function observedCall(plan, loaded, env, unit) {
   const captured = env.callbackUnits?.get(loaded.exports)?.units.get(unit);
   if (captured?.instances.length !== 1 || captured.inBody) return null;
   const fn = captured.instances[0], root = loaded.exports[plan.binding];
-  if (root === fn) return { binding:plan.binding, start:plan.start, end:plan.end };
   if (!root || !['object','function'].includes(typeof root) || types.isProxy(root)) return null;
   for (const member of plan.fields) {
     if (!/^[A-Za-z_$][\w$]*$/.test(member)) continue;
