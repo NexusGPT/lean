@@ -119,6 +119,12 @@
    "tool": "react",
    "name": "exec/env-draw.mjs EXTS",
    "reason": "env-draw: the file extensions a relative import resolves to when the texts the forms are read from are collected (as exec/import-bind.mjs EXTS): '.tsx' and '.jsx' are file kinds, no tool"
+  },
+  {
+   "kind": "inline",
+   "tool": "node globals",
+   "name": "exec/run.mjs clock-timeline process import",
+   "reason": "An import of the process builtin reads the same seeded high-resolution clock as its global form."
   }
  ]
 }
