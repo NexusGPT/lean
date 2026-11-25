@@ -17,6 +17,9 @@ try {
     '--out', path.join(tmp, 'report.md'), '--json', out, '--runs-dir', path.join(tmp, 'runs'), '--no-project', '--fresh'], { encoding: 'utf8' });
   assert.ok(fs.existsSync(out), run.stderr);
   const rows = JSON.parse(fs.readFileSync(out)).rows;
+  const save = process.argv.indexOf('--rows');
+  if (save > 0) fs.writeFileSync(process.argv[save + 1], JSON.stringify(rows, null, 2));
+  for (const r of rows) console.log(r.unit, r.verdict, r.reach?.reached, '/', r.reach?.targets, r.reason ?? '');
   const row = name => { const r = rows.find(x => x.unit === name); assert.ok(r, name); return r; };
   const positive = row('narrow');
   assert.equal(positive.verdict, 'PASS-bounded', 'both declarations admit the positional common inputs');
