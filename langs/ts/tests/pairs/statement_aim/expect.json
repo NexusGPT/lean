@@ -1,0 +1,64 @@
+{
+  "candidateOnly": [
+    {
+      "file": "unit.ts",
+      "unit": "first",
+      "project": true,
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "mutants": {
+            "written": {
+              "ran": 2,
+              "caught": 2
+            }
+          },
+          "examples": {
+            "argument": 1
+          }
+        }
+      ]
+    },
+    {
+      "file": "unit.ts",
+      "unit": "first",
+      "project": true,
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "mutants": {
+            "written": {
+              "ran": 2,
+              "caught": 0
+            }
+          }
+        }
+      ],
+      "breaks": [
+        "aim-floor"
+      ]
+    },
+    {
+      "file": "unit.ts",
+      "unit": "first",
+      "project": true,
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "mutants": {
+            "written": {
+              "ran": 2,
+              "caught": 0
+            }
+          }
+        }
+      ],
+      "breaks": [
+        "written-separating-examples"
+      ]
+    }
+  ]
+}
