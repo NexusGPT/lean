@@ -1003,6 +1003,8 @@ async function adviceLabels(add) {
     ['written-kinds', scriptRow('runtime', 'written-kinds', 'planted changes where nothing was planted: a pass-through, an awaited call, a built collection', [path.join(here, 'written-kinds.mjs')], lastLine)],
     ['separating-examples', scriptRow('runtime', 'separating-examples', 'stable bounded observations', [path.join(here, 'separating-examples.mjs')], lastLine)],
     ['state-after-write', scriptRow('runtime', 'state-after-write', 'a public observer distinguishes the planted write', [path.join(here, 'state-after-write.mjs')], lastLine)],
+    ['load-time-world', scriptRow('runtime', 'load-time-world', 'original load references', [path.join(here, 'load-time-world.mjs')], lastLine)],
+    ['load-world-retry', scriptRow('runtime', 'load-world-retry', 'admitted load retry', [path.join(here, 'load-world-retry.mjs')], lastLine)],
     ['written-confirm', scriptRow('runtime', 'written-confirm', 'a kill is the written text failing: confirmed beside lean count; a thrown message asserted whole', [path.join(here, 'written-confirm.mjs')], lastLine)],
     ['written-none', scriptRow('runtime', 'written-none', 'the written test row says why nothing was killed: no site, budget, survived', [path.join(here, 'written-none.mjs')], lastLine)],
     ['replay-throw-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'replay-throw.mjs'), '--break']); add('runtime', 'replay-throw --break', 'red without the mechanism', r.status === 1, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('FAIL')).join(' | ').slice(0, 300)); }],

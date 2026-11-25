@@ -1209,6 +1209,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
   const ran = []; // (lane hs-eval-units) the block's tests, each with its outcome, in the order the runner ran them
   // (lane hs-writer-route-fallback) every selected test with its outcome, in run order: the writer's self-check drops the
   // case whose test did not pass, not the text (new-test.mjs writeNewTest)
+  let loadWorld;
   const outcomes = [];
   const cover = (file, reason, tests) => records.push({ kind: 'new:coverage', phase: 'test', file: path.basename(file), reason, ...(tests ? { tests } : {}) });
   for (const file of testFiles) {
@@ -1252,6 +1253,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       loaded = await load(file, env, { allow: new Set([file]), globals: { ...runner.api, ...dialectGlobals(file, runner), ...(observe ? { [observe.slot]: observe.api } : {}) }, modules: runner.modules, unstated: runner.unstated, ...(pm?.reads ? { beforeLink: ({ original }) => runPrFactories(pm, state, runner.modules, env, Math.max(ms * 5, 5000), original), originalMember: (spec) => state.originalMembers?.get(spec) ?? null } : {}), onContext: (g) => { state.global = g; if (mocks || pr) settableStatics(g, 'AbortSignal'); if (state.mocked?.preamble?.length) runPreamble(state.mocked.preamble, env, state, Math.max(ms * 5, 5000)); if (pm && (pm.specs.length || pm.hoisted)) installPrMocks(pm, g, runner.api.vi, state, runner.modules, env, Math.max(ms * 5, 5000)); }, onReset: (reset) => { state.resetModules = reset; } });
     }
     catch (e) { if (e instanceof Gap) { cover(file, `not modelled: ${e.gap}`); summary.notModelled++; continue; } cover(file, `the test file did not load: ${String(e?.message ?? e).slice(0, 200)}`); continue; }
+    if (!pr && loaded.loadWorld && !state.mocked?.size) loadWorld = loaded.loadWorld(candidate);
     const replaced = !pr ? [] : [...new Set([...text.matchAll(new RegExp(MOCKS.source, 'g'))].map((m) => m[0].replace(/\s+/g, '')).concat(/['"]((?:vitest|jest)-mock-extended)['"]/.exec(text)?.[1] ?? []))]; // (lane hs-pr-test-mocks) the runner API the file replaced through, the mock objects' package too
     if (pm) { const missed = [...pm.targets].find(([, t]) => t.file && loaded.graph?.includes(t.file) && (!loaded.originals?.includes(t.file) || loaded.metUnmocked?.includes(t.file))); if (missed) { cover(file, `not modelled: a module mock of ${missed[0]} that an importer of the graph does not meet (the module loaded as itself)`); summary.notModelled++; continue; } }
     // (lane hs-pr-test-mocks) the trace read as the runner's process holds it: a variable of `process.env` the run wrote
@@ -1344,5 +1346,5 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     if (worlds.length) cover(file, `the test reached the world${worlds[0].failed ? ` and failed (${worlds[0].failed})` : ''}: ${worlds[0].world}`, worlds.length);
     if (unsettled.length) cover(file, 'the test did not settle within its bound', unsettled.length);
   }
-  return { records, summary, outcomes, ...(block ? { block: ran } : {}) };
+  return { records, summary, outcomes, ...(loadWorld?.length ? { loadWorld } : {}), ...(block ? { block: ran } : {}) };
 }

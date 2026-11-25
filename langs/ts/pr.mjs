@@ -64,6 +64,18 @@ const REAL_OTHER = /no drawn input is one|cannot call it by name|handed-out func
 const realResolves = new Map();
 const realStopOf = (row) => [row?.reason, ...(row?.records ?? []).filter((x) => x && ['new:coverage', 'new:test', 'new:fault'].includes(x.kind)).map((x) => x.reason)].filter(Boolean).join(' | ');
 export function realQualifies(row, dir) {
+  const existing = ordinaryRealQualifies(row, dir);
+  if (existing || broken('load-time-world') || row?.verdict !== 'NEW' || row.coverage === 'skipped:budget' ||
+      realProposed(row)?.check?.passed || REAL_OTHER.test(realStopOf(row))) return existing;
+  const request = row.records?.find(r => r.kind === 'new:load-request')?.bindings;
+  if (!request?.length || !LOAD_STOP.test(realStopOf(row))) return null;
+  if (dir && !request.every(s => {
+    try { createRequireForReal(path.join(dir, 'x.js')).resolve(s.module); return true; }
+    catch { return false; }
+  })) return null;
+  return ['observed load bindings'];
+}
+function ordinaryRealQualifies(row, dir) {
   if (!row || !['NEW', 'ASK'].includes(row.verdict) || row.coverage === 'skipped:budget') return null;
   // a decided unit never changes: a NEW row whose written test passes lean's runner model is the unit's, held by no one
   { const t = realProposed(row); if (t && (t.check?.passed ?? 0) > 0 && (t.check?.failed ?? 0) === 0) return null; }
@@ -88,7 +100,15 @@ export function realQualifies(row, dir) {
   return hits;
 }
 const realProposed = (row) => (row?.records ?? []).find((x) => x && x.kind === 'new:proposed-test') ?? null;
-function realDecidesMore(first, second) {
+export function realDecidesMore(first, second, reasons) {
+  if (reasons?.includes('observed load bindings')) {
+    const proposal = realProposed(second);
+    const request = first.records?.find(r => r.kind === 'new:load-request')?.bindings;
+    return !!request?.length && proposal?.mutants?.confirmed > 0 && proposal.check?.selected > 0 &&
+      proposal.check.selected === proposal.check.passed && request.every(binding => proposal.loadWorld?.some(site =>
+        site.binding === binding.binding && site.module === binding.module && site.member === binding.member &&
+        site.operation === binding.operation));
+  }
   if (!second) return false;
   const a = realProposed(first), b = realProposed(second);
   const passes = (t) => !!t && (t.check?.passed ?? 0) > 0 && (t.check?.failed ?? 0) === 0;
@@ -2049,7 +2069,7 @@ async function prWorker(opts) {
         else if (f?.probed) first.realAttempt = { reasons: pk.q, probedBy: f.probed, stop: f.stop }; // (the probe per load group) the first row kept at no cost
         else if (f?.moved) first.realAttempt = { reasons: pk.q, verdict: second?.verdict ?? null, stop: f.moved };
         else {
-          chosen = second && realDecidesMore(first, second) ? second : first;
+          chosen = second && realDecidesMore(first, second, pk.q) ? second : first;
           chosen.realAttempt = chosen === second ? { reasons: pk.q, replaced: true, ...(f?.provisional ? { provisional: f.provisional } : {}) } : { reasons: pk.q, verdict: second?.verdict ?? null, stop: second ? String(realStopOf(second)).slice(0, 300) : 'the second attempt ended with no row' };
           if (chosen === second && f?.provisional) { const t = realProposed(second); if (t) t.confirm = { by: "the repository's runner", provisional: f.provisional, rule: 'kept only if it passes there; where no runner can be started, no test' }; }
           if (chosen === second) replaced++;
@@ -2080,14 +2100,14 @@ async function prWorker(opts) {
         const rest = [];
         for (const pk of picks.filter((x) => probeOf.has(x))) {
           const probe = probeOf.get(pk), second = seconds.get(probe);
-          if (!finals.has(probe) && second && !realDecidesMore(firsts.get(probe), second) && LOAD_STOP.test(realStopOf(second))) {
+          if (!finals.has(probe) && second && !realDecidesMore(firsts.get(probe), second, probe.q) && LOAD_STOP.test(realStopOf(second))) {
             const stop = String(realStopOf(second)).slice(0, 300), unit = firsts.get(probe).unit;
             finals.set(pk, { probed: unit, stop });
             const g = probeGroups.find((x) => x.probe === unit && x.file === firsts.get(probe).file) ?? (probeGroups.push({ file: firsts.get(probe).file, probe: unit, kept: 0, stop }), probeGroups[probeGroups.length - 1]); g.kept++; probed++;
           } else rest.push(pk);
         }
         await pool(rest, run1);
-        const vary = broken('provisional-variation') ? [] : picks.filter((pk) => !finals.has(pk) && seconds.get(pk) && realDecidesMore(firsts.get(pk), seconds.get(pk)) && provisionalOf(seconds.get(pk)));
+        const vary = broken('provisional-variation') ? [] : picks.filter((pk) => !finals.has(pk) && seconds.get(pk) && realDecidesMore(firsts.get(pk), seconds.get(pk), pk.q) && provisionalOf(seconds.get(pk)));
         if (vary.length) {
           process.env.LEAN_PROVISIONAL_VARIANT = '1';
           try {
