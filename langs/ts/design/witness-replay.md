@@ -143,3 +143,7 @@ A history comparison can upgrade a direct negative to repeats. If history stops,
 ### Effective world choices of new witnesses
 
 The witness records the fake's effective fault flag, untyped menu choice, typed generator seed, drawn-field bits and primitive demand index by operation, path and occurrence. A direct replay mounts the same bounded choice map on both sides. Unshared calls still run. A conflict at a shared site cannot establish a repeat. The map records draw decisions without serializing returned program values, and clock and random observations still vary on the stability trial. Ordinary and moved trials use fresh maps. A program or module evaluation can carry the same field. The recipe byte bound applies; an oversized capture gives its omission reason. LEAN_BREAK=witness-world-choices restores the original record and replay.
+
+### Property order in a heap observation
+
+A heap object with equal named values can still have different property order. When that is the only difference at the selected object, the search records the heap path and each ordered key list as the field “key order.” Long lists retain their length and a digest of their exact order. The ordinary and moved replays must agree on that projection at that path. Another stable field does not establish stable property order. Value changes, including a missing property against null, keep their existing projection. LEAN_BREAK=witness-key-order retains the old heap field.

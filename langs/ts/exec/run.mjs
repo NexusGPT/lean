@@ -4427,7 +4427,7 @@ async function runPairOnce(opts) {
       const places = [...(rr.changes ?? []).filter((c) => (c.op === 'world' || c.op === 'world-kind') && Array.isArray(c.at)).map((c) => String(c.at[1])), ...((opts.replay.world ?? []).map((x) => String(x[0])))];
       const never = places.filter((q) => !ap.has(q) && !ac.has(q));
       if (never.length) return { verdict: 'REPLAY', unit, replay: { input: i, harness: `the recipe's world change at ${never[0]} was never asked on this replay: the recipe no longer applies` } }; }
-    return { verdict: 'REPLAY', unit, replay: { input: i, args: sides.parent.drawn, parent: oP, candidate: oC, harness: harnessAsk ? String(harnessAsk).slice(0, 300) : (oP.harness || oC.harness ? `${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}` : null), differences: fieldDifferences(oP, oC), ...(opts.replay.field ? { atField: (() => { const rw = { parent: oP, candidate: oC, where: firstDifference(oP, oC, opts.replay.field) }; if (rw.where) observedSides(rw); return rw.where; })() } : {}) /* the difference at that field with its sides, as every witness gets them (observedSides) */ } };
+    return { verdict: 'REPLAY', unit, replay: { input: i, args: sides.parent.drawn, parent: oP, candidate: oC, harness: harnessAsk ? String(harnessAsk).slice(0, 300) : (oP.harness || oC.harness ? `${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}` : null), differences: fieldDifferences(oP, oC), ...(opts.replay.field ? { atField: (() => { const rw = { parent: oP, candidate: oC, where: firstDifference(oP, oC, opts.replay.field, opts.replay.orderAt) }; if (rw.where) observedSides(rw); return rw.where; })() } : {}) /* the difference at that field with its sides, as every witness gets them (observedSides) */ } };
   };
   if (opts.replay && !opts.replay.history && (Number.isInteger(opts.replay.input) || opts.replay.recipe)) return replayInput();
   if (opts.replay?.history && (k || !Number.isSafeInteger(opts.replay.input) || opts.replay.input <= 0 ||
@@ -5211,8 +5211,8 @@ function siteLines(site) {
 // (lane w9ez) the place of a difference whose candidate record is absent (a call the candidate drops): the parent's
 // statement, named as such so no candidate line is taken for it; null under the break, as before
 export const parentLineOf = (where) => { const p = where?.lines?.parent; const l = p?.start ?? p?.line ?? null; return l === null || broken('w9ez-aligned-trace') ? null : `parent ${l}`; };
-export function firstDifference(a, b, only = null) {
-  const where = differenceField(a, b, only);
+export function firstDifference(a, b, only = null, at = null) {
+  const where = differenceField(a, b, only, at);
   if (!where) return null;
   const trace = where.field === 'trace';
   const pi = trace ? (where.pi !== undefined ? where.pi : where.index) : null, ci = trace ? (where.ci !== undefined ? where.ci : where.index) : null; // (lane w9ez) each side's own event, or none
@@ -5305,7 +5305,40 @@ export function fieldDifferences(a, b) {
   const lineOf = (w) => w.lines?.candidate?.start ?? w.lines?.candidate?.line ?? parentLineOf(w), seen = new Set(); // (lane w9ez) a call the candidate drops: its parent statement names the place
   return all.filter((w, j) => { const l = lineOf(w); if (j === 0) { seen.add(l); return true; } if (l === null || seen.has(l)) return false; seen.add(l); return true; });
 }
-function differenceField(a, b, only = null) {
+// Heap edges preserve property insertion order. A pair differing only in order
+// has a witness that can survive the record writer sorting object members.
+function orderDifference(left,right,at) {
+  const todo=[[left,right,at]];
+  let first;
+  while (todo.length) {
+    const [p,c,path]=todo.pop();
+    if (Object.is(p,c)) continue;
+    if (!p || !c || typeof p!=='object' || typeof c!=='object' || Array.isArray(p)!==Array.isArray(c)) return null;
+    const a=Object.keys(p), b=Object.keys(c);
+    if (a.length!==b.length || a.some(k=>!Object.hasOwn(c,k))) return null;
+    if (!first && !Array.isArray(p) && a.some((k,i)=>k!==b[i])) {
+      const view=keys=>JSON.stringify(keys).length<=SIDE_LIMIT ? keys :
+        {keys:keys.length,sha256:crypto.createHash('sha256').update(JSON.stringify(keys)).digest('hex')};
+      first={field:'key order',at:path,parent:view(a),candidate:view(b)};
+    }
+    for (let i=a.length-1;i>=0;i--) {
+      const k=a[i]; todo.push([p[k],c[k],path+'/'+k.replaceAll('~','~0').replaceAll('/','~1')]);
+    }
+  }
+  return first ?? null;
+}
+function differenceField(a, b, only = null, at = null) {
+  if (only==='key order' && at) {
+    if (broken('witness-key-order') || !at.startsWith('/heap/')) return null;
+    let p=a,c=b;
+    for (const token of at.slice(1).split('/')) {
+      const k=token.replaceAll('~1','/').replaceAll('~0','~');
+      if (!p || !c || !Object.hasOwn(p,k) || !Object.hasOwn(c,k)) return null;
+      p=p[k]; c=c[k];
+    }
+    const order=orderDifference(p,c,at);
+    return order?.at===at ? order : null;
+  }
   for (const k of DIFFERENCE_FIELDS) {
     if (only && k !== only) continue;
     const x = JSON.stringify(a[k]), y = JSON.stringify(b[k]);
@@ -5316,7 +5349,15 @@ function differenceField(a, b, only = null) {
         let i = 0; while (i < Math.max(a.trace.length, b.trace.length) && JSON.stringify(a.trace[i]) === JSON.stringify(b.trace[i])) i++; return { field: k, index: i, parent: a.trace[i] ?? null, candidate: b.trace[i] ?? null };
       }
       if (k === 'drives') { const x = a.drives ?? [], y = b.drives ?? []; let i = 0; while (i < Math.max(x.length, y.length) && JSON.stringify(x[i]) === JSON.stringify(y[i])) i++; const h = (x[i] ?? y[i])?.$fn ?? null; return { field: k, index: i, handle: h, drive: h ? { called: `${h} on the drawn ${Array.from({ length: DRIVE_ARGS }, (_, j) => `drive${h}.arg${j}`).join(', ')}, this drive${h}.this`, args: (x[i] ?? y[i])?.args ?? null } : null, parent: x[i] ?? null, candidate: y[i] ?? null }; } // a function both sides handed out at one position does something else when called: the drive is the input
-      if (k === 'heap') { const h = a.heap ?? {}, g = b.heap ?? {}; for (const part of ['roots', 'outcome', 'own']) if (JSON.stringify(h[part]) !== JSON.stringify(g[part])) return { field: 'heap', part }; const n = Math.max((h.heap ?? []).length, (g.heap ?? []).length); for (let j = 0; j < n; j++) if (JSON.stringify((h.heap ?? [])[j]) !== JSON.stringify((g.heap ?? [])[j])) return { field: 'heap', object: j, anchor: j < (h.anchors ?? 0), parent: (h.heap ?? [])[j] ?? null, candidate: (g.heap ?? [])[j] ?? null }; return { field: 'heap' }; }
+      if (k === 'heap') {
+        const order=!broken('witness-key-order');
+        const h = a.heap ?? {}, g = b.heap ?? {}; for (const part of ['roots', 'outcome', 'own']) if (JSON.stringify(h[part]) !== JSON.stringify(g[part])) {
+          const w=order && orderDifference(h[part],g[part],'/heap/'+part);
+          return w || {field:'heap',part};
+        } const n = Math.max((h.heap ?? []).length, (g.heap ?? []).length); for (let j = 0; j < n; j++) if (JSON.stringify((h.heap ?? [])[j]) !== JSON.stringify((g.heap ?? [])[j])) {
+          const w=order && orderDifference(h.heap?.[j],g.heap?.[j],'/heap/heap/'+j);
+          return w || {field:'heap',object:j,anchor:j<(h.anchors ?? 0),parent:h.heap?.[j] ?? null,candidate:g.heap?.[j] ?? null};
+        } return { field: 'heap' }; }
       return { field: k };
     }
   }

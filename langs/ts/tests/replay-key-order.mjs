@@ -27,3 +27,13 @@ const held=await judgeKept({...witnessOf({bound:found.bound,witness:compact(orde
 assert.equal(held.result,'repeats',JSON.stringify(held));
 assert.equal(held.retirement.alternative.input,value.input);
 console.log('replay-key-order: search and replay compare ordered keys; the retained absence-versus-null witness repeats');
+const witness={input:0,args:[],where};
+const lost=await judgeWitness({unit:'build',w:witness,once:(vary,field,rd)=>{
+  assert.equal(field,'key order');assert.equal(rd.orderAt,where.at);
+  const p={...a,unrelated:1},c={...(vary?a:b),unrelated:2};
+  return {verdict:'REPLAY',replay:{args:[],parent:p,candidate:c,atField:firstDifference(p,c,field,rd.orderAt)}};
+}});
+assert.equal(lost.result,'does not repeat');
+assert.equal(lost.nonrepeat.failed,'moved-unstable');
+if(process.argv.includes('--rows')) console.log('ROW',JSON.stringify({witness:compact(order),repeat,alternative:held}));
+console.log('replay-key-order: another stable field cannot stand in for unstable order');

@@ -154,7 +154,9 @@ export async function judgeWitness({ unit, w, once, historyPlan, checkpoint, all
   }
   // the recorded difference: both full results, or (a row keeps only the difference) its where: the field, the path at it
   // and each side's value there, as lane B's firstDifference wrote them
-  const full = !!(w.parent && w.candidate), wh = w.where && typeof w.where.field === 'string' && 'parent' in w.where && 'candidate' in w.where ? w.where : null;
+  const keyOrder=w.where?.field==='key order' && !broken('witness-key-order');
+  if (keyOrder) rd={...rd,orderAt:w.where.at};
+  const full = !keyOrder && !!(w.parent && w.candidate), wh = w.where && typeof w.where.field === 'string' && 'parent' in w.where && 'candidate' in w.where ? w.where : null;
   if (!full && !wh) return out('cannot be replayed', 'the witness holds no recorded result of each side and no recorded difference (where)');
   const diffOf = (d) => (d ? text({ field: d.field, at: d.at ?? '', parent: d.parent, candidate: d.candidate }) : null);
   // the way two results differ: every field of the two results whose values differ, with each side's value at it (all of
@@ -186,7 +188,7 @@ export async function judgeWitness({ unit, w, once, historyPlan, checkpoint, all
   })();
   // (design/witness-replay.md, "A difference that holds at one place") LEAN_BREAK=replay-stable-paths: a record not
   // given again stops here, and the moved run is judged whole, never by its places, as before
-  const places = !broken('replay-stable-paths');
+  const places = !keyOrder && !broken('replay-stable-paths');
   if (notAgain && !places) return rejected(notAgain, full ? 'full-result-mismatch' : 'field-mismatch');
   movedAttempted = true;
   const v = (await once(true, field, rd))?.replay;
