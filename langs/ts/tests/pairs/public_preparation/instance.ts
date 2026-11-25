@@ -1,5 +1,5 @@
 export class Box {
-  private value?: string;
-  store(value: string) { this.value = value; }
-  read() { return this.value ?? ""; }
+  private values = new Map<string, string>();
+  store(key: string) { this.values.set(key, key); }
+  read(key: string) { return this.values.get(key); }
 }
