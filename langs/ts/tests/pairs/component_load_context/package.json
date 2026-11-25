@@ -1,0 +1,1 @@
+{"private":true,"type":"module","scripts":{"test":"vitest run"},"dependencies":{"svelte":"5"},"devDependencies":{"vitest":"3"}}
