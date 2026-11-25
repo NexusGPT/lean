@@ -88,6 +88,43 @@ async function definitionPairs() {
       }
     }
   }
+  // The caller can observe a closure's inferred name and its identity.
+  for (const label of ['inferred name', 'two live copies', 'split captured alias']) {
+    const roots = {}, files = {}, loaded = {};
+    for (const side of ['parent', 'candidate']) {
+      const old = side === 'parent';
+      const dir = roots[side] = path.join(tmp, label, side);
+      fs.mkdirSync(dir, { recursive: true });
+      const write = (name, source) => fs.writeFileSync(path.join(dir, name + '.ts'), source);
+      const dest = old ? 'first' : 'second';
+      const main = files[side] = path.join(dir, 'main.ts');
+      const edges = loaded[side] = new Map();
+      const edge = (from, to) => edges.set(path.join(dir, from + '.ts') + '\\0./' + to, path.join(dir, to + '.ts'));
+      edge('main', dest);
+      if (label === 'inferred name') {
+        const name = old ? 'left' : 'right';
+        write(dest, 'export const ' + name + ' = (x: number) => x;');
+        write('main', 'import { ' + name + ' as helper } from "./' + dest + '";\\nexport function read() { return helper.name; }');
+      } else if (label === 'two live copies') {
+        const body = 'export function helper(x: number) { return x; }';
+        write('first', body);
+        write(dest, body);
+        edge('main', 'first');
+        write('main', 'import { helper } from "./' + dest + '";\\nimport { helper as original } from "./first";\\nexport function read() { return helper === original; }');
+      } else {
+        const fn = 'export function item(x: number) { return x; }';
+        const other = old ? 'one' : 'two';
+        write('one', fn);
+        write(other, fn);
+        edge(dest, 'one');
+        edge(dest, other);
+        write(dest, 'import { item as a } from "./one";\\nimport { item as b } from "./' + other + '";\\nexport function helper() { return a === b; }');
+        write('main', 'import { helper } from "./' + dest + '";\\nexport function read() { return helper(); }');
+      }
+    }
+    const row = rebindings(files.parent, files.candidate, roots, loaded).find(r => r.name === 'helper');
+    check(label, row?.same === false, JSON.stringify(row));
+  }
   for (const [label, declaration, expected] of [
     ['exported arrow moves', 'export const helper = (n: number) => n + 1;', true],
     ['mutable local moves', 'let helper = (n: number) => n + 1;', false],
