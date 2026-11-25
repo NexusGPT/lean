@@ -10,3 +10,9 @@ export function different(draw: () => number, choice: Choice) {
     return Number(choice === 2);
   }
 }
+
+export function three(draw: () => number, choice: 0 | 1 | 2) {
+  try { return draw(); } catch {
+    return Number(choice) + 0;
+  }
+}
