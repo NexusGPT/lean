@@ -16,6 +16,7 @@ import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFuncti
 import { realOfSide, sandbox, pickUnit, unitFunctionOf, observe as observeRun, injectedCut, clockCutsRecord, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf, askedAtLoad, runnerProfile } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { loadSites, readLoadWorld, requestedBindings } from './load-time-world.mjs';
+import { publicCall, observedCall } from './public-call.mjs';
 import { Environment, BudgetError, render, ownLook, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline, quietCoreReads, quietCoreKinds, resetQuietCoreReads, quietCoreUsed, provisionalReads } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
@@ -576,9 +577,9 @@ function prTestsRecord(outcomes, root) {
   const files = [...by.values()].filter((e) => !e.file.startsWith('../'));
   return files.length ? { kind: 'new:pr-tests', files, claim: 'the PR\'s test files lean ran for the unit: per file, its tests that name the unit, those whose run completed a statement of the unit, those that passed under lean\'s runner model' } : null;
 }
-function newUnitProbes(abs, unit) {
+function newUnitProbes(abs, unit, text = null) {
   if (broken('new-reach')) return null;
-  const src = fs.readFileSync(abs, 'utf8');
+  const src = text ?? fs.readFileSync(abs, 'utf8');
   const sf = ts.createSourceFile(abs, src, ts.ScriptTarget.Latest, true, abs.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const u = topLevelFunctions(sf).get(unit); const node = u && (u.node ?? u.fn);
   if (!node) return null;
@@ -1685,6 +1686,18 @@ async function runNewInner(opts) {
   // reads it beside the cases and names the statements no input completes (design/w9ct-behaviour-records.md)
   const record = beginRecord({ unit, file: abs, side: 'candidate', leanHead: opts.recordHead ?? 'unknown', seed, tag: 'C', statements: newProbes ? newProbes.entry.reach.filter((r) => newProbes.statements.includes(`C:s${r.id}`)) : [], branches: newProbes?.entry.table ?? [] });
   const stop = (extra) => { addStop(record, 'draw', extra.reason); return { ...base, verdict: 'ASK', loaded: true, faults, bound, ...extra, records: [...book.list(), coverage('draw', extra.reason)], declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}) }; };
+  const callPlan = !broken('callable-route') && (unit.includes('.') || unit.includes('#')) ? publicCall(reading,unit,FREE_PASSES) : null;
+  let route;
+  const proveRoute = async (virtual, check) => {
+    const old = newProbes;
+    try {
+      newProbes = newUnitProbes(virtual, unit, sourceText(virtual));
+      if (!newProbes) return null;
+      setProbes(new Map([[virtual, newProbes.entry]]));
+      const fresh = new Map();
+      return await check(newProbes, (file, env, extra) => loadCandidate(file, env, options, ms, fresh, {...extra, noDraw:true}));
+    } finally { newProbes = old; setProbes(old ? new Map([[old.abs,old.entry]]) : null); }
+  };
   const mutableExports = broken('written-argument-state') ? [] : (reading?.sf?.statements ?? [])
     .filter((st) => ts.isVariableStatement(st) && st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
       (st.declarationList.flags & ts.NodeFlags.Let))
@@ -1707,6 +1720,11 @@ async function runNewInner(opts) {
       else if (JSON.stringify(loadWorld) !== JSON.stringify(observed)) loadWorld = [];
       freshLoads++;
     } else loadWorld = [];
+    if (callPlan) {
+      const current = observedCall(callPlan, loaded, env, unit);
+      if (route === undefined) route = current;
+      else if (route?.member !== current?.member || route?.binding !== current?.binding) route = null;
+    }
     for (const f of loaded.fakes) fakes.add(f);
     if (loaded.kinds) lastKinds = loaded.kinds; // (lane w9cs) the kind of each faked module, for the writer's stubs
     for (const g of loaded.heldGlobals ?? []) heldGlobals.add(g); // (lane hs-newunit-world) the globals the load held a handle for
@@ -1939,7 +1957,7 @@ async function runNewInner(opts) {
       // (lane hs-writer-reach) a top-level unit no export names is searched too: its own draws are a test's cases under the
       // export the proposal adds (new-test.mjs needsExport), and its run picks it as they do (run.mjs pickUnit __lean_units)
       const searchOwn = broken('new-test-search') ? null : (exported || (exported === false && !script && !broken('hs-writer-reach-unexported'))) && !spec.isMethod ? ownSearch({ abs, spec, decl, declared, edgeSteps: plan.slice(0, edges), seed, n, ms, options, sources, nullable, exactOptional, graph: reach.graphWorld ?? [], unitSeconds: opts.unitSeconds }) : spec.isMethod && declared && drawMember ? memberSearch({ candidate, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, unitSeconds: opts.unitSeconds }) : null;
-      proposed = await writeNewTest({ candidate: abs, loadWorld: freshLoads === n && n > 1 && loadWorld?.length ? loadWorld : null, sourceName: opts.sourceName ?? null, unit, spec: Object.defineProperty({ ...spec, exported }, 'fixtures', { value: spec.fixtures, enumerable: false }), script, decl, declared, handedParams: spec.handedParams ?? null, nullable, exactOptional, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, heldGlobals: [...heldGlobals].sort(), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, { ...extra, noDraw: true }), reading, project, drawCaller, drawMember, searchOwn }); }
+      proposed = await writeNewTest({ candidate: abs, publicCall: route, proveRoute, loadWorld: freshLoads === n && n > 1 && loadWorld?.length ? loadWorld : null, sourceName: opts.sourceName ?? null, unit, spec: Object.defineProperty({ ...spec, exported }, 'fixtures', { value: spec.fixtures, enumerable: false }), script, decl, declared, handedParams: spec.handedParams ?? null, nullable, exactOptional, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, heldGlobals: [...heldGlobals].sort(), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, { ...extra, noDraw: true }), reading, project, drawCaller, drawMember, searchOwn }); }
     catch (e) { proposed = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
     // (m-hard-ask, design/real-or-fake.md) a run that read the runtime's identity: an expected value may state the runner's
     // Node release, which the checker pins per repository, so no test is written and the row names the reads

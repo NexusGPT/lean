@@ -2304,7 +2304,7 @@ export function renderedText(text, importFrom, entry, dialect) {
   const pin = dialect === 'jest' ? '/** @jest-environment node */' : '/** @vitest-environment node */';
   return /@(?:vitest|jest)-environment node\b/.test(t) ? t : `${pin}\n${t}`; // the environment header may pin it already
 }
-export function testText({ unit, binding, defaultExport, importFrom, dialect, cases, isAsync, stubs = null, script = false, title = unit, own = null, fresh = false, names = null, asserts = null }) { // `names` (lane hs-writer-route-fallback): each case's test name, in case order
+export function testText({ unit, binding, publicMember = null, defaultExport, importFrom, dialect, cases, isAsync, stubs = null, script = false, title = unit, own = null, fresh = false, names = null, asserts = null }) { // `names` (lane hs-writer-route-fallback): each case's test name, in case order
   const d = DIALECT[dialect] ?? DIALECT.vitest;
   // (lane hs-newunit-world) the load's held globals set before the unit's module evaluates, first of the hoisted lines
   if (!script && stubs?.preamble?.length && !stubs.preambled) { stubs.hoisted.unshift(...loadPreamble(stubs.preamble, dialect, importFrom, !!stubs.typed)); stubs.preambled = true; }
@@ -2334,7 +2334,7 @@ export function testText({ unit, binding, defaultExport, importFrom, dialect, ca
   // (lane hs-runner-manifest) under node:test's module mocks every import but the runner's own runs after the mocks, dynamically
   const after = stubs?.mocks ? [...(stubs?.imports ?? []), ...imports].map(dynamicImport) : [];
   const lines = stubs?.mocks ? [top, '', ...stubs.hoisted, ...after, '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first, reset).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)] : [top, ...(aliasesAfter ? [] : stubs?.imports ?? []), ...imports, ...(stubs?.hoisted.length ? ['', ...stubs.hoisted] : []), '', `describe(${JSON.stringify(title)}, () => {`, ...(lazy ? loadLines(lazy, vias, importFrom, first, reset).map((l) => `  ${l}`) : []), ...(stubs?.hooks ?? []).map((h) => `  ${h}`)];
-  const callOf = (c) => callExpr(calleeOf(c, binding, own), memberOfCase(c, own), (c.argsShown ?? c.args).map((a) => toSource(a, c.shared))); // (lane w9al) an input handle by its stub's name; (lane w9bj) a member on its receiver
+  const callOf = (c) => callExpr(publicMember ? binding + '.' + publicMember : calleeOf(c, binding, own), memberOfCase(c, own), (c.argsShown ?? c.args).map((a) => toSource(a, c.shared))); // (lane w9al) an input handle by its stub's name; (lane w9bj) a member on its receiver
   const seen = new Map();
   const nameOf = (name) => { const k = (seen.get(name) ?? 0) + 1; seen.set(name, k); return k > 1 ? `${name} (${k})` : name; };
   for (const c of cases) {
@@ -3387,6 +3387,11 @@ function killsMore(first, second) {
 export async function writeNewTest(args) {
   const pick = { route: null, through: null, other: null, attempt: 0, firstReason: null };
   const first = await writeRoute(args, pick);
+  if (first?.kind === 'new:coverage' && args.publicCall && !broken('callable-route') &&
+      /cannot (?:reach it|call it by name)|no exported caller completes/.test(first.reason ?? '')) {
+    const attempt = await writeRoute(args, {...pick, publicCall:true, other:null, attempt:1});
+    if (attempt?.callableRoute) return attempt;
+  }
   if (first?.kind === 'new:proposed-test' && pick.other && !broken('hs-builder-route-kills') && first.mutants?.planted > first.mutants?.killed) {
     const rec = args.record ?? null, left = rec ? { inputs: rec.inputs.length, summary: rec.summary } : null, was = pick.other === 'own' ? 'callers' : 'own';
     let second = null;
@@ -3615,9 +3620,11 @@ export function observedText({ unit, binding, defaultExport = false, importFrom,
   return { text, cases: texts.size, inputs: [...texts.values()], ...(held.length ? { packages: [...lacking.keys()].sort() } : {}), ...(broken('observed-members') ? {} : { members }) };
 }
 
-async function writeRoute({ candidate, loadWorld: expectedLoad = null, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, exactOptional = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, heldGlobals = [], reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
+async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCall = null, proveRoute = null, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, exactOptional = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, heldGlobals = [], reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
   // the unit as the repository's runner imports it: a top-level binding the module exports under its own name, or its default
   let exported = spec?.exported ?? null, binding = unit.includes('.') ? null : unit;
+  const routed = pick.publicCall && publicCall;
+  if (routed) { binding = routed.binding; exported = binding; }
   const componentSource = !broken('component-source') && !!sourceName && isComponent(String(sourceName).replace(/\.[cm]?[jt]sx?$/, ''));
   // (m-hard-ask, design/component-render.md) a component's compiled function is called by its framework alone, with an
   // internal renderer: a test calls it through the row's public render entry (the emitted module's RENDERED unit), never
@@ -3946,7 +3953,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, sourceNam
       const stubs = stubsOf(cs, dialect, imported, { typed: opts.typed, links, mocks, loadWorld, fresh: fresh && !scripted, envDraws: options?.envDraws ?? null }); if (fresh && !scripted) stubs.load ??= { set: [], undo: [], typed: opts.typed, held: [] }; for (const [spec, names] of heldImports) { if (stubs.load) stubs.load.held.push({ spec, names: [...names] }); else stubs.imports.push(`import { ${[...names].map(([local, name]) => (local === name ? name : `${name} as ${local}`)).join(', ')} } from '${spec}';`); }
       const isAsync = cs.some((c) => c.thenable) || !!spec?.isAsync;
       const names = [], asserts = [], title = callers ? `${unit} (through ${callers.map((c) => c.name).join(', ')})` : unit; // (lane hs-writer-route-fallback) each case's test name, the self-check's outcomes read by it
-      let body = testText({ unit, binding, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts });
+      let body = testText({ unit, binding, publicMember:routed?.member, defaultExport: exported === 'default', importFrom: place.importFrom, dialect, cases: cs, isAsync, stubs, script: scripted, title, own, fresh, names, asserts });
       if (classImports.size) { const ls = body.split('\n'); ls.splice(1, 0, ...[...classImports].map(([at, m]) => `import { ${[...m].map(([local, name]) => `${name} as ${local}`).join(', ')} } from '${at}';`)); body = ls.join('\n'); } // (lane m-tail-proof) the classes the expectations name
       const unsetLines = broken('env-unset-at-load') ? '' : [...new Set(cs.flatMap((c) => c.envUnset ?? []))].sort().map((n) => `// ran with ${n} unset, as the repository's test configuration leaves it\n`).join(''); // (design/program-facts.md) the evidence names each variable read unset
       const whole0 = (header ? `${header.line}\n` : '') + unsetLines + body, whole = renderEntry ? renderedText(whole0, place.importFrom, renderEntry, dialect) : whole0; // (m-hard-ask, design/component-render.md)
@@ -3966,7 +3973,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, sourceNam
   let stateText = null;
   const stateFailures = new Set();
   let observedInText;
-  const checkOf = async ({ text, respec, callers }, { against = null, plain = false } = {}) => {
+  const checkOf = async ({ text, respec, callers }, { against = null, plain = false, probe = null, probeLoad = null } = {}) => {
     const virtual = path.join(path.dirname(path.resolve(candidate)), `.lean_test_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}${pick.attempt ? `_r${pick.attempt}` : ''}${runs++ ? `_${runs}` : ''}.test${path.extname(candidate) || '.ts'}`); // (lane hs-writer-route-fallback) the second route's runs their own files
     readsAs(virtual, place.file); // (lane hs-test-environment) the copy runs under the environment of the test's place
     // (lane w9dq) the test imports the unit under the export the proposal adds: the self-check runs against a virtual sibling
@@ -3976,8 +3983,8 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, sourceNam
     let textAt = text.replaceAll(`'${place.importFrom}'`, `'./${path.basename(checked, (scripted || !broken('w9dn-js-import') || /^\.[cm]?tsx?$/.test(path.extname(place.importFrom))) && path.extname(place.importFrom) ? '' : path.extname(candidate))}'`);
     for (const [at, here] of respec) textAt = textAt.replaceAll(`'${at}'`, `'${here}'`); // (lane w9cq) a bound binding's module, from the unit's folder
     const s = { files: 0, selected: 0, passed: 0, failed: 0, world: 0, notModelled: 0, unsettled: 0 }, bad = [], outcomes = [];
-    for (const name of callers ? [...new Set(callers.map((c) => c.binding))] : [own ? binding : unit]) { // (lane w9bj) a member's tests name its class
-      const r = await timedStage('test-check', () => runTests({ candidate: path.resolve(checked), unit: name, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load: plain ? (f, e, x) => load(f, e, { ...(x ?? {}), plain: true }) : load, graphWorld: () => [], options, mocks: true, runnerKind: dialect, exact: nodeWhole, reach: checked === candidate && !plain ? listed : null })); // (lane w9al) the test's own stubs run as the runner runs them; (lane w9cs3) its matchers as that runner reads them
+    for (const name of callers ? [...new Set(callers.map((c) => c.binding))] : [(own || routed) ? binding : unit]) { // (lane w9bj) a member's tests name its class
+      const r = await timedStage('test-check', () => runTests({ candidate: path.resolve(checked), unit: name, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load: probeLoad ?? (plain ? (f, e, x) => load(f, e, { ...(x ?? {}), plain: true }) : load), graphWorld: () => [], options, mocks: true, runnerKind: dialect, exact: nodeWhole, reach: probe?.statements ?? (checked === candidate && !plain ? listed : null) })); // (lane w9al) the test's own stubs run as the runner runs them; (lane w9cs3) its matchers as that runner reads them
       if (expectedLoad && !against && r.summary.passed > 0 && r.summary.selected === r.summary.passed)
         observedInText = !r.summary.world && !r.summary.unsettled && !r.summary.notModelled &&
           JSON.stringify(r.loadWorld) === JSON.stringify(expectedLoad) ? text : undefined;
@@ -4692,6 +4699,31 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, sourceNam
         Object.assign(record, originalRecord);
         delete record.examples;
       }
+    }
+    if (routed) {
+      const passing = await checkOf({...built, text:record.text});
+      if (!passing.s.selected || passing.s.passed !== passing.s.selected || passing.s.world ||
+          passing.s.notModelled || passing.s.unsettled) return cover('the public call did not pass on the original');
+      for (const [i, mutant] of kills.planted.entries()) {
+        if (record.mutants?.sites[i]?.confirmed !== true || !mutant.virtual || !mutant.span || kills.clock.over()) continue;
+        if (mutant.span[0] < routed.start || mutant.span[1] > routed.end) continue;
+        const line = mutant.lines[0], marks = listed.filter(id => at(id) === line);
+        if (marks.length !== 1) continue;
+        const originals = new Set(passing.outcomes.filter(o => o.outcome === 'passed' && o.reached?.includes(marks[0])).map(o => o.test));
+        if (!originals.size) continue;
+        const proved = await proveRoute(mutant.virtual, async (probe, probeLoad) => {
+          const marks = probe.statements.filter(id => probe.lines[id] === line);
+          if (marks.length !== 1) return false;
+          const result = await checkOf({...built,text:record.text},{against:mutant.virtual,probe,probeLoad});
+          return result.s.selected === passing.s.selected && !result.s.world && !result.s.unsettled && !result.s.notModelled &&
+            result.outcomes.some(o => originals.has(o.test) && o.outcome === 'failed' && o.reached?.includes(marks[0]) && Number.isInteger(o.index));
+        });
+        if (proved) {
+          record.callableRoute = {path:[routed.binding,routed.member].filter(Boolean).join('.'), line, kind:mutant.kind};
+          break;
+        }
+      }
+      if (!record.callableRoute) return cover('no failing assertion reached a planted statement through the public call');
     }
     if (requiredBodies.size) {
       if (record.check?.selected !== record.cases || record.check?.passed !== record.cases || confirmedBodies.size !== requiredBodies.size) return cover('no confirmed change inside the driven closure body');
