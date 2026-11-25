@@ -1,1 +1,67 @@
-{ "why": "the second parameter is renamed AND retyped (mode: string -> kind: 'a' | 'b'): the signature map leaves it unpaired on both sides, each side runs on its own value: ASK naming both", "pr": { "rows": [ { "file": "index.ts", "unit": "label", "verdict": "ASK", "reason": "the parent's mode and the candidate's kind were drawn apart: no input both sides ran on" } ] } }
+{
+  "why": "The same positional arguments satisfy both declarations. Both versions completed the changed return on all 30 comparisons.",
+  "pr": {
+    "rows": [
+      {
+        "file": "index.ts",
+        "unit": "label",
+        "verdict": "PASS-bounded",
+        "reach": {
+          "targets": 2,
+          "reached": 2,
+          "completed": [
+            {
+              "side": "parent",
+              "line": 2
+            },
+            {
+              "side": "candidate",
+              "line": 2
+            }
+          ],
+          "notReached": [],
+          "completing": {
+            "min": 30,
+            "drawn": 30,
+            "planned": 30,
+            "statements": [
+              {
+                "side": "parent",
+                "line": 2,
+                "inputs": 30
+              },
+              {
+                "side": "candidate",
+                "line": 2,
+                "inputs": 30
+              }
+            ]
+          }
+        },
+        "commonDomain": {
+          "positions": [
+            {
+              "index": 0,
+              "parent": "number",
+              "candidate": "number"
+            },
+            {
+              "index": 1,
+              "parent": "string",
+              "candidate": "'a' | 'b'"
+            }
+          ],
+          "compared": 30,
+          "comparison": "equal positional arguments admitted by both declarations, observed returning on both sides"
+        },
+        "sameArgument": {
+          "drawn": 30,
+          "compared": 30,
+          "dropped": 0,
+          "byCause": {},
+          "drawnApart": 0
+        }
+      }
+    ]
+  }
+}
