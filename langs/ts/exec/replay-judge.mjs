@@ -85,7 +85,14 @@ function earlierFault(x, w, full, wh) {
   return past && faulted(p) && faulted(c) ? message : null;
 }
 
-async function replayHistory({ unit, w, once, plan, fault, direct, original }) {
+export const HISTORY_CPU_CAP = 240;
+export const historySeconds = (itemSeconds, earlierDraws) => Math.min(HISTORY_CPU_CAP, itemSeconds * (earlierDraws + 1));
+export function stoppedHistory(original, why) {
+  const reason = String(why ?? 'the history did not finish').slice(0,240);
+  return {...original, result:'does not repeat', why:original.why + '; ' + reason,
+    historyReplay:{...original.historyReplay,status:'stopped',attempted:true,reason}};
+}
+async function replayHistory({ unit, w, once, plan, fault, direct, original, checkpoint }) {
   const { witnessSides } = await import('./run.mjs');
   const pair = x => {
     const project = side => side.outcome;
@@ -98,12 +105,15 @@ async function replayHistory({ unit, w, once, plan, fault, direct, original }) {
     return { parent: bounded.parent, candidate: bounded.candidate };
   };
   const numbered = Number.isSafeInteger(w.input);
-  const history = { version: 2, status: 'missing', earlierDraws: numbered && w.input >= 0 ? w.input : null,
+  const history = { version: 2, status: 'missing', attempted:false, earlierDraws: numbered && w.input >= 0 ? w.input : null,
     fault: fault.slice(0, 120), direct: pair(direct) };
   const missing = !numbered ? 'the search recipe does not retain its intervening inputs and fault state'
     : !plan || !Number.isSafeInteger(plan.seed) || !Number.isSafeInteger(plan.n) || plan.n <= w.input || w.input < 1 ||
       w.quiet || w.record?.quiet ? 'the original numbered draw prefix, seed and count are not all available' : null;
   if (missing) return { ...original, why: original.why + '; ' + missing, historyReplay: { ...history, reason: missing } };
+  history.attempted = true;
+  const pending = {...original,historyReplay:{...history,status:'stopped',reason:'the history did not return a final item line'}};
+  if (checkpoint) await checkpoint(pending);
   let stopped;
   const withPrefix = async (vary, field) => {
     const r = await once(vary, field, { history: true });
@@ -115,13 +125,15 @@ async function replayHistory({ unit, w, once, plan, fault, direct, original }) {
     history[vary ? 'moved' : 'after'] = pair(x);
     return r;
   };
-  const judged = await judgeWitness({ unit, w, once: withPrefix, allowHistory: false });
-  if (stopped) return { result: 'cannot be replayed', why: stopped, historyReplay: { ...history, status: 'stopped', reason: stopped.slice(0, 240) } };
+  let judged;
+  try { judged = await judgeWitness({ unit, w, once: withPrefix, allowHistory: false }); }
+  catch (error) { stopped = error?.message ?? String(error); }
+  if (stopped || judged.result === 'cannot be replayed') return stoppedHistory({...original,historyReplay:history},stopped ?? judged.why);
   const reason = `replayed after its ${w.input} earlier draws`;
   return { ...judged, why: reason + ': ' + judged.why, historyReplay: { ...history, status: 'compared', reason } };
 }
 
-export async function judgeWitness({ unit, w, once, historyPlan, allowHistory = true }) {
+export async function judgeWitness({ unit, w, once, historyPlan, checkpoint, allowHistory = true }) {
   const out = (result, why, extra = {}) => ({ result, why, ...extra });
   if (!w || typeof w !== 'object') return out('cannot be replayed', 'no witness');
   // a search's or the world's witness is replayed from its recipe kept as data (recipeData: the change objects and the
@@ -156,7 +168,7 @@ export async function judgeWitness({ unit, w, once, historyPlan, allowHistory = 
   if (text(x.parent) === text(x.candidate)) {
     const original = await rejected(out('does not repeat', 'the recorded input gives the two versions equal results'), 'ordinary-equal');
     const fault = allowHistory && w.input !== 0 && !broken('replay-draw-history') && earlierFault(x, w, full, wh);
-    return fault ? replayHistory({ unit, w, once, plan: historyPlan, fault, direct: x, original }) : original;
+    return fault ? replayHistory({ unit, w, once, plan: historyPlan, fault, direct: x, original, checkpoint }) : original;
   }
   // the record not given again (both full results, or a row's difference at its field): its old answer, word for word
   const notAgain = (() => {
