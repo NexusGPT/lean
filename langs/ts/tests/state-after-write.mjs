@@ -14,7 +14,11 @@ for (const [file, unit, reads] of [['store','put',true],['membership','remove',t
   const test = row.records?.find(r => r.kind === 'new:proposed-test');
   const sites = test?.examples?.sites?.filter(s => s.source === 'public-observer') ?? [];
   const proved = sites.length > 0 && test.mutants.confirmed > 0 && test.check.passed === test.check.selected;
-  const ok = row.verdict === 'NEW' && (reads ? proved : !sites.length);
+  // The generated call goes through the compiler's excess-property check. A
+  // structurally admitted object from a draw is not always a legal literal.
+  const expression = file === 'store' && test?.text.match(/await subject\["put"\]\((\{[^\n]+?\})\);/);
+  const legal = file !== 'store' || (expression && Object.keys(JSON.parse(expression[1])).every(key => key === 'value'));
+  const ok = legal && row.verdict === 'NEW' && (reads ? proved : !sites.length);
   console.log((ok?'ok':'FAIL'), file, unit, 'public-observer sites', sites.length, 'confirmed', test?.mutants?.confirmed, run.status);
   if (!ok) failed++;
 }

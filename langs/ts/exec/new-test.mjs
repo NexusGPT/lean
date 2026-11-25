@@ -21,7 +21,7 @@ import { environmentOf, ownRun, namingRun, siblingRun, readsAs, aliasTarget } fr
 import { ownMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) a builtin's member lean linked as Node's own
 import { inputsFor, WORLD, changedTurn } from './gen.mjs';
 import { admitted, edgeInput, member } from './declared.mjs';
-import { HANDED_CALL, specOf } from './spec.mjs';
+import { HANDED_CALL, specOf, fits } from './spec.mjs';
 import { pickUnit, observe, treeOf, registerSide } from './run.mjs'; // (lane w9g11) registerSide: a mutant's or a sibling's copy stands for the candidate
 import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
@@ -4455,6 +4455,26 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
         const routes = preparedExamples ? preparationRoutes(reading, unit, expired) : [];
         const lookup = preparedExamples && own && constructorLookup(reading, unit);
         const observers = afterWrite && declared ? stateObservers(reading, unit, expired) : [];
+        // An inline object literal also has to satisfy the compiler's check
+        // for excess fields. Keep a draw as-is or move on to the next draw.
+        const sourceTypes = new WeakMap();
+        const fitsLiterals = (decl, args) => {
+          if (!args.some(arg => arg !== null && typeof arg === 'object')) return true;
+          if (!decl) return false;
+          if (!sourceTypes.has(decl)) {
+            // The draw spec marks inferred fields as extra. They may appear on
+            // an existing object, but the declaration does not admit them in
+            // a fresh literal. Keep the original draw spec for other routes.
+            const source = JSON.parse(JSON.stringify(decl, (key, value) => {
+              if (value?.kind !== 'record') return value;
+              return {...value, fields: Object.fromEntries(Object.entries(value.fields).filter(([, f]) => !f.extra))};
+            }));
+            sourceTypes.set(decl, source);
+          }
+          const source = sourceTypes.get(decl);
+          return args.every((arg, i) => arg === null || typeof arg !== 'object' ||
+            fits(source.params[i]?.spec, arg, source.defs));
+        };
         const declarations = new Map();
         for (const name of new Set(observers.flatMap(o => [o.name, ...o.seeds]))) {
           try {
@@ -4484,21 +4504,32 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
               const used = new Set();
               for (const c of usable) {
                 if (expired()) return;
-                if (c.world || c.standIn || !literalData(c.args) || admitted(declared, c.args, {nullable, exactOptional}) !== 'yes') continue;
+                if (c.world || c.standIn || !literalData(c.args)) continue;
+                // Keep the drawn field values in their original order. The
+                // new command and its omission are both observed on this
+                // exact literal before an expected value can be written.
+                const commandArgs = c.args.map((arg, i) => {
+                  const type = declared.params[i]?.spec;
+                  const shape = type?.kind === 'ref' ? declared.defs?.[type.key] : type;
+                  if (shape?.kind !== 'record' || !arg || typeof arg !== 'object' || Array.isArray(arg)) return arg;
+                  return Object.fromEntries(Object.entries(arg).filter(([key]) =>
+                    Object.hasOwn(shape.fields, key) && !shape.fields[key].extra));
+                });
+                if (!fitsLiterals(declared, commandArgs) || admitted(declared, commandArgs, {nullable, exactOptional}) !== 'yes') continue;
                 const ctor = own ? c.receiver?.args ?? [] : [];
                 if (!literalData(ctor) || (own && (c.receiver?.kind !== 'constructed' || (c.receiver.declared ?
-                    admitted(c.receiver.declared, ctor, {nullable, exactOptional}) !== 'yes' : !(observer.implicitCtor && !ctor.length))))) continue;
+                    (!fitsLiterals(c.receiver.declared, ctor) || admitted(c.receiver.declared, ctor, {nullable, exactOptional}) !== 'yes') : !(observer.implicitCtor && !ctor.length))))) continue;
                 function argsFor(call) {
                   const drawn = render(inputsFor(call, seed, c.draw ?? c.i, Environment.writer(seed, c.draw ?? c.i)));
                   const count = call.declared.params.length;
                   if (!Array.isArray(drawn)) return [];
-                  const same = [...c.args.slice(0, count), ...drawn.slice(c.args.length)];
-                  return [same, drawn].filter(args => args.length <= count && literalData(args) &&
+                  const same = [...commandArgs.slice(0, count), ...drawn.slice(commandArgs.length)];
+                  return [same, drawn].filter(args => args.length <= count && literalData(args) && fitsLiterals(call.declared, args) &&
                     admitted(call.declared, args, {nullable, exactOptional}) === 'yes');
                 }
                 const readings = argsFor(spec).map(args => args.map(a => JSON.stringify(a)));
-                const prefix = c.args.slice(0, spec.declared.params.length - 1);
-                if (observer.option && prefix.length === spec.declared.params.length - 1 && prefix.every((v, k) =>
+                const prefix = commandArgs.slice(0, spec.declared.params.length - 1);
+                if (observer.option && prefix.length === spec.declared.params.length - 1 && fitsLiterals(spec.declared, prefix) && prefix.every((v, k) =>
                     member(spec.declared.params[k].spec, v, spec.declared.defs, {side:'input', nullable, exactOptional}) === 'yes')) {
                   readings.push([...prefix.map(a => JSON.stringify(a)), observer.option]);
                 }
@@ -4506,7 +4537,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
                   for (const route of [null, ...observer.seeds]) {
                     if (route && !declarations.has(route)) continue;
                     for (const seedArgs of route ? argsFor(declarations.get(route)) : [[]]) {
-                      const plan = {kind:'afterWrite',source:'public-observer',args:c.args,ctor,observer:observer.name,readingArgs,route,seedArgs};
+                      const plan = {kind:'afterWrite',source:'public-observer',args:commandArgs,ctor,observer:observer.name,readingArgs,route,seedArgs};
                       const key = JSON.stringify(plan);
                       if (!used.has(key)) { used.add(key); yield plan; }
                     }
