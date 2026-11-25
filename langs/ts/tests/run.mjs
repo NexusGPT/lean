@@ -1002,6 +1002,7 @@ async function adviceLabels(add) {
     ['revert-marks', scriptRow('runtime', 'revert-marks', 'one emit path for a reversion: a hunk that changes nothing on the walked path gets no witness under either read-parity setting', [path.join(here, 'revert-marks.mjs')], lastLine)],
     ['written-kinds', scriptRow('runtime', 'written-kinds', 'planted changes where nothing was planted: a pass-through, an awaited call, a built collection', [path.join(here, 'written-kinds.mjs')], lastLine)],
     ['separating-examples', scriptRow('runtime', 'separating-examples', 'stable bounded observations', [path.join(here, 'separating-examples.mjs')], lastLine)],
+    ['callable-route', scriptRow('runtime', 'callable-route', 'observed public calls', [path.join(here, 'callable-route.mjs')], lastLine)],
     ['written-confirm', scriptRow('runtime', 'written-confirm', 'a kill is the written text failing: confirmed beside lean count; a thrown message asserted whole', [path.join(here, 'written-confirm.mjs')], lastLine)],
     ['written-none', scriptRow('runtime', 'written-none', 'the written test row says why nothing was killed: no site, budget, survived', [path.join(here, 'written-none.mjs')], lastLine)],
     ['replay-throw-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'replay-throw.mjs'), '--break']); add('runtime', 'replay-throw --break', 'red without the mechanism', r.status === 1, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('FAIL')).join(' | ').slice(0, 300)); }],
