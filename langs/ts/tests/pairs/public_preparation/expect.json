@@ -1,0 +1,47 @@
+{
+  "candidateOnly": [
+    {
+      "file": "sealed.ts",
+      "unit": "lookup",
+      "project": true,
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "mutants": {
+            "killed": 0,
+            "confirmed": 0
+          }
+        }
+      ]
+    },
+    {
+      "file": "unit.ts",
+      "unit": "lookup",
+      "project": true,
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "examples": {
+            "prepared": 1
+          }
+        }
+      ]
+    },
+    {
+      "file": "instance.ts",
+      "unit": "Box.read",
+      "project": true,
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "examples": {
+            "prepared": 1
+          }
+        }
+      ]
+    }
+  ]
+}
