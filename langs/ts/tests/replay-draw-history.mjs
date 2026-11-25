@@ -52,7 +52,7 @@ assert.deepEqual(unstable.historyReplay.moved.parent, unstable.historyReplay.mov
 const stopped = await judgeWitness({ unit: opts.unit, w, historyPlan, once: async (vary, field, route) =>
   route?.history ? runPair({ ...opts, inProcess: true, unitSeconds: 0.0001,
     replay: { input: w.input, vary, field, ...route } }) : direct });
-assert.equal(stopped.result, 'cannot be replayed');
+assert.equal(stopped.result, 'does not repeat');
 assert.equal(stopped.historyReplay.status, 'stopped');
 assert.match(stopped.why, /bound of 0\.0001 seconds/);
 
