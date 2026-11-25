@@ -1208,6 +1208,7 @@ export const MECHANISMS = {
   'written-kills': 'exec/new-test.mjs: the written text is not run against the planted changes; the record keeps lean\'s count alone (lane m-hard-survivors-written-kills; test written-confirm)',
   'written-argument-state': 'omit assertions on observed argument and public binding changes after a void call',
   'written-separating-examples': 'leave the original examples on surviving planted changes',
+  'state-after-write': 'omit observations through a public reader after the command under test',
   'written-public-preparation': 'omit setup through a public operation on the state being read',
   'written-mutant-export': 'check planted changes without the export the original written test requires',
   'written-none': 'exec/new-test.mjs mutantsOf: no mutants.none on the record (why nothing was killed: no site, budget, survived), as before (lane m-hard-survivors-written-kills; test written-none)',
