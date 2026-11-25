@@ -4589,7 +4589,7 @@ async function runPairOnce(opts) {
       const status = statusOf(a), hits = hitsOf(a.sides); if (unitTrace) traceRun(searchResume ? 't' : 's', hits, a.oP, a.oC, status);
       keepMeets(recipe, a.sides); keepReads(recipe, a.sides); const further = keepBlock(recipe, a.sides, a.oP, a.oC), deeper = deeperOf(recipe), newRead = newReadOf(recipe), places = broken('m-reach-repeat') ? null : placesOf(a.sides);
       if (recipe.aim && status === 'equal' && JSON.stringify(a.oP) === JSON.stringify(a.oC) &&
-          aim.credit(recipe.from, a.sides.parent.drawn, hits)) {
+          aim.credit(a.sides.parent.drawn, hits)) {
         recordDraw(behaviourRecords, { input: `aim-${++aimCount}`, family: 'aimed draw', ...a, differs: false });
       }
       if (status !== 'diff') return { status, hits, further, deeper, newRead, places };

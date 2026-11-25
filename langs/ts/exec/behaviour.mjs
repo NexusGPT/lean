@@ -198,7 +198,7 @@ export function completingAim(records, floor, isDraw, changes) {
   for (const side of [records.parent, records.candidate]) {
     for (const statement of side.statements) {
       const seeds = side.inputs.filter(e => e.completed?.includes(statement.id));
-      if (seeds.length && seeds.length < floor) targets.push({ id: statement.id, seeds, count: seeds.length });
+      if (seeds.length && seeds.length < floor) targets.push({ id: statement.id, seeds, count: seeds.length, arguments: new Set(seeds.map(e => JSON.stringify(e.args))) });
     }
   }
   if (!targets.length) return null;
@@ -221,7 +221,6 @@ export function completingAim(records, floor, isDraw, changes) {
     }
   }
   const seen = new Set();
-  const compared = new Set(ordinary.map(e => JSON.stringify([e.i, e.args])));
   for (const t of targets) t.recipes = recipes(t);
   return {
     async next(over) {
@@ -238,11 +237,17 @@ export function completingAim(records, floor, isDraw, changes) {
       }
       return null;
     },
-    credit(from, args, hits) {
-      const key = JSON.stringify([from, args]);
-      if (compared.has(key)) return false;
-      compared.add(key);
-      for (const t of targets) if (hits.has(t.id)) t.count++;
+    credit(args, hits) {
+      const key = JSON.stringify(args);
+      const completed = targets.filter(t => hits.has(t.id));
+      const pending = completed.filter(t => t.count < floor);
+      // A different search start can produce the same argument again. It may
+      // expose a difference, but it adds no agreement for that statement.
+      if (!pending.length || pending.some(t => t.arguments.has(key))) return false;
+      for (const t of completed) {
+        t.arguments.add(key);
+        t.count++;
+      }
       return true;
     }
   };

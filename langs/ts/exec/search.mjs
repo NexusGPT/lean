@@ -2383,8 +2383,8 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   const aim = makeAim?.();
   const aimedKeys = new Set();
   // A reached statement borrows up to half the ordinary search share when
-  // there are unreached targets. Both parts spend the same clock and try count.
-  const fraction = reached.size < T.size ? 0.5 : 1;
+  // there are unreached targets or hunk proposals. Both parts share one clock and try count.
+  const fraction = reached.size < T.size || proposing ? 0.5 : 1;
   while (aim && tried < Math.floor(maxInputs * fraction) && !bounded() && !overNow() && clock.spent() < maxMs * fraction) {
     const recipe = await aim.next(() => overNow() || clock.spent() >= maxMs * fraction);
     if (!recipe || overNow() || clock.spent() >= maxMs * fraction) break;
