@@ -1,0 +1,25 @@
+{
+  "why": "A member of an indexed field must have the declared element shape. The null-only control cannot enter the guarded statement.",
+  "pr": {
+    "rows": [
+      {
+        "file": "index.ts",
+        "unit": "read",
+        "verdict": "WITNESS",
+        "reach": {
+          "targets": 2,
+          "reached": 2
+        }
+      },
+      {
+        "file": "index.ts",
+        "unit": "impossible",
+        "verdict": "ASK",
+        "reach": {
+          "targets": 2,
+          "reached": 0
+        }
+      }
+    ]
+  }
+}
