@@ -175,7 +175,6 @@ export function pairRecords({ unit, parent, candidate, leanHead, seed, plan }) {
   const p = sideOf(parent, 'P', 'parent'), c = sideOf(candidate, 'C', 'candidate');
   return p && c ? { parent: p, candidate: c } : null;
 }
-// one drawn input on both sides: each side's entry from its own observation and hits; `differs`: the two observations differ
 // Search only changes to arguments, using scalar values the ordinary draws supplied at
 // the same path. Rendered handles and other tagged values are opaque.
 function* drawnEdits(value, donor, at = []) {
@@ -249,6 +248,7 @@ export function completingAim(records, floor, isDraw, changes) {
   };
 }
 
+// one drawn input on both sides: each side's entry from its own observation and hits; `differs`: the two observations differ
 export function recordDraw(recs, { input, family = null, sides, oP, oC, differs }) {
   if (!recs) return;
   for (const [name, o] of [['parent', oP], ['candidate', oC]]) {

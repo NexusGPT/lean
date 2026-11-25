@@ -4576,7 +4576,8 @@ async function runPairOnce(opts) {
   const ownCellWrites = (() => { const m = new Map(); if (broken('cell-writes')) return m; for (const f of [parent, candidate]) { try { const sf = ts.createSourceFile(f, fs.readFileSync(f, 'utf8'), ts.ScriptTarget.Latest, true); for (const [k, vs] of cellWrites(sf)) { const s = m.get(k) ?? m.set(k, new Set()).get(k); for (const v of vs) s.add(v); } } catch { /* a file not read: no cell writes */ } } return m; })();
   const cellWriteChanges = (answered) => { if (!ownCellWrites.size) return []; const out = []; for (const a of answered) { const m = /^cell:.*\.([^.]+)$/.exec(String(a?.path ?? '')); const vs = m && ownCellWrites.get(m[1]); if (vs) for (const v of vs) if (!out.some((c) => c.at[1] === a.path && c.value === v)) out.push({ at: ['world', a.path], op: 'world-kind', value: v, tier: MEET_TIER, meet: true }); } return out; };
   const inputSearch = async (start, targets, maxMs, late = false) => {
-    const aim = !late && !diffs.length && !plan.signature?.total && !broken('aim-floor') && !broken('completing-floor') && !broken('one-argument')
+    let aim = null;
+    const makeAim = () => aim = !late && !diffs.length && !plan.signature?.total && !broken('aim-floor') && !broken('completing-floor') && !broken('one-argument')
       ? completingAim(behaviourRecords, Math.min(n, completingFloor()), i => drawnIndex(i) >= 0, r => changes(r)) : null;
     let aimCount = 0;
     const pairOf = async (recipe) => { step('search', recipe.from); const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return searchFree({ sides, oP, oC }, () => mountSides(recipe.from, recipe)); };
@@ -4611,7 +4612,7 @@ async function runPairOnce(opts) {
     // the goals (design/w9cw-hunk-witnesses.md, rule 2): past a witness, the targets of the hunks with no witness yet go first
     const un = new Set(unwitnessedHunks()), goals = diffs.length && hunkPlan === sPlan && !broken('hunk-objective') ? new Set(targets.filter((t) => sPlan.hunksOfTarget(t).some((h) => un.has(h)))) : null;
     let r;
-    try { r = await searchInputs({ seed, targets, start, run, changes, aim, maxInputs: n, maxMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals, proposed: sPlan.literals.proposals, statements: reach && sPlan.statements?.length ? sPlan.statements : null }); } // statements (lane hs-unit-cost): the turns' targets // proposed: the hunk proposals (design/w9dk-hunk-proposals.md)
+    try { r = await searchInputs({ seed, targets, start, run, changes, makeAim, maxInputs: n, maxMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals, proposed: sPlan.literals.proposals, statements: reach && sPlan.statements?.length ? sPlan.statements : null }); } // statements (lane hs-unit-cost): the turns' targets // proposed: the hunk proposals (design/w9dk-hunk-proposals.md)
     catch (e) { if (!diffs.length) throw e; r = null; extra.error ??= `search: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the search, never the WITNESS
     const take = async (r) => {
       const { witness, recipe, ...rest } = r;
