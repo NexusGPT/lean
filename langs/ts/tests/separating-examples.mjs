@@ -8,7 +8,7 @@ const scenarios = [
 let failures = 0;
 for (const [name, values, count] of scenarios) {
   try {
-    const found = await helpers.separatingValue(async () => values.shift(), () => false);
+    const found = await helpers.separatingValue(async () => { const v = values.shift(); if (v === undefined) throw new Error('host failed'); return v; }, () => false);
     assert.equal(found === undefined ? 0 : 1, count);
     if (count) assert.equal(found, 3);
   } catch (error) { console.log('FAIL', name, error.message); failures++; }
