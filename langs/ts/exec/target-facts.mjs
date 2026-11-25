@@ -6,11 +6,14 @@ export function rememberTargets(record, sf, statements, branches) {
   saved.set(record, { unit:record.unit, sf, statements, branches, searchHits: new Map(), calls: new Set(), searches: 0, throws: 0, firstThrow: null });
 }
 export const throwClass = e => typeof e === 'object' && e !== null ? String(e.$error ?? 'object').slice(0, 120) : typeof e;
+export function collectCallNames(calls, observation) {
+  // Only call identifiers, never the answer, its arguments, or a thrown message.
+  for (const e of observation.trace ?? []) if (e.op === 'call' && typeof e.path === 'string' && e.path.length <= 120 && calls.size < TARGET_LIMIT) calls.add(e.path);
+}
 export function noteTargetObservation(record, env, observation, search) {
   const facts = saved.get(record);
   if (!facts) return;
-  // Only call identifiers, never the answer, its arguments, or a thrown message.
-  for (const e of observation.trace ?? []) if (e.op === 'call' && typeof e.path === 'string' && e.path.length <= 120 && facts.calls.size < TARGET_LIMIT) facts.calls.add(e.path);
+  collectCallNames(facts.calls, observation);
   if (!search) return;
   facts.searches++;
   if (Object.hasOwn(observation.outcome ?? {}, 'threw')) {
@@ -125,13 +128,16 @@ export function targetFacts(record, statement, guardOf) {
 export function moduleGuard(node, facts, loads) {
   for (let child = node; child?.parent; child = child.parent) {
     const parent = child.parent;
-    if (!ts.isIfStatement(parent)) continue;
-    const required = child === parent.thenStatement ? 'T' : child === parent.elseStatement ? 'F' : null;
+    const conditional = ts.isIfStatement(parent);
+    const loop = ts.isWhileStatement(parent) || (ts.isForStatement(parent) && parent.condition);
+    if (!conditional && !loop) continue;
+    const yes = conditional ? parent.thenStatement : parent.statement, no = conditional ? parent.elseStatement : null;
+    const required = child === yes ? 'T' : child === no ? 'F' : null;
     if (!required) continue;
-    const {sf} = facts, expr = parent.expression;
+    const {sf} = facts, expr = ts.isForStatement(parent) ? parent.condition : parent.expression;
     const result = {line:sf.getLineAndCharacterOfPosition(expr.getStart(sf)).line + 1, condition:expr.getText(sf).slice(0,80),
       required, taken:[], neverTaken:[], unmeasured:[], ...guardReads(facts,{cs:expr.pos,ce:expr.end})};
-    for (const [arm,block] of [['T',parent.thenStatement],['F',parent.elseStatement]]) {
+    for (const [arm,block] of [['T',yes],['F',no]]) {
       const first = block && ts.isBlock(block) && block.statements.find(st => !ts.isFunctionDeclaration(st) && !ts.isClassDeclaration(st) && !ts.isEmptyStatement(st));
       const line = first && sf.getLineAndCharacterOfPosition(first.getStart(sf)).line + 1;
       if (!line || facts.index?.statementStarts.get(line) !== 1) result.unmeasured.push(arm);

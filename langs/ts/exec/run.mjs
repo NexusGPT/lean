@@ -81,7 +81,7 @@ import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) 
 import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
-import { TARGET_LIMIT, noteTargetObservation, moduleGuard, throwClass } from './target-facts.mjs';
+import { TARGET_LIMIT, noteTargetObservation, moduleGuard, throwClass, collectCallNames } from './target-facts.mjs';
 import { completingFloor } from '../reach-row.mjs';
 import { completingAim, pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
 
@@ -3665,7 +3665,7 @@ function moduleChanged(side, changed) {
       const holds = listed.filter(([a, b]) => a <= first && first <= b).sort((x, y) => x[2] - y[2])[0];
       if (holds) { mark = holds[0]; kind = holds[3]; nestedNode = holds[4]; }
     }
-    if (own.size || inner.size) out.push({ index: s.index, kind: !own.size && !mark ? 'not known' : kind, line: [...own, ...inner].sort((x, y) => x - y)[0], nested: !own.size, ...(mark ? { mark } : {}), ...(diagnostics && nestedNode ? {guardAt: loads => moduleGuard(nestedNode,syntax,loads)} : {}) });
+    if (own.size || inner.size) out.push({ index: s.index, kind: !own.size && !mark ? 'not known' : kind, line: [...own, ...inner].sort((x, y) => x - y)[0], nested: !own.size, ...(mark ? { mark } : {}), ...(diagnostics && nestedNode ? {guardAt: (loads,calls) => { syntax.calls = calls; return moduleGuard(nestedNode,syntax,loads); }} : {}) });
   }
   return out;
 }
@@ -3746,7 +3746,7 @@ async function runModuleUnitDrawn(opts) {
   // (m-hard-ask, design/clock-cuts.md) a module unit's inputs a clock cut, as the drawn path keeps them (bound.clockCuts):
   // each input one side or both timed out on, by side and bound; the inputs run and the inputs completed on both sides.
   // LEAN_BREAK=clock-cuts: no record, as before
-  const moduleThrows = {parent:{count:0, first:null}, candidate:{count:0, first:null}};
+  const moduleThrows = {parent:{count:0, first:null, calls:new Set()}, candidate:{count:0, first:null, calls:new Set()}};
   const moduleCuts = []; let ranModule = 0, completedModule = 0;
   const reachRecord = () => {
     if (!changedOf) return;
@@ -3757,7 +3757,7 @@ async function runModuleUnitDrawn(opts) {
     // why a statement no compared load completed did not run (the row's words): a load ended in its own failure before it, a branch or loop no load entered, or no load completed it
     const whyNot = ([side, x]) => (counting && ownFail.loads > 0 && ownFail.loads === completedModule && x.index > ownFail.last[side] ? `the loads ended in their own failure (${String(ownFail.error).slice(0, 80)}) before it` : counting && x.nested && x.mark ? 'inside a branch or loop no compared load entered' : counting ? 'no compared load completed it' : null);
     const targetDetails = !broken('reach-target-record') && all.some(t => !hit(t));
-    bound.reach = { source: 'module marks', targets: all.length, reached: all.filter(hit).length, notReached: all.filter((t) => !hit(t)).map((t) => ({ side: t[0], line: t[1].line, ...(t[1].nested ? { nested: true } : {}) })), ...(broken('reach-completed') ? {} : { completed: all.filter(hit).map(([side, x]) => ({ side, line: x.line })) }), ...(counting ? { statements: all.map(([side, x]) => ({ side, line: x.line, ...(targetDetails ? {kind:x.kind, ...(!hit([side,x]) ? {guard:x.guardAt?.(loads[side]) ?? null, firstThrow:moduleThrows[side].first, everyInputThrew:completedModule ? moduleThrows[side].count === completedModule : null} : {})} : {}), ...(x.nested ? { nested: true } : {}), loads: countOf([side, x]), ...(!hit([side, x]) && whyNot([side, x]) ? { why: whyNot([side, x]) } : {}) })) } : {}) };
+    bound.reach = { source: 'module marks', targets: all.length, reached: all.filter(hit).length, notReached: all.filter((t) => !hit(t)).map((t) => ({ side: t[0], line: t[1].line, ...(t[1].nested ? { nested: true } : {}) })), ...(broken('reach-completed') ? {} : { completed: all.filter(hit).map(([side, x]) => ({ side, line: x.line })) }), ...(counting ? { statements: all.map(([side, x]) => ({ side, line: x.line, ...(targetDetails ? {kind:x.kind, ...(!hit([side,x]) ? {guard:x.guardAt?.(loads[side],moduleThrows[side].calls) ?? null, firstThrow:moduleThrows[side].first, everyInputThrew:completedModule ? moduleThrows[side].count === completedModule : null} : {})} : {}), ...(x.nested ? { nested: true } : {}), loads: countOf([side, x]), ...(!hit([side, x]) && whyNot([side, x]) ? { why: whyNot([side, x]) } : {}) })) } : {}) };
   };
   for (let i = 0; i < n; i++) {
     if (extra.over(diffs)) break;
@@ -3768,6 +3768,7 @@ async function runModuleUnitDrawn(opts) {
     if (oP.harness === 'timeout' || oC.harness === 'timeout') moduleCuts.push(clockCut(i, oP, oC));
     if (!oP.harness && !oC.harness) {
       if (!broken('reach-target-record')) for (const [name,o] of [['parent',oP],['candidate',oC]]) {
+        collectCallNames(moduleThrows[name].calls, o);
         if (Object.hasOwn(o.outcome ?? {}, 'threw')) { moduleThrows[name].count++; moduleThrows[name].first ??= throwClass(o.outcome.threw); }
       }
       completedModule++; for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x);
