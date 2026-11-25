@@ -35,6 +35,7 @@ export const HOST_NOT_HELD = [
   { name: 'process.stdout.write', file: 'check.mjs', why: 'the translate server silences its own output around translateCommand: no guarded call is on the stack' },
   { name: 'Object[Symbol.hasInstance]', file: 'exec/realm-join.mjs', why: 'set once for the process (the host Object answers instanceof for a value whose chain holds a context\'s Object.prototype), never put back' },
   { name: 'process.stderr.write', file: 'check.mjs', why: 'the translate server silences its own output around translateCommand: no guarded call is on the stack' },
+  { name: 'process.exitCode', file: 'exec/replay-witness.mjs', why: 'the replay command files (exec/replay-witness.mjs, exec/replay-batch.mjs) set it as their last statement, after every unit has run, so that the piped answer lines drain before the process ends: no guarded call is on the stack' },
 ];
 
 const read = (s) => { try { return s.get(); } catch { return undefined; } };

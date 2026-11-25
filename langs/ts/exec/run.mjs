@@ -16,6 +16,7 @@
 //   REFUSE       a repository-owned local source link failed (kind: load)
 //   ASK          a side could not be loaded or run (the reason), or the unit is not found
 import { closedSpawn, ownRepoSpawn } from './closed-git.mjs'; // (m-go-kinds) lean's git in a checkout: the closed command
+import { callbackResultsOn, indexedArguments } from './callback-result.mjs';
 import { oneArgumentAsk, oneArgumentWords } from './one-argument.mjs'; // (design/one-argument.md) the decision from the row key
 import { types as utilTypes } from 'node:util'; // (lane m-hard-survivors-class-identity) the brand check of a Map
 import { selfPath, pathOfFrame, urlOfPath, pathOfUrl, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
@@ -80,7 +81,7 @@ import { readMarks } from './hunk-proposals.mjs';
 import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) class meets
 import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
-import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
+import { clockBound, boundNow, cpuMs as threadCpuMilliseconds } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { TARGET_LIMIT, noteTargetObservation, moduleGuard, throwClass, collectCallNames } from './target-facts.mjs';
 import { completingFloor } from '../reach-row.mjs';
 import { completingAim, pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
@@ -1226,15 +1227,77 @@ async function observeJsx(v, env) {
 // drains before a verdict names what was pending
 export const crumb = { phase: 'start', input: null, loading: null, side: null, timedOut: 0, contention: 1, reading: 0 }; // reading (lane w9ee): the main thread's CPU seconds lean spent reading the project's types (common.mjs programReadings), outside the unit's bound // contention: this unit's measured CPU slowdown against the suite's idle-core baseline (cpuContention) // timedOut: calls that hit their own --ms bound so far (the unit bound admits each one its budget)
 // a listener of the breadcrumb (worker.mjs sends each step to the process that holds the bound, so a killed run names where it was)
-let crumbListener = null;
-export const onCrumb = (f) => { crumbListener = f; };
+let crumbListener = null, costListener = null;
+export const onCrumb = (f, costs = null) => { crumbListener = f; costListener = costs; };
 // (lane m-speed, design/held-witness.md) a result the unit already holds, handed to the process that holds lane B's bound
 // before an optional stage past it (the searches past a witness, the witness control): a kill at the bound then ends the
 // unit with what it held, never ASK. LEAN_BREAK=held-witness: nothing is handed, a kill reads ASK, as before
 let heldListener = null;
 export const onHeld = (f) => { heldListener = f; };
 const tellHeld = (make) => { if (!heldListener || broken('held-witness')) return; try { heldListener(make()); } catch { /* a result the channel cannot carry is not held */ } };
-const tellCrumb = () => { if (crumbListener) crumbListener({ phaseSeconds: phaseSnapshot(), ownCpuSeconds: crumb.ownCpuSeconds ?? null, ...(crumb.hunkCost ? { hunkCost: crumb.hunkCost } : {}), phase: crumb.phase, input: crumb.input, side: crumb.side, loading: crumb.loading, timedOut: crumb.timedOut, contention: crumb.contention, reading: crumb.reading, programs: crumb.programs, ...(crumb.seen ? { seen: crumb.seen } : {}) }); };
+// The parent can terminate a busy worker between any two messages. Keep only
+// argument shapes from the existing capture and CPU readings at input boundaries.
+let cutInputs = null;
+const secondsAtInput = () => threadCpuMilliseconds() / 1000;
+const roundedSeconds = value => Math.max(0, Math.round(value * 1000) / 1000);
+function argumentSize(entry) {
+  const tag = entry.t;
+  if (tag === 'value') {
+    if (typeof entry.v === 'string') return { shape: 'string', length: entry.v.length };
+    return { shape: entry.v === null ? 'null' : typeof entry.v };
+  }
+  if (['array', 'set', 'map', 'object'].includes(tag)) return { shape: tag, length: entry.v.length };
+  if (tag === 'number') {
+    const n = Math.abs(Number(entry.v));
+    return { shape: tag, orderOfMagnitude: Number.isFinite(n) && n > 0 ? Math.floor(Math.log10(n)) : null };
+  }
+  if (tag === 'bigint') return { shape: tag, digits: entry.v.replace(/^-/, '').length };
+  return { shape: tag };
+}
+function cutStep(phase, input) {
+  if (!cutInputs) return;
+  cutInputs.phase = phase === 'module' ? 'module evaluation' : phase === 'lane B' ? 'input preparation' :
+    ['start', 'inputs', 'observed'].includes(phase) ? 'input preparation' : 'exploration';
+  cutInputs.env = null;
+  cutInputs.current = input === null ? null : { input, start: secondsAtInput(), size: phase === 'module' ? [] : null, statement: null };
+}
+function noteCutSide(env, args, side) {
+  if (!cutInputs?.current) return;
+  cutInputs.env = env;
+  cutInputs.current.side = side;
+  if (args && crumb.phase === 'lane B') cutInputs.phase = 'draw';
+  cutInputs.current.statement = null;
+  if (args) cutInputs.current.size = args.t === 'array' ? args.v.map(argumentSize) : null;
+}
+function costFrame() {
+  if (!cutInputs) return undefined;
+  const { current, env, completedInputs, costliestCompleted } = cutInputs;
+  const site = env?.siteState?.current?.site;
+  if (current && site?.file && Number.isInteger(site.start)) {
+    current.statement = { file: site.file, start: site.start, end: site.end };
+  }
+  return { phase: env?.loading ? 'module evaluation' : cutInputs.phase, completedInputs, current, costliestCompleted };
+}
+function completeCutInput() {
+  if (!cutInputs?.current) return;
+  costFrame();
+  const { start, ...input } = cutInputs.current;
+  const cpuSeconds = roundedSeconds(secondsAtInput() - start);
+  if (!cutInputs.costliestCompleted || cpuSeconds > cutInputs.costliestCompleted.cpuSeconds) {
+    cutInputs.costliestCompleted = { ...input, cpuSeconds };
+  }
+  cutInputs.completedInputs++;
+  cutInputs.current = null;
+  cutInputs.env = null;
+  costListener(costFrame());
+}
+function cutDetail(frame, cpuAtCut) {
+  const { current, ...detail } = frame;
+  if (!current) return { ...detail, current: null };
+  const { start, ...input } = current;
+  return { ...detail, current: { ...input, cpuSeconds: roundedSeconds(cpuAtCut - start) } };
+}
+const tellCrumb = () => { if (crumbListener) crumbListener({ phaseSeconds: phaseSnapshot(), ownCpuSeconds: crumb.ownCpuSeconds ?? null, ...(crumb.hunkCost ? { hunkCost: crumb.hunkCost } : {}), phase: crumb.phase, input: crumb.input, side: crumb.side, loading: crumb.loading, timedOut: crumb.timedOut, contention: crumb.contention, reading: crumb.reading, programs: crumb.programs, ...(crumb.seen ? { seen: crumb.seen } : {}) }, costFrame()); };
 onProgramReading((r) => { crumb.reading = r.cpuMs / 1000; crumb.programs = { built: r.programs, files: r.files, parsed: r.parsed }; tellCrumb(); }); // (lane w9ee) each program lean builds tells the process that holds the bound what it cost
 const callTimedOut = () => { crumb.timedOut++; tellCrumb(); }; // a call that hit its own bound: paid for by that bound, reported to the process that holds the unit's
 // the unit's CPU slowdown is sampled at its start and at every input (a short spin, about 10 ms): a thread moves between
@@ -1257,7 +1320,7 @@ const phaseAcc = { phase: 'start', at: 0, seconds: {} };
 const phaseReset = () => { phaseAcc.phase = 'start'; phaseAcc.at = boundNow(); phaseAcc.seconds = {}; };
 const phaseStep = (p) => { if (broken('phase-seconds')) return; const now = boundNow(); phaseAcc.seconds[phaseAcc.phase] = (phaseAcc.seconds[phaseAcc.phase] ?? 0) + (now - phaseAcc.at) / 1000; phaseAcc.phase = p; phaseAcc.at = now; };
 export const phaseSnapshot = () => { if (broken('phase-seconds')) return null; const out = {}; for (const [k, v] of Object.entries(phaseAcc.seconds)) out[k] = Math.round(v * 100) / 100; out[phaseAcc.phase] = Math.round(((phaseAcc.seconds[phaseAcc.phase] ?? 0) + (boundNow() - phaseAcc.at) / 1000) * 100) / 100; return out; };
-const step = (phase, input = null) => { tracePhase(phase); phaseStep(phase); crumb.phase = phase; crumb.input = input; crumb.side = null; if (input !== null) sampleContention(); tellCrumb(); };
+const step = (phase, input = null) => { tracePhase(phase); phaseStep(phase); cutStep(phase, input); crumb.phase = phase; crumb.input = input; crumb.side = null; if (input !== null) sampleContention(); tellCrumb(); };
 export const crumbText = () => `pending: ${crumb.phase}${crumb.input !== null ? ` (input ${crumb.input})` : ''}${crumb.loading ? `, loading ${crumb.loading}` : ''}${crumb.escaped ? `; an error escaped the harness: ${crumb.escaped}` : ''}`;
 // a run never ends without a verdict: when the event loop drains while the verdict is still owed (a promise nobody
 // will settle, no timer or handle left), the run reports ASK naming what was pending, writes it to --out, and exits 2
@@ -1565,16 +1628,22 @@ export function sandbox(env, root) {
     defineProperty(t, p, d) { if (!Object.hasOwn(d, 'value')) return false; own.set(p, d.value); return true; },
     apply(t, receiver, args) { return new Date(epoch + env.clock('Date', args)).toString(); },
   });
+  const nanosAt = (path, args) => {
+    const ms = env.clock(path, args, 'call', true), whole = Math.floor(ms);
+    return BigInt(whole) * 1000000n + BigInt(Math.round((ms - whole) * 1000000));
+  };
   const hrtime = (...args) => {
-    const ns = BigInt(env.clock('process.hrtime', args)) * 1000000n;
+    const ns = nanosAt('process.hrtime', args);
     const previous = args[0];
     const delta = previous === undefined ? ns : ns - (BigInt(previous[0]) * 1000000000n + BigInt(previous[1]));
     const nanos = (delta % 1000000000n + 1000000000n) % 1000000000n;
     return [Number((delta - nanos) / 1000000000n), Number(nanos)];
   };
-  hrtime.bigint = (...args) => BigInt(env.clock('process.hrtime.bigint', args)) * 1000000n;
+  hrtime.bigint = (...args) => nanosAt('process.hrtime.bigint', args);
   const fakeProcess = new Proxy(env.module('process'), { get(t, p) { return p === 'hrtime' ? hrtime : Reflect.get(t, p); } });
-  const performanceNow = (...args) => env.clock('performance.now', args) / 1000;
+  const performanceNow = (...args) => broken('clock-timeline')
+    ? env.clock('performance.now', args) / 1000 : env.clock('performance.now', args, 'call', true);
+  let performanceHooks;
   const fakePerformance = new Proxy(env.module('performance'), { get(t, p) { return p === 'now' ? performanceNow : Reflect.get(t, p); } });
   if (env.environment === undefined) env.environment = null; // (lane w9co2) not read yet: the behavioural sets a browser kind holds wait for the reading (installEnvironment; exec/fakes/web/index.mjs)
   // (lane m-hard-ask-next-gates) the built-in parsers as the sandbox's globals (search.mjs PARSERS): an argument handed to
@@ -1695,9 +1764,11 @@ export function sandbox(env, root) {
     const scope = env.clockScope, priorPhase = scope?.phase;
     if (scope) scope.phase = 'loading the module';
     const wasLoading = env.loading, wasCrumb = crumb.loading; env.loading = true; crumb.loading = abs;
+    const reportLoad = !wasLoading && !!cutInputs, priorEnv = cutInputs?.env;
+    if (reportLoad) { cutInputs.env = env; costListener(costFrame()); }
     if (!wasLoading) { const real = realOfSide(abs); if (real) sideAlias.set(real, abs); } // (lane w9g11) the side's copy stands for the real file within its own graph
     // the unit's module is the first one loaded: a unique symbol is drawn as the constant it exports (gen.mjs)
-    try { if (!wasLoading) installEnvironment(abs); const out = loadDefining(abs, !wasLoading && env.exports === undefined); if (!wasLoading && env.exports === undefined) env.exports = out; return out; } finally { if (scope) scope.phase = priorPhase; env.loading = wasLoading; crumb.loading = wasCrumb; if (!wasLoading) resetEscapes(env); } // the module has loaded: the unit's functions are numbered from here (fake.mjs resetEscapes)
+    try { if (!wasLoading) installEnvironment(abs); const out = loadDefining(abs, !wasLoading && env.exports === undefined); if (!wasLoading && env.exports === undefined) env.exports = out; return out; } finally { if (scope) scope.phase = priorPhase; env.loading = wasLoading; crumb.loading = wasCrumb; if (reportLoad) { cutInputs.env = priorEnv; costListener(costFrame()); } if (!wasLoading) resetEscapes(env); } // the module has loaded: the unit's functions are numbered from here (fake.mjs resetEscapes)
   }
   function loadInner(abs, own = false) {
     if (own) ownLoads.add(abs);
@@ -1771,6 +1842,14 @@ export function sandbox(env, root) {
       if (mapped?.file && loadOrEnvironment(spec, aliased(mapped.file), out)) { o.own = true; o.file = aliased(mapped.file); return loadedEdge(env, abs, aliased(mapped.file), out.exports); } // (lane w9g11) an alias to the side's module reads the side's copy
       if (mapped?.file && !o.own) { o.world = 'unloaded'; o.path = aliased(mapped.file); } // (the lead, 23 Nov) a mapped file of the tree that did not load
       heldEdge(env, abs, spec); // (lane m-tail-proof, design/run-held-standins.md) a bare specifier the environment answers: held
+      if (!broken('clock-timeline')) {
+        if (spec === 'process' || spec === 'node:process') return fakeProcess;
+        if (spec === 'perf_hooks' || spec === 'node:perf_hooks') {
+          return performanceHooks ??= new Proxy(env.module(spec), {
+            get(t, key) { return key === 'performance' ? fakePerformance : Reflect.get(t, key); },
+          });
+        }
+      }
       return decoratedModule(env, spec) ?? env.module(spec); // packages, builtins, aliases that leave the package or resolve to nothing the tree holds: the environment (a package of the decorator table answers its listed exports by their rows)
     };
     // (lane m-merge-lean, the lead's ruling of 23 Nov) a module the world answers (a stand-in, a builtin's model, lean's
@@ -1782,6 +1861,14 @@ export function sandbox(env, root) {
       const o = { own: false, file: null }, ls = env.loadSet, top = !!ls && path.resolve(abs) === ls.own, was = ls ? ls.via : null;
       if (top) ls.via = spec;
       let v; try { v = reqOf(spec, o); } finally { if (top) ls.via = was; }
+      if (ls?.definitions) {
+        const key = abs + '\0' + spec;
+        const file = o.own && o.file && !virtualFiles.has(o.file) ? path.resolve(o.file) : null;
+        if (ls.definitions.has(key)) {
+          if (ls.definitions.get(key) !== file) ls.definitions = null;
+        } else if (ls.definitions.size < 1024) ls.definitions.set(key, file);
+        else ls.definitions = null; // A partial graph cannot exclude a second live declaration.
+      }
       if (!o.own) env.worldOpCount = (env.worldOpCount ?? 0) + 1;
       // (the lead, 23 Nov) a relative request the world answers is keyed by its resolved path from the side's own folder,
       // never by its text, under its own prefix: asset: (an asset), unloaded: (a file of the tree that did not load: a
@@ -2211,6 +2298,9 @@ async function driveOne(env, fn, k, ms, own = false) {
   const args = Array.from({ length: DRIVE_ARGS }, (_, i) => draw(`drive#${k}.arg${i}`, i)); // drawn as the world draws (fake.mjs drawn): the same on both sides, other values on other inputs
   if (!(own && typedParams)) driveEdits(env, `drive#${k}`, args); // (lane hs-proposal-reach) a search change of this drive's arguments; (m-hard-ask, design/handed-out.md) none for a handed-out function typed by its own declaration: no argument outside the declared type
   const rec = { $fn: `#${k}`, args: render(args) }; // the driven input, as drawn
+  const observeIndexed = !!typedParams && !!env.callAnswers && callbackResultsOn();
+  const indexed = new Set();
+  if (observeIndexed) indexedArguments(env, args, rec.args, indexed);
   const S0 = env.siteState, outerCall = S0?.driveCall; if (S0) S0.driveCall = `drive#${k}`; // (lane hs-proposal-reach) the drive call a read site runs in (readPlace)
   let omitStart = null;
   if (env.siteState) { env.siteState.completed = null; env.siteState.exited = null; }
@@ -2225,7 +2315,16 @@ async function driveOne(env, fn, k, ms, own = false) {
       for (const n of names) { try { rec.methods.push({ method: n, ...(await driveCall(env, () => Reflect.apply(proto[n], inst, args), ms)) }); } catch (e) { if (driveStop(e)) throw e; rec.methods.push({ method: n, threw: render(e) }); } }
     } else {
       const self = handed && handed.holder !== undefined ? handed.holder : env.fake(`drive#${k}.this`); // (lane w9am) the candidate-only path calls a method on the value that holds it, as `out.m()` does
-      { const first = await driveCall(env, () => Reflect.apply(fn, self, args), ms); env.handedResult?.(fn, first.raw); Object.assign(rec, first); }
+      const invoke = () => {
+        const before = env.siteState?.exited;
+        const result = Reflect.apply(fn, self, args);
+        const after = env.siteState?.exited;
+        if (observeIndexed && after && after !== before && after.body?.span) Object.defineProperty(rec, 'drivenBody', { value: after.body.span });
+        return result;
+      };
+      const first = await driveCall(env, invoke, ms);
+      env.handedResult?.(fn, first.raw);
+      Object.assign(rec, first);
       // called again, as the world that keeps it calls it again: state it carries between calls (a counter, a limit
       // on the second event) shows on a later call; each call on its own drawn arguments, the same on both sides
       const params = env.siteState?.exited?.body?.params ?? null; // the driven function's own frame exits last: its parameters (patch.mjs parameterReads)
@@ -2234,6 +2333,7 @@ async function driveOne(env, fn, k, ms, own = false) {
         const more = Array.from({ length: DRIVE_ARGS }, (_, i) => draw(`drive#${k}.call${j}.arg${i}`, i));
         if (j === 1) giveInstances(env, more, instanceTestsOf(fn), (t, f) => `drive#${k}.call${j}.arg${t.param}.${[...t.path, f].join('.')}`); // (lane w9bf) the second call hands an argument the function tests with instanceof an instance of the class (instances.mjs)
         driveEdits(env, `drive#${k}.call${j}`, more); if (S0) S0.driveCall = `drive#${k}.call${j}`;
+        if (observeIndexed) indexedArguments(env, more, render(more), indexed);
         try { const o = await driveCall(env, () => Reflect.apply(fn, self, more), ms); env.handedResult?.(fn, o.raw); rec.again.push({ args: render(more), ...o }); } catch (e) { if (driveStop(e)) throw e; rec.again.push({ args: render(more), threw: render(e) }); break; }
       }
       omitStart = env.trace.length; if (S0) S0.driveCall = `drive#${k}`;
@@ -2257,6 +2357,11 @@ async function driveOne(env, fn, k, ms, own = false) {
   }
   env.trace.length = mark; env.pending.length = pend; env.timers.queue = queued; env.timers.now = clock; env.stateDirty = dirty;
   if (slots) { env.hookSlots.length = 0; env.hookSlots.push(...slots); } // the same array: the setters hold it
+  if (indexed.size) {
+    const used = [...indexed].filter(key => rec.trace?.some(t =>
+      (t.op === 'get' || t.op === 'call') && (t.path?.startsWith(key + '.') || t.path?.startsWith(key + '['))));
+    if (used.length) Object.defineProperty(rec, 'indexedArguments', { value: used });
+  }
   return rec;
 }
 // a step of the re-render machine (runSequences): every function the tree holds and lane B does not fire as an
@@ -2392,6 +2497,7 @@ const notKept = (bucket) => { const n = lateKeep[bucket]; lateKeep[bucket] = 0; 
 // drained before the timed load. The record names what it paid (bound.coldLoad: ms, files compiled).
 // LEAN_BREAK=cold-load skips it: input 0 pays the compile inside its bound again.
 const coldLoads = new Map();
+const coldDefinitions = new WeakMap();
 const coldLoadSets = new Map(); // (lane m-merge-lean) the side's first load: every module it loaded, with the own import it came through
 const coldKey = (side) => `${side.file}\u0000${probes ? 'probes' : ''}`;
 export const coldLoadOf = (side) => coldLoads.get(coldKey(side)) ?? null;
@@ -2402,9 +2508,9 @@ async function warmCompile(side, root, who = null) {
   const t0 = Date.now(), before = siteCompiles.size;
   const env = new Environment(0); env.wholeLoad = true; // (design/load-trace-guard.md) the module unit's load: past the run's count, so the whole graph compiles here
   const box = sandbox(env, root);
-  if (!broken('load-difference')) env.loadSet = { own: path.resolve(side.file), map: new Map(), via: null }; // (lane m-merge-lean) what this first load loads (sandbox req)
-  try { box.load(side.file); } catch { /* the timed load reports what the module does; the warm load only compiles */ }
-  if (env.loadSet) { coldLoadSets.set(key, env.loadSet.map); env.loadSet = null; }
+  if (!broken('load-difference')) env.loadSet = { own: path.resolve(side.file), map: new Map(), via: null, definitions: broken('bound-definition') ? null : new Map() }; // (lane m-merge-lean) what this first load loads (sandbox req)
+  try { box.load(side.file); } catch { if (env.loadSet) env.loadSet.definitions = null; /* the timed load reports the failure */ }
+  if (env.loadSet) { if (env.loadSet.definitions && !env.loadThrew) coldDefinitions.set(env.loadSet.map, env.loadSet.definitions); coldLoadSets.set(key, env.loadSet.map); env.loadSet = null; }
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
   if (who && !broken('realm-phase-guards')) realmGuard(who, 'warm compile', 'warm compile', true); // (the phase guards) the compile's load leaves the realm as it found it
@@ -3153,7 +3259,7 @@ export async function runPair(opts) {
   { const tg = testGraphNow(); if (tg) opts = { ...opts, testGraph: tg }; } // (lane m-merge-lean) the tests' graph this process's pair runs handed back
   const { unitSeconds, inProcess, timing = null, ...rest } = opts;
   const run = new Promise((resolve) => {
-    let last = null, done = false;
+    let last = null, lastCostFrame = null, done = false;
     const box = workerSandbox(opts);
     const child = fork(workerFile, [], { execArgv: [...workerFlagsFrom(box.flags), ...closedFlags(), '--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], env: workerEnv(), stdio: ['ignore', 'inherit', broken('worker-last-words') ? 'inherit' : 'pipe', 'ipc'], serialization: 'json' });
     // (lane m-tail-proof, design/worker-last-words.md) the worker's stderr passes through to ours as before, and its last
@@ -3196,6 +3302,10 @@ export async function runPair(opts) {
         return;
       }
       const ask = ({ verdict: 'ASK', kind: 'spin-bound', unit: opts.unit, reason: `spin-bound: lane B passed its ${why} bound of ${seconds} s per unit (--unit-seconds${contention > 1 ? `, stretched ${contention.toFixed(2)} times by the measured CPU slowdown of a shared core` : ''}${timedOut ? `, plus ${timedOut} call(s) at their own ${callMs} ms bound` : ''}${readingSeconds() >= 0.5 ? `, plus ${Math.round(readingSeconds())} s of lean's own reading of the project's types` : ''}) after ${Math.round((Date.now() - started) / 1000)} s of wall time and ${Math.round(cpuSeen)} s of CPU time; the worker was killed at ${crumbOf(last)}`, bound: { unitSeconds: seconds, cpuSeconds: Math.round(cpuSeen), wallSeconds: Math.round((Date.now() - started) / 1000), killedAt: last, n: opts.n ?? 200, seed: opts.seed ?? 1, ms: opts.ms ?? 2000 } }); if (!broken('clock-cuts') && !broken('clock-cuts-all')) ask.bound.clockCuts = { killed: { bound: why, phase: last?.phase ?? null, input: last?.input ?? null, side: last?.side ?? null } }; // (m-hard-ask, design/clock-cuts.md) the kill at the unit's bound, the clock that ended the run
+      if (why === 'CPU-time' && ask.bound.clockCuts && !broken('cpu-cut-inputs')) {
+        if (lastCostFrame) ask.bound.clockCuts.killed.detail = cutDetail(lastCostFrame, cpuSeen);
+        else if (!last) ask.bound.clockCuts.killed.detail = { phase: 'worker startup', completedInputs: 0, current: null, costliestCompleted: null };
+      }
       if (held && held.drawsOnly && !broken('phase-keeps')) { const cut = { phase: last?.phase ?? null, input: last?.input ?? null, bound: why, unitSeconds: seconds, cpuSeconds: Math.round(cpuSeen), wallSeconds: Math.round((Date.now() - started) / 1000), words: ask.reason }; end({ ...held, reason: `draws only: the later phase ${cut.phase ?? 'past the draws'} did not finish (lane B's ${why} bound of ${seconds} s per unit, after ${cut.cpuSeconds} s of CPU time)${held.reason ? `; ${held.reason}` : ''}`, bound: { ...(held.bound ?? {}), laterPhaseCut: cut, ...(ask.bound.clockCuts ? { clockCuts: { ...(broken('same-keys') ? {} : held.bound?.clockCuts ?? {}), ...ask.bound.clockCuts } } : {}) } }); return; } if (held && held.partial && !broken('draws-cut')) { const floor = comparedFloorOf(held.drawn), cut = { completed: held.completed, drawn: held.drawn, floor, phase: last?.phase ?? null, input: last?.input ?? null, bound: why }; if (cut.completed >= floor && !broken('draws-cut-verdict')) { end({ verdict: 'PASS-bounded', unit: opts.unit, reason: `compared on ${cut.completed} of ${cut.drawn} inputs; the rest cut by lane B's ${why} bound of ${seconds} s per unit (at ${crumbOf(last)})`, bound: { ...ask.bound, ...(held.clockCuts && !broken('same-keys') ? { clockCuts: { ...held.clockCuts, ...(ask.bound.clockCuts ?? {}) } } : {}), drawsCut: cut, held: { drawsCut: true } } }); return; } end({ ...ask, reason: `${ask.reason}; ${cut.completed} of ${cut.drawn} inputs completed on both sides before the cut, none differing${broken('draws-cut-verdict') ? '' : ` (under the floor of ${floor})`}`, bound: { ...ask.bound, drawsCut: cut } }); return; } if (held && !held.drawsOnly && !held.partial && !broken('held-witness')) { end({ ...held, bound: { ...(held.bound ?? {}), stoppedPastWitness: ask.reason } }); return; } end(ask);
     };
     const wallGuard = () => setTimeout(() => killAt(psUnavailable ? 'wall-clock' : `far wall-clock guard (${FAR_GUARD} times the CPU-time)`), Math.max(0, allowance() * 1000 * (psUnavailable ? 1 : FAR_GUARD) - (Date.now() - started)));
@@ -3209,6 +3319,7 @@ export async function runPair(opts) {
       // (m-hard-ask, tests/phase-keeps.mjs) the test's injected stop: the worker is ended as lane B's bound ends it (killAt),
       // at the first crumb of a named phase (stop-at:<phase>) or once a later phase saw the two sides differ
       // (stop-after-difference), so the phase of the kill is a fact of the run, never a number of seconds that fit
+      if (m?.cpuInput) lastCostFrame = m.cpuInput;
       if (m && m.crumb && testStop && ((testStop === 'stop-after-difference' && m.crumb.seen) || testStop === `stop-at:${m.crumb.phase}` || testStop === `stop-at:${m.crumb.phase}@${m.crumb.input}`)) { last = m.crumb; killAt(`test stop (LEAN_PHASE_KEEPS_TEST=${testStop})`); return; }
       if (m && m.crumb) { last = m.crumb; const c = Number(m.crumb.contention) || 1, r = Number(m.crumb.reading) || 0; if (m.crumb.timedOut > timedOut || c !== contention || r > reading) { timedOut = Math.max(timedOut, m.crumb.timedOut || 0); contention = c; reading = Math.max(reading, r); const w = cpuWatched.get(child.pid); if (w) w.bound = allowance(); clearTimeout(timer); timer = wallGuard(); } return; }
       if (!m || !Object.hasOwn(m, 'result')) return;
@@ -3247,7 +3358,9 @@ export function realmResult(r) {
   return hr.ask && !keep ? { ...r, verdict: 'ASK', kind: 'host-realm-changed', reason: hr.words, hostRealm: hr.key, bound } : { ...r, hostRealm: hr.key, bound };
 }
 export const realmRefused = (opts) => { const pre = realmStart(); return pre ? { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: `host realm changed before this unit: ${pre} change(s) an earlier unit of this process made to builtins of lean's own realm; no unit runs in a changed realm`, bound: { hostRealm: { changes: [], total: pre, verdict: 'ASK: the realm was changed before the unit' } } } : null; };
-export async function runPairInProcess(opts) { { const refused = realmRefused(opts); if (refused) return refused; } runsInFlight++; let r = null; traceStart(); phaseReset(); crumb.hunkCost = null; const own0 = process.cpuUsage(); try { r = realmResult(await runPairConfigs(opts)); { const u = process.cpuUsage(own0); crumb.ownCpuSeconds = Math.round((u.user + u.system) / 1e4) / 100; tellCrumb(); } /* (design/unit-bound.md) the last snapshot of the worker's CPU per step, told on a crumb: never in the record */ /* (design/unit-bound.md) the worker's CPU per step */ if (r && typeof r === 'object' && !RUN_SETTINGS.hostRealmClosed && settingsOn()) { r.hostRealmOpen = true; if (r.bound && typeof r.bound === 'object') r.bound.hostRealmOpen = true; } return r; } /* (m-hard-ask, design/run-settings.md) a unit run where the host realm is open says so */ catch (e) { const hr = realmEnd(); if (hr && hr.ask) return (r = { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: hr.words + "; lean's own code then failed: " + String(e && e.message || e).slice(0, 160), hostRealm: hr.key, bound: { hostRealm: hr.key } }); throw e; } /* (m-hard-ask, design/realm-guard.md) a run that broke lean's own code after its realm was changed says so */ finally { runsInFlight--; unitsRan++; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
+export async function runPairInProcess(opts) { { const refused = realmRefused(opts); if (refused) return refused; } runsInFlight++; let r = null; traceStart(); phaseReset();
+  cutInputs = costListener && !broken('cpu-cut-inputs') ? { phase: 'input preparation', env: null, current: null, completedInputs: 0, costliestCompleted: null } : null;
+  crumb.hunkCost = null; const own0 = process.cpuUsage(); try { r = realmResult(await runPairConfigs(opts)); { const u = process.cpuUsage(own0); crumb.ownCpuSeconds = Math.round((u.user + u.system) / 1e4) / 100; tellCrumb(); } /* (design/unit-bound.md) the last snapshot of the worker's CPU per step, told on a crumb: never in the record */ /* (design/unit-bound.md) the worker's CPU per step */ if (r && typeof r === 'object' && !RUN_SETTINGS.hostRealmClosed && settingsOn()) { r.hostRealmOpen = true; if (r.bound && typeof r.bound === 'object') r.bound.hostRealmOpen = true; } return r; } /* (m-hard-ask, design/run-settings.md) a unit run where the host realm is open says so */ catch (e) { const hr = realmEnd(); if (hr && hr.ask) return (r = { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: hr.words + "; lean's own code then failed: " + String(e && e.message || e).slice(0, 160), hostRealm: hr.key, bound: { hostRealm: hr.key } }); throw e; } /* (m-hard-ask, design/realm-guard.md) a run that broke lean's own code after its realm was changed says so */ finally { runsInFlight--; unitsRan++; traceEnd(opts.unit, r?.verdict ?? null); } } // a unit run in flight: the late hooks record what escapes it
 // (lane m-envload, the lead's word of 24 Nov, design/env-draw.md) after the first assignment under which every load ends, lean ALSO
 // loads under every other value the code compares the variable with (each tied literal, an alternative of a plain pattern, the
 // bound a number is tested against and the value past it) within ENV_DRAW_CANDIDATES configurations, and runs the unit's inputs
@@ -3476,6 +3589,7 @@ async function observeModule(side, i, seed, ms, root, vary = false, who = null) 
   // (lane hs-new-code, design/hs-new-code.md) the load keeps a top-level throw of the unit's own module on the environment
   // (env.loadThrew, lane w9ep keepThrow) and returns the bindings it reached: the evaluation's outcome is that throw.
   // LEAN_BREAK=hs-module-throw: the kept throw unread, every such evaluation 'evaluated'
+  if (cutInputs?.current) { noteCutSide(env, null, who); costListener(costFrame()); }
   try { exportsObj = guardedCall(env, () => box.load(side.file), ms); outcome = env.loadThrew && !broken('hs-module-throw') ? { threw: render(env.loadThrew.error) } : { returned: 'evaluated' }; }
   catch (e) {
     if (e instanceof CallTimeout || isTimeout(e)) { callTimedOut(); return describeTimeout({ harness: 'timeout' }, env, e); }
@@ -3771,6 +3885,7 @@ async function runModuleUnitDrawn(opts) {
         collectCallNames(moduleThrows[name].calls, o);
         if (Object.hasOwn(o.outcome ?? {}, 'threw')) { moduleThrows[name].count++; moduleThrows[name].first ??= throwClass(o.outcome.threw); }
       }
+      completeCutInput();
       completedModule++; for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x);
       if (!broken('module-statement-count')) { // (design/module-statement-count.md) the compared loads that completed each statement (a nested one by its mark)
         for (const [side, o] of [['parent', oP], ['candidate', oC]]) { for (const k of passedOf(o)) loads[side].set(k, (loads[side].get(k) ?? 0) + 1); for (const L of o.nests ?? []) loads[side].set('n' + L, (loads[side].get('n' + L) ?? 0) + 1); }
@@ -3832,7 +3947,10 @@ async function runModuleUnitDrawn(opts) {
   // name now bound to another function reads the same here. Else the module unit asks and names the units that use it.
   // LEAN_BREAK=import-bind: PASS-bounded as before
   if (!broken('import-bind')) {
-    let rb; try { rb = rebindings(parent, candidate, roots); } catch (e) { rb = [{ error: String(e?.message ?? e).slice(0, 160) }]; }
+    let rb; try { rb = rebindings(parent, candidate, roots, Object.fromEntries(Object.entries(sides).map(([key, side]) =>
+      [key, coldDefinitions.get(coldLoadSets.get(coldKey(side)))]))); } catch (e) { rb = [{ error: String(e?.message ?? e).slice(0, 160) }]; }
+    const shown = rb.filter(x => x.definitionCompared);
+    if (shown.length) bound.equalBindings = shown.map(x => ({ name: x.name, parent: x.parent, candidate: x.candidate, why: x.why }));
     const open = rb.filter((x) => !x.same);
     if (open.length) { const x = open[0]; bound.rebound = open; return { verdict: 'ASK', unit, reason: x.error ? `module unit: its changed imports could not be read (${x.error}); what they bind is not compared` : x.why === 'a local declaration rewritten' ? `module unit: the declaration at line ${x.line} rewrites ${x.name} (the parent: ${x.parent}; now: ${x.candidate}); what it binds is not compared; the units that use it: ${x.users.join(', ') || 'none named'}` : `module unit: the import at line ${x.line} binds ${x.name} to ${x.candidate} where the parent bound ${x.parent} (${x.why}); what it binds is not compared; the units that use it: ${x.users.join(', ') || 'none named'}${open.length > 1 ? `; ${open.length - 1} more name(s): ${open.slice(1, 6).map((y) => y.name).join(', ')}` : ''}`, bound }; }
   }
@@ -4295,7 +4413,7 @@ async function runPairOnce(opts) {
       const env = new Environment(seed * 7919 + (j >= 0 ? j : n + seedOf(i)));
       env.shapes = spec;
       if (envPlan.draws) env.envDraws = envPlan.draws; // (lane m-envload)
-      if (opts.replay?.vary) { env.replaySalt = 0x2d1f5a5a; env.replayRng = makeRng(((seed * 7919 + (j >= 0 ? j : n)) ^ 0x2d1f5a5a) >>> 0); } // (design/witness-replay.md) the clock and Math.random moved, the replay's own
+      if (opts.replay?.vary && (!opts.replay.history || i === opts.replay.input)) { env.replaySalt = 0x2d1f5a5a; env.replayRng = makeRng(((seed * 7919 + (j >= 0 ? j : n)) ^ 0x2d1f5a5a) >>> 0); } // (design/witness-replay.md) the clock and Math.random moved, the replay's own
       // (lane hs-pair-typed-drives) a function the unit hands out in what it returns is driven on arguments drawn by its
       // declared parameter types, as the candidate-only path drives it (new-unit.mjs handedDraws; run.mjs driveOne): the
       // same types on both sides, so the same drawn values. Untyped, a drive drew a fake or a pool value per argument: a
@@ -4403,9 +4521,17 @@ async function runPairOnce(opts) {
   // sides draw their own copies from one seed, so their drawn renderings are equal; one that differs is named beside it
   const quietInfo = () => ({ faults: true, handles: quietHandles }); // (lane m-loadfail, design/quiet-pass.md) a witness found in the quiet pass says it: every replay mounts the same quiet world
   const drawnOf = (sides) => (measuring() && witnessLine({ parentFile: parent, unit, input: crumb.input }), { ...(quiet && !broken('quiet-pass') ? { quiet: quietInfo() } : {}), ...(sides.parent.parentDrawn ? { parentArgs: sides.parent.parentDrawn } : {}), record: ((r) => (quiet && !broken('quiet-pass') ? { ...r, quiet: quietInfo() } : r))(witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: crumb.input, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } })), args: sides.parent.drawn, ...(JSON.stringify(sides.parent.drawn) !== JSON.stringify(sides.candidate.drawn) ? { drawnCandidate: sides.candidate.drawn } : {}), ...(sides.parent.observed ? { observed: sides.parent.observed } : {}) }); // (lane w9cz) a witness on an observed input names the test that made the call
-  const observeSide = async (sides, name) => { crumb.side = name; tellCrumb(); captureActive(sides[name].env, true); try { // (m-hard-ask, design/realm-guard.md) the guard after each side's input: in the finally below
+  const observeSide = async (sides, name) => { crumb.side = name; noteCutSide(sides[name].env, sides[name].args, name); tellCrumb(); captureActive(sides[name].env, true); try { // (m-hard-ask, design/realm-guard.md) the guard after each side's input: in the finally below
     const inj = crumb.phase === 'lane B' ? injectedCut(name, crumb.input) : null; if (inj) return inj; realmGive(sides[name].realmHeld); sides[name].realmHeld = null; return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); realmGuard(name, `input ${crumb.input}`, crumb.input, true); } }; // the side being observed joins the breadcrumb
-  const observeBoth = (sides, record) => (record ? recording(records, async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')]) : (async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')])());
+  const observePair = (sides, record) => (record ? recording(records, async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')]) : (async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')])());
+  const observeBoth = (sides, record) => {
+    const pair = observePair(sides, record);
+    if (!cutInputs?.current || !['search', 'world'].includes(crumb.phase)) return pair;
+    return pair.then(observations => {
+      if (observations.every(o => !o.harness && !o.impure)) completeCutInput();
+      return observations;
+    });
+  };
   // (design/witness-replay.md) one recorded drawn input on both versions, once: no draw, no search, no record
   if (opts.replay && Array.isArray(opts.replay.program)) { // (design/witness-replay.md) one recorded program, both versions, once
     let pr; try { const { runPrograms } = await import("./programs.mjs"); pr = await runPrograms({ files: { parent, candidate }, roots, spec, seed, ms, project, recordHead: opts.recordHead, rt: { sandbox, observe, guardedCall, firstDifference, realmGuard, realmGive }, replay: { program: opts.replay.program, vary: !!opts.replay.vary } }); } catch (e) { return { verdict: 'REPLAY', unit, replay: { harness: `the program's replay threw: ${String(e?.message ?? e).slice(0, 200)}` } }; }
@@ -4417,7 +4543,7 @@ async function runPairOnce(opts) {
     observedSides(rw); // its sides, as every witness's where gets them
     return { verdict: 'REPLAY', unit, replay: { args, parent: x.parent, candidate: x.candidate, harness: null, differences: fieldDifferences(x.parent, x.candidate), ...(opts.replay.field ? { atField: rw.where } : {}) } };
   }
-  if (opts.replay && (Number.isInteger(opts.replay.input) || opts.replay.recipe)) {
+  const replayInput = async () => {
     const rr = opts.replay.recipe ?? null, i = rr ? rr.from : opts.replay.input; harnessAsk = null;
     if (opts.replay.quiet && !broken('quiet-pass')) { quiet = true; quietHandles = !!opts.replay.quiet.handles; } // (lane m-loadfail) a witness of the quiet pass is replayed in the quiet world
     const sides = rr ? await mountSides(i, rr, opts.replay.world ?? null) : await mountSides(i);
@@ -4429,6 +4555,11 @@ async function runPairOnce(opts) {
       const never = places.filter((q) => !ap.has(q) && !ac.has(q));
       if (never.length) return { verdict: 'REPLAY', unit, replay: { input: i, harness: `the recipe's world change at ${never[0]} was never asked on this replay: the recipe no longer applies` } }; }
     return { verdict: 'REPLAY', unit, replay: { input: i, args: sides.parent.drawn, parent: oP, candidate: oC, harness: harnessAsk ? String(harnessAsk).slice(0, 300) : (oP.harness || oC.harness ? `${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}` : null), differences: fieldDifferences(oP, oC), ...(opts.replay.field ? { atField: (() => { const rw = { parent: oP, candidate: oC, where: firstDifference(oP, oC, opts.replay.field) }; if (rw.where) observedSides(rw); return rw.where; })() } : {}) /* the difference at that field with its sides, as every witness gets them (observedSides) */ } };
+  };
+  if (opts.replay && !opts.replay.history && (Number.isInteger(opts.replay.input) || opts.replay.recipe)) return replayInput();
+  if (opts.replay?.history && (k || !Number.isSafeInteger(opts.replay.input) || opts.replay.input <= 0 ||
+      opts.replay.input >= n || opts.replay.recipe || opts.replay.quiet)) {
+    return { verdict: 'REPLAY', unit, replay: { harness: 'the original ordinary draw order is unavailable' } };
   }
   // retained state: for a class unit, programs of method calls on one constructed instance per side run first (programs.mjs); a divergence in a program that calls this unit is its WITNESS, one elsewhere rides in the certificate for the unit it names
   let programRun = null;
@@ -4441,7 +4572,18 @@ async function runPairOnce(opts) {
   // one input on both sides (a draw, a call template, an observed call): null to go on, STOP to end the draws, or the
   // verdict (a render-impure REFUSE) (lane hs-inputs-additive: the draws' body, shared with the late phase)
   const STOP = Symbol('stop');
-  const runInput = async (i) => {
+  const runInput = i => {
+    const comparison = compareInput(i);
+    if (!cutInputs) return comparison;
+    return comparison.finally(() => {
+      if (cutInputs.current && crumb.phase === 'lane B') {
+        cutInputs.current = null;
+        cutInputs.env = null;
+        costListener(costFrame());
+      }
+    });
+  };
+  const compareInput = async (i) => {
     const d0 = boundNow();
     step('lane B', i); let sides = await mountSides(i);
     if (sides?.dropped) { harnessAsk = null; return null; } // (design/one-argument.md) dropped on both sides, counted in bound.sameArgument
@@ -4482,6 +4624,7 @@ async function runPairOnce(opts) {
     // hook's reconnect effect, ASK at once became 120 s spin-bound). LEAN_BREAK=budget-input: the first such input ends the unit
     if (BUDGET_STOP.test(oP.harness ?? '') && BUDGET_STOP.test(oC.harness ?? '') && states.length > 0 && !broken('budget-input')) { skipped.push(i); budgetSkipped.push(i); budgetStops.push(((sp, sc) => (sp === sc || broken('budget-stop-pair') ? sp : `${sp} / ${sc}`))(budgetStopOf(oP.harness) ?? 'environment operations', budgetStopOf(oC.harness) ?? 'environment operations')); return null; } // (m-hard-ask, the lead's repair (a) of 23 Nov) two sides at two different stops: byStop names the pair, parent's / candidate's. LEAN_BREAK=budget-stop-pair: the parent's stop only
     if (oP.harness || oC.harness) { harnessAsk = `input ${i}: ${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}`; return STOP; }
+    completeCutInput();
     states.push({ input: i, args: sides.parent.drawn, ...(sides.parent.observed ? { observed: sides.parent.observed } : {}), ...(sides.parent.sawJsx && oP.outcome && Object.hasOwn(oP.outcome, 'returned') ? { tree: oP.outcome.returned } : {}) }); // the state reached on input i, as both sides started it
     { const b = bridgeCounts(sides.parent.env); b.calls.forEach((x) => bridgeSeen.calls.add(x)); b.callbacks.forEach((x) => bridgeSeen.callbacks.add(x)); }
     const stopped = atGuard(oP, sides.parent) && atGuard(oC, sides.candidate);
@@ -4541,6 +4684,14 @@ async function runPairOnce(opts) {
     // one input (its stringify, its record: not the unit's outcome, which the observation catches) ends that input, not the
     // unit: the input proves nothing, as a timed-out one, and the others still decide. A harness stop (a budget, a timeout)
     // stands as before; every input escaping ends the unit as before. LEAN_BREAK=escaped-input: the first escape ends the unit
+    if (opts.replay?.history) {
+      if (boundNow() - unitStart >= unitMsAll) return { verdict: 'REPLAY', unit, replay: { harness: `earlier draws reached the unit processor bound of ${unitMsAll / 1000} seconds before draw ${i}` } };
+      if (i === opts.replay.input) {
+        const result = await replayInput();
+        result.replay.historyDraws = i;
+        return result;
+      }
+    }
     let r; try { r = await runInput(i); } catch (e) { if (extra.past || harnessStop(e) || broken('escaped-input')) throw e; escaped.push({ input: i, phase: crumb.phase, error: String(e && e.message).slice(0, 160) }); if (escaped.length >= n + k) throw e; continue; }
     if (r === STOP) break; if (r) return r;
     // (lane m-hard-survivors-lean-time, design/draws-cut.md) the inputs both sides completed so far, none differing: handed
@@ -4558,6 +4709,7 @@ async function runPairOnce(opts) {
       else return heldAskOf(d, 'the witness control', d.controlWhy);
     } // never a count over a difference
   } } catch (e) { if (!extra.past) throw e; extra.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; }
+  if (opts.replay?.history) return { verdict: 'REPLAY', unit, replay: { harness: harnessAsk ?? extra.error ?? 'the earlier draws stopped inside the unit time share before the witness input' } };
   if (pass === 1) { const st = opts.runEndsStore, q = st.quiet ?? { compared: 0 }, on = runEndsOf(st); st.quietPass = { ran: q.compared, of: n + k, removed: quietHandles ? ['seeded faults', 'varied answers (the plain answer of the world, a handle)'] : ['seeded faults'], why: `every drawn run (${st.compared} of ${st.compared}) had ended at a seeded fault of the world, or at an answer the fault path made, before the first changed statement: the drawn inputs ran again with the seeded faults off`, completing: drawHits.slice(quietFrom).filter((x) => sPlan.statements.some((t) => x.hits.has(t))).length, faultsOn: { inputs: st.compared, byCause: on.byCause }, share: QUIET_SHARE, ...(st.quietCut !== undefined ? { cutAtInput: st.quietCut } : {}) }; }
   }
   // the branch-guided input search (search.mjs, design/w3c-search-inputs.md): the draws agreed and reached the body; a

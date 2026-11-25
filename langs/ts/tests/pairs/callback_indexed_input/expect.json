@@ -1,0 +1,17 @@
+{
+  "candidateOnly": [
+    {
+      "file": "candidate.ts",
+      "unit": "prepare",
+      "verdict": "NEW",
+      "records": [
+        {
+          "kind": "new:proposed-test",
+          "callbackResult": {
+            "confirmed": true
+          }
+        }
+      ]
+    }
+  ]
+}

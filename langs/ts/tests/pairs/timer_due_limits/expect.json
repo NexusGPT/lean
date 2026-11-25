@@ -1,0 +1,9 @@
+{
+  "laneBOnly": true,
+  "scope": [],
+  "equal": {},
+  "b": {
+    "elapsed": "PASS-bounded",
+    "tooMany": "ASK"
+  }
+}

@@ -1,0 +1,7 @@
+# Indexed arguments of a returned function
+
+The new-unit writer observes the function actually returned by the unit. A typed argument to that function can contain an opaque object in an array or tuple. Before each drive, the recorder checks the object's reference against the draw cache through own data properties. It retains the reference's handle when the drive actually requested a member of that object. The existing writer then uses the observed member behavior and the existing argument and receiver route to invoke the returned function.
+
+The confirmation step matches the driven body's file and source offsets to a mutation in that nested function. It requires the final proposed text to pass its selected original cases and a case that drove the body to fail against a plant inside it. Every indexed body used by the proposal needs that evidence. A constant answer supplied outside the driven body can satisfy a result assertion while a change to the real computation survives. In that event the writer returns the refusal “no confirmed change inside the driven closure body”. Missing frame or mutation evidence has the same outcome.
+
+The switch is LEAN_CALLBACK_RESULT=off. The independent break word is callback-result. The cache key includes the switch. The fixtures callback_indexed_input and callback_unobserved_body cover the observed indexed argument and the replacement answer. The field callbackResult on a written proposal reports its confirmed sites. The existing mutation record and written test continue to supply the evidence used by the checker.
