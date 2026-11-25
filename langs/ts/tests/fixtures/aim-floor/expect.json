@@ -1,0 +1,16 @@
+{
+  "pr": {
+    "rows": [
+      {
+        "file": "index.ts",
+        "unit": "equal",
+        "verdict": "PASS-bounded"
+      },
+      {
+        "file": "index.ts",
+        "unit": "different",
+        "verdict": "WITNESS"
+      }
+    ]
+  }
+}
