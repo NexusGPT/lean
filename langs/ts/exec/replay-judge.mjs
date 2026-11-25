@@ -181,6 +181,9 @@ export async function judgeWitness({ unit, w, once, historyPlan, checkpoint, all
   if (text(x.parent) === text(x.candidate)) {
     const original = await rejected(out('does not repeat', 'the recorded input gives the two versions equal results'), 'ordinary-equal');
     const fault = allowHistory && w.input !== 0 && !broken('replay-draw-history') && earlierFault(x, w, full, wh);
+    if (rd?.worldChoices && x.unmatched?.parent === 0 && x.unmatched?.candidate === 0) {
+      original.worldProof = {proof:'mounted',unmatched:x.unmatched};
+    }
     return fault ? replayHistory({ unit, w, once, plan: historyPlan, fault, direct: x, original, checkpoint }) : original;
   }
   // the record not given again (both full results, or a row's difference at its field): its old answer, word for word
@@ -282,8 +285,10 @@ export async function judgeKept({unit, w, kept = [w], historyPlan, judge, checkp
         continue;
       }
     }
-    if (ordinaryEqual(r)) {
-      retired.push({...attempt,ordinary:r.nonrepeat.ordinary});
+    const proof = r.historyReplay?.status === 'compared' && r.historyReplay.attempted
+      ? {proof:'history',unmatched:{parent:0,candidate:0}} : r.worldProof;
+    if (ordinaryEqual(r) && proof) {
+      retired.push({...attempt,...proof,ordinary:r.nonrepeat.ordinary});
       inputs.add(text([evidence.input,evidence.quiet ?? evidence.record?.quiet]));
     } else if (r.result === 'repeats') {
       const why = retiredWords(inputs.size) + '; retained witness ' + index + ' repeats: ' + r.why;

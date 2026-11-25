@@ -3153,7 +3153,7 @@ export function absentOutsideReads() {
 // (design/witness-replay.md) a search or world witness's recipe as data: the change objects and the world's answers,
 // kept when every value is plain data and the whole is at most RECIPE_BYTES (the stored text of the 447's search
 // witnesses: median 109 bytes, the largest 4,059); else the reason it is not kept
-import {WorldChoices, keptChoices, mergeChoices, mountedChoices, RECIPE_BYTES} from './world-choices.mjs';
+import {WorldChoices, unmatchedChoices, keptChoices, mergeChoices, mountedChoices, RECIPE_BYTES} from './world-choices.mjs';
 import {recipeSelector} from './replay-recipe.mjs';
 export {RECIPE_BYTES};
 export function recipeDataOf(recipe, world) {
@@ -3846,12 +3846,13 @@ async function runModuleUnitDrawn(opts) {
   if (opts.replay && Number.isInteger(opts.replay.input)) {
     const i = opts.replay.input, vary = !!opts.replay.vary;
     const plan = opts.replay.worldChoices && !broken('witness-world-choices') ? mountedChoices(opts.replay.worldChoices) : null;
-    const oP = await observeModule(sides.parent, i, seed, ms, roots.parent, vary, null, plan && new WorldChoices(plan));
-    const oC = await observeModule(sides.candidate, i, seed, ms, roots.candidate, vary, null, plan && new WorldChoices(plan));
+    const parentChoices=plan && new WorldChoices(plan), candidateChoices=plan && new WorldChoices(plan);
+    const oP = await observeModule(sides.parent, i, seed, ms, roots.parent, vary, null, parentChoices);
+    const oC = await observeModule(sides.candidate, i, seed, ms, roots.candidate, vary, null, candidateChoices);
     if (oP.harness || oC.harness) return { verdict: 'REPLAY', unit, replay: { input: i, harness: `${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}` } };
     const cP = comparable(oP, oC), cC = comparable(oC, oP), same = JSON.stringify(cP) === JSON.stringify(cC);
     const rw = { parent: cP, candidate: cC, where: same ? null : moduleDifference(sides, oP, oC, cP, cC) }; if (rw.where) observedSides(rw);
-    return { verdict: 'REPLAY', unit, replay: { input: i, args: [], parent: cP, candidate: cC, harness: null, differences: rw.where ? [rw.where] : [], ...(opts.replay.field ? { atField: rw.where && rw.where.field === opts.replay.field ? rw.where : null } : {}) } };
+    return { verdict: 'REPLAY', unit, replay: { input: i, ...unmatchedChoices(parentChoices,candidateChoices), args: [], parent: cP, candidate: cC, harness: null, differences: rw.where ? [rw.where] : [], ...(opts.replay.field ? { atField: rw.where && rw.where.field === opts.replay.field ? rw.where : null } : {}) } };
   }
   const diffs = [], skipped = [], extra = extraDraws(opts); let stopped = null;
   const modArg = { drawn: 0, compared: 0, dropped: 0, byCause: {}, drawnApart: 0 }; if (!broken('one-argument')) bound.sameArgument = modArg; // (design/one-argument.md) the row key
@@ -4538,7 +4539,7 @@ async function runPairOnce(opts) {
     const x = pr?.replayed; if (!x) return { verdict: 'REPLAY', unit, replay: { harness: 'the unit runs no program (no class, or no method on both sides)' } };
     if (x.harness) return { verdict: 'REPLAY', unit, replay: { harness: String(x.harness).slice(0, 300) } };
     const args = (x.steps ?? []).map((c) => c.args);
-    if (x.agreed) return { verdict: 'REPLAY', unit, replay: { args, parent: { agreed: true }, candidate: { agreed: true }, harness: null, differences: [] } };
+    if (x.agreed) return { verdict: 'REPLAY', unit, replay: { ...pr.choices, args, parent: { agreed: true }, candidate: { agreed: true }, harness: null, differences: [] } };
     const rw = { parent: x.parent, candidate: x.candidate, where: { ...(x.where ?? {}), command: x.diverged, method: x.steps?.[x.diverged]?.method } };
     observedSides(rw); // its sides, as every witness's where gets them
     return { verdict: 'REPLAY', unit, replay: { args, parent: x.parent, candidate: x.candidate, harness: null, differences: fieldDifferences(x.parent, x.candidate), ...(opts.replay.field ? { atField: rw.where } : {}) } };
@@ -4554,7 +4555,7 @@ async function runPairOnce(opts) {
       const places = [...(rr.changes ?? []).filter((c) => (c.op === 'world' || c.op === 'world-kind') && Array.isArray(c.at)).map((c) => String(c.at[1])), ...((opts.replay.world ?? []).map((x) => String(x[0])))];
       const never = places.filter((q) => !ap.has(q) && !ac.has(q));
       if (never.length) return { verdict: 'REPLAY', unit, replay: { input: i, harness: `the recipe's world change at ${never[0]} was never asked on this replay: the recipe no longer applies` } }; }
-    return { verdict: 'REPLAY', unit, replay: { input: i, args: sides.parent.drawn, parent: oP, candidate: oC, harness: harnessAsk ? String(harnessAsk).slice(0, 300) : (oP.harness || oC.harness ? `${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}` : null), differences: fieldDifferences(oP, oC), ...(opts.replay.field ? { atField: (() => { const rw = { parent: oP, candidate: oC, where: firstDifference(oP, oC, opts.replay.field, opts.replay.orderAt) }; if (rw.where) observedSides(rw); return rw.where; })() } : {}) /* the difference at that field with its sides, as every witness gets them (observedSides) */ } };
+    return { verdict: 'REPLAY', unit, replay: { input: i, ...unmatchedChoices(sides.parent.env.choices,sides.candidate.env.choices), ...(opts.replay.captureChoices ? keptChoices(sides) : {}), args: sides.parent.drawn, parent: oP, candidate: oC, harness: harnessAsk ? String(harnessAsk).slice(0, 300) : (oP.harness || oC.harness ? `${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}` : null), differences: fieldDifferences(oP, oC), ...(opts.replay.field ? { atField: (() => { const rw = { parent: oP, candidate: oC, where: firstDifference(oP, oC, opts.replay.field, opts.replay.orderAt) }; if (rw.where) observedSides(rw); return rw.where; })() } : {}) /* the difference at that field with its sides, as every witness gets them (observedSides) */ } };
   };
   if (opts.replay && !opts.replay.history && (Number.isInteger(opts.replay.input) || opts.replay.recipe)) return replayInput();
   if (opts.replay?.history && (k || !Number.isSafeInteger(opts.replay.input) || opts.replay.input <= 0 ||

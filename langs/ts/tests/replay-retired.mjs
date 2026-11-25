@@ -3,9 +3,9 @@ import { witnessOf, judgeWitness } from '../exec/replay-judge.mjs';
 import * as review from '../exec/replay-judge.mjs';
 assert.equal(typeof review.judgeKept, 'function', 'exact replay must try the kept witnesses after the first failed draw');
 const val = n => ({outcome:{returned:n}});
-const pair = (p,c,w) => ({verdict:'REPLAY',replay:{args:w.args,parent:val(p),candidate:val(c),
+const pair = (p,c,w) => ({verdict:'REPLAY',replay:{unmatched:{parent:0,candidate:0},args:w.args,parent:val(p),candidate:val(c),
   differences: p === c ? [] : [{field:'outcome'}]}});
-const w = (i,a,b) => ({input:i,args:[i],parent:val(a),candidate:val(b),where:{field:'outcome',at:'',parent:{returned:a},candidate:{returned:b}}});
+const w = (i,a,b) => ({worldChoices:{version:1,entries:[]},input:i,args:[i],parent:val(a),candidate:val(b),where:{field:'outcome',at:'',parent:{returned:a},candidate:{returned:b}}});
 const main=w(1,2,3), alt=w(3,4,5);
 const doc={unit:'read',bound:{seed:17,n:12},witness:main,witnesses:[main,alt]};
 const id = witnessOf(doc);
@@ -72,3 +72,9 @@ for (const [name,map,mode,counts,proof] of [
   if(proof){assert.equal(r.retirement.retired[0].proof,proof);assert.deepEqual(r.retirement.retired[0].unmatched,{parent:0,candidate:0});}
 }
 console.log('retirement proofs '+JSON.stringify(checks));
+const {WorldChoices,mountedChoices,unmatchedChoices}=await import('../exec/world-choices.mjs');
+const parentWorld=new WorldChoices(mountedChoices(tape)), candidateWorld=new WorldChoices(mountedChoices(tape));
+parentWorld.take('fault','reader',true);candidateWorld.take('fault','reader',true);
+assert.deepEqual(unmatchedChoices(parentWorld,candidateWorld).unmatched,{parent:0,candidate:0});
+candidateWorld.take('fault','reader',true);
+assert.deepEqual(unmatchedChoices(parentWorld,candidateWorld).unmatched,{parent:0,candidate:1});
