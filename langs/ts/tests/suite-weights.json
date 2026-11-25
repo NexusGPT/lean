@@ -403,6 +403,7 @@
   "runtime/lowering-cache": 0.05,
   "runtime/withdrawal": 0.79,
   "runtime/translator-crashes": 1.24,
+  "runtime/indexed-draw": 1,
   "runtime/unit-listing": 0.46,
   "runtime/sealed-assumption": 0.69,
   "repo/react-trace": 0.69,

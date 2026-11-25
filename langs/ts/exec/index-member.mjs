@@ -42,9 +42,9 @@ export function pairIndexReads(current, previous, currentDefs, previousDefs) {
   }
 }
 
-export function indexedDraw(dict, seed) {
+export function fillIndexedMember(dict, seed, drawn) {
   const items = examples.get(dict);
-  if (!items?.length || !(seed & 1)) return null;
+  if (!items?.length || !(seed & 1)) return;
   const { key, value } = items[(seed >>> 1) % items.length];
-  return { [key]: freshInput(value) };
+  if (!Object.hasOwn(drawn, key)) drawn[key] = freshInput(value);
 }
