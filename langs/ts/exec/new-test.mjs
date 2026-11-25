@@ -2870,6 +2870,26 @@ export function selectCases(usable, statements, kills = null, { from = [], extra
 
 // the mutants as the record carries them: planted, killed, per kind, and the loads or bounds that stopped a mutant
 // (lane hs-survivor-search) `searched`: the survivors' search, what it told apart and by which move
+// Score the emitted test on each planted change. Only a run that selected a
+// case tells whether the written text caught that change. Keep the original
+// run count as well, since it supplies the existing confirmation-stop wording.
+export async function confirmWrittenChanges(planted, over, check) {
+  let confirmed = 0, ran = 0, stop = null; const per = [];
+  for (const m of planted) {
+    if (!m.virtual) { per.push('no text'); continue; }
+    if (!stop && over()) stop = `the mutant loop's bound: ${ran} of ${planted.length} changes run against the text`;
+    if (stop) { per.push('not run'); continue; }
+    let r; try { r = await check(m.virtual); } catch (e) { per.push(`the text could not be run: ${String(e?.message ?? e).slice(0, 80)}`); continue; }
+    ran++;
+    if (!r.s.selected) { per.push('the text selected nothing against the change'); continue; }
+    const failed = r.s.passed < r.s.selected; if (failed) confirmed++; per.push(failed);
+  }
+  const evaluated = per.filter(value => typeof value === 'boolean').length;
+  const words = !evaluated ? (stop ? 'not evaluated: time' : 'not evaluated') :
+    !confirmed ? 'caught none' : 'caught changes';
+  return { ran, confirmed, stop, per, ...(!broken('written-score') ? { written: { ran: evaluated, caught: confirmed, words } } : {}) };
+}
+
 function mutantsOf(kills, searched = null) {
   if (!kills) return null;
   if (kills.error) return { error: kills.error };
@@ -4218,18 +4238,13 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     // the run's stop), and `confirmStop` names the bound when it cut the runs. lean's own count (`killed`) stays beside it.
     // LEAN_BREAK=written-kills: no confirming run, as before
     if (!broken('written-kills') && checking && record.mutants && Array.isArray(kills?.planted) && kills.planted.length && Array.isArray(record.mutants.sites)) {
-      let confirmed = 0, ran = 0, stop = null; const per = [];
-      for (const m of kills.planted) {
-        if (!m.virtual) { per.push('no text'); continue; }
-        if (!stop && kills.clock?.over?.()) stop = `the mutant loop's bound: ${ran} of ${kills.planted.length} changes run against the text`;
-        if (stop) { per.push('not run'); continue; }
-        let r; try { r = await timedStage('confirm', () => checkOf({ ...built, text: record.text }, { against: m.virtual })); } catch (e) { per.push(`the text could not be run: ${String(e?.message ?? e).slice(0, 80)}`); continue; }
-        ran++;
-        if (!r.s.selected) { per.push('the text selected nothing against the change'); continue; }
-        const failed = r.s.passed < r.s.selected; if (failed) confirmed++; per.push(failed);
-      }
+      const { ran, confirmed, stop, per, written } = await confirmWrittenChanges(kills.planted,
+        () => kills.clock?.over?.(), virtual => timedStage('confirm', () => checkOf({ ...built, text: record.text }, { against: virtual })));
       const { none: _was, ...kept0 } = record.mutants; // (design/written-kills.md) the text's count decides `none` where it ran: survived when it confirmed none
-      record.mutants = { ...(broken('written-none') ? record.mutants : kept0), confirmed, ...(!broken('written-none') && ran > 0 ? (confirmed === 0 ? { none: 'survived' } : {}) : _was ? { none: _was } : {}), ...(stop ? { confirmStop: stop } : {}), sites: record.mutants.sites.map((s, i) => ({ ...s, confirmed: per[i] ?? 'not run' })) };
+      record.mutants = { ...(broken('written-none') ? record.mutants : kept0), confirmed, ...(written ? { written } : {}), ...(!broken('written-none') && ran > 0 ? (confirmed === 0 ? { none: 'survived' } : {}) : _was ? { none: _was } : {}), ...(stop ? { confirmStop: stop } : {}), sites: record.mutants.sites.map((s, i) => ({ ...s, confirmed: per[i] ?? 'not run' })) };
+    }
+    if (!broken('written-score') && !broken('written-kills') && checking && record.mutants?.planted === 0) {
+      record.mutants.written = { ran: 0, caught: 0, words: kills?.budget ? 'not evaluated: time' : 'not evaluated: no planted changes' };
     }
     return record;
   }
