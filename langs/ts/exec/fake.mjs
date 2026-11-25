@@ -1230,7 +1230,7 @@ export const isTimeout = (e) => messageText(e) === '__timeout__';
 // own bound and its input is skipped as a timed-out input is; the observation is a timeout even when the unit caught the
 // throw (worldRefused). LEAN_BREAK=hs-world-deadline: the world answers on, as before
 export const worldDeadline = { at: 0 };
-const pastDeadline = (env) => { if (!worldDeadline.at || env.loading || Date.now() <= worldDeadline.at || broken('hs-world-deadline')) return; env.worldRefused = true; throw new Error('__timeout__'); };
+const pastDeadline = (env) => { if (!worldDeadline.at || env.loading || Date.now() <= worldDeadline.at || broken('hs-world-deadline')) return; env.worldRefused = true; if (worldDeadline.detail) env.refusalDetail = { ...worldDeadline.detail, trigger: 'world deadline' }; throw new Error('__timeout__'); };
 // an error's message, as its own getter answers it: a getter that throws (a ZodError whose issues hold what JSON cannot
 // print) names the throw instead of ending the run (lane hs-render-requests; the break: the read as before, uncaught)
 function messageOf(v) {

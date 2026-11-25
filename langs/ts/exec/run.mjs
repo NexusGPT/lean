@@ -168,7 +168,10 @@ async function onClock(env, p, ms) {
       const now = moved(); if (now !== mark) { mark = now; idle = 0; continue; }
       if (idle++ === 0) idleSince = Date.now();
       if (idle >= IDLE_TURNS) { if (Date.now() - idleSince < wallAllowance(IDLE_MS)) { await new Promise((r) => setTimeout(r, 5)); continue; } } else continue; // a fake's own host work (a file read) takes host time, never a timer: the stop waits IDLE_MS of the wall too
-      throw new Unsettled(`unsettled: the unit awaits at ${siteLabel(env.siteState?.current?.site)} a promise no world call settles (last world call: ${lastWorldCall(env)}; nothing armed)`);
+      const error = new Unsettled(`unsettled: the unit awaits at ${siteLabel(env.siteState?.current?.site)} a promise no world call settles (last world call: ${lastWorldCall(env)}; nothing armed)`);
+      if (!broken('timeout-detail')) awaitCutDetails.set(error, { phase: 'a call', clock: 'wall',
+        limitMs: wallAllowance(IDLE_MS), loadFactor, trigger: 'unsettled await' });
+      throw error;
     }
   } finally { env.clockDriving = false; }
   if (state === 2) throw error;
@@ -1688,10 +1691,12 @@ export function sandbox(env, root) {
   function load(file) {
     const abs = path.resolve(file);
     if (cache.has(abs)) return cache.get(abs).exports;
+    const scope = env.clockScope, priorPhase = scope?.phase;
+    if (scope) scope.phase = 'loading the module';
     const wasLoading = env.loading, wasCrumb = crumb.loading; env.loading = true; crumb.loading = abs;
     if (!wasLoading) { const real = realOfSide(abs); if (real) sideAlias.set(real, abs); } // (lane w9g11) the side's copy stands for the real file within its own graph
     // the unit's module is the first one loaded: a unique symbol is drawn as the constant it exports (gen.mjs)
-    try { if (!wasLoading) installEnvironment(abs); const out = loadDefining(abs, !wasLoading && env.exports === undefined); if (!wasLoading && env.exports === undefined) env.exports = out; return out; } finally { env.loading = wasLoading; crumb.loading = wasCrumb; if (!wasLoading) resetEscapes(env); } // the module has loaded: the unit's functions are numbered from here (fake.mjs resetEscapes)
+    try { if (!wasLoading) installEnvironment(abs); const out = loadDefining(abs, !wasLoading && env.exports === undefined); if (!wasLoading && env.exports === undefined) env.exports = out; return out; } finally { if (scope) scope.phase = priorPhase; env.loading = wasLoading; crumb.loading = wasCrumb; if (!wasLoading) resetEscapes(env); } // the module has loaded: the unit's functions are numbered from here (fake.mjs resetEscapes)
   }
   function loadInner(abs, own = false) {
     if (own) ownLoads.add(abs);
@@ -1819,6 +1824,7 @@ export function sandbox(env, root) {
       handed(fn, a, b, file, closed) { return noteHanded(fn, { a, b, file, closed: closed === true }); }, // (m-hard-ask, design/handed-out.md) a nested function holding a changed line
     };
     let evaluated; const opsFrom = env.worldOpCount ?? 0; // (lane m-merge-lean) the calls into lean's world the evaluation makes before a throw
+    if (env.clockScope) env.clockScope.phase = 'evaluating top-level statements';
     try { evaluated = wrapper.call(mod.exports, mod.exports, req, mod, nameOf(abs), path.dirname(nameOf(abs)), env.siteState, callbacks, g); } // g: the global object, which the emit's prologue reads an intrinsic the file shadows from (intrinsicPrologue)
     catch (e) {
       if (!keepThrow || harnessStop(e) || e instanceof BudgetError || (e && e.name === 'ReferenceError' && /^[A-Za-z_$][\w$]* is not defined$/.test(String(e.message)))) throw e;
@@ -2047,10 +2053,19 @@ function guardedCall(env, fn, ms) {
   // (the lead, design/call-memory.md) the call is bounded in memory too: the marks of the unit's file read the heap while
   // it runs (callee-trace.mjs factHook); a stop raised there is read here when the call ends, however it ended, and the
   // observation is a timed-out one whose bound is named `call, memory` (cutKind). LEAN_BREAK=call-memory: nothing is read
+  const usedFactor = factor ?? loadFactor;
+  const wallMs = Math.max(1, cpuRule ? Math.round(ms * factor) : wallAllowance(ms));
+  const priorScope = env.clockScope;
+  const scope = broken('timeout-detail') ? null : { phase: env.wholeLoad ? 'loading the module' : 'a call' };
+  env.clockScope = scope;
+  const note = (clock, trigger) => {
+    if (scope) env.clockCutDetail = { phase: scope.phase, clock, limitMs: clock === 'wall' ? wallMs : ms,
+      loadFactor: usedFactor, trigger, cpuLimitMs: ms, cpuMs: Math.round(cpuSpentMs(u0)), wallLimitMs: wallMs };
+  };
   const memOpen = callMemoryEnter(); let memRead = false; const memStop = () => { if (memRead) return null; memRead = true; return callMemoryLeave(memOpen); }; // the count of open calls is put back, not counted down: a call stopped inside a stopped call never ends here
-  try { const r = vm.runInContext('__leanCall()', env.ctx, { timeout: Math.max(1, cpuRule ? Math.round(ms * factor) : wallAllowance(ms)) }); { const m = memStop(); if (m) { env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)), memory: m }; throw new CallTimeout(ms); } } if (cpuRule ? cpuSpentMs(u0) > ms : Date.now() - t0 > ms && cpuSpentMs(u0) > ms) { if (cpuRule) env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)) }; throw new CallTimeout(ms); } return r; } // past the bound both ways: a timeout, as on an idle machine
-  catch (e) { { const m = memStop(); if (m && !(e instanceof CallTimeout)) { env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)), memory: m }; throw new CallTimeout(ms); } } if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') { if (cpuRule) { const c = cpuSpentMs(u0); env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(c), ...(c < 0.9 * ms ? { guard: true, wallMs: Date.now() - t0, loadFactor: Math.round(factor * 100) / 100 } : {}) }; } if (runnerDebug) debugSay(`call bound ${ms} ms: synchronous, wall ${Date.now() - t0} ms cpu ${Math.round(cpuSpentMs(u0))} ms; at ${stoppedAt(env)}; ${debugTrace(env, tr0)}`); throw new CallTimeout(ms); } throw e; }
-  finally { memStop(); restoreHostState(held); libGuard.depth--; delete env.ctx.__leanCall; closeWindow(w); }
+  try { const r = vm.runInContext('__leanCall()', env.ctx, { timeout: wallMs }); { const m = memStop(); if (m) { env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)), memory: m }; throw new CallTimeout(ms); } } if (cpuRule ? cpuSpentMs(u0) > ms : Date.now() - t0 > ms && cpuSpentMs(u0) > ms) { note('cpu', 'checked on return'); if (cpuRule) env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)) }; throw new CallTimeout(ms); } return r; } // past the bound both ways: a timeout, as on an idle machine
+  catch (e) { { const m = memStop(); if (m && !(e instanceof CallTimeout)) { env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)), memory: m }; throw new CallTimeout(ms); } } if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') { note('wall', 'VM wall timeout'); if (cpuRule) { const c = cpuSpentMs(u0); env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(c), ...(c < 0.9 * ms ? { guard: true, wallMs: Date.now() - t0, loadFactor: Math.round(factor * 100) / 100 } : {}) }; } if (runnerDebug) debugSay(`call bound ${ms} ms: synchronous, wall ${Date.now() - t0} ms cpu ${Math.round(cpuSpentMs(u0))} ms; at ${stoppedAt(env)}; ${debugTrace(env, tr0)}`); throw new CallTimeout(ms); } throw e; }
+  finally { env.clockScope = priorScope; memStop(); restoreHostState(held); libGuard.depth--; delete env.ctx.__leanCall; closeWindow(w); }
 }
 // (design/clock-cuts.md) which bound cut a timed-out observation, from the notes the bounds leave (guardedCall's
 // env.timeoutStop, withTimeout's worldDeadline.stop, the world's refusal past its deadline); never read for a verdict
@@ -2065,6 +2080,23 @@ const cutKind = (env, o, ws0) => {
 // (m-hard-ask, design/clock-cuts.md, second form) beside the counts: `cut`, every input a clock cut in the draws' order
 // (its place, the bound on each side, null for a side that ran), at most CUTS_KEPT; `completedBoth`, the inputs both sides
 // observed in full; `killed` when lane B's bound ended the worker (runPair killAt). LEAN_BREAK=clock-cuts-all: the first form
+function clockCut(input, parent, candidate) {
+  const detail = {};
+  for (const [side, o] of Object.entries({ parent, candidate })) {
+    if (o.harness === 'timeout' && o.cutDetail) detail[side] = o.cutDetail;
+  }
+  return { input, parent: parent.harness === 'timeout' ? parent.cutBy ?? 'unknown' : null,
+    candidate: candidate.harness === 'timeout' ? candidate.cutBy ?? 'unknown' : null,
+    ...(Object.keys(detail).length ? { detail } : {}) };
+}
+
+const awaitCutDetails = new WeakMap();
+function describeTimeout(o, env, error) {
+  if (broken('timeout-detail')) return o;
+  const detail = awaitCutDetails.get(error) ?? env.refusalDetail ?? env.clockCutDetail;
+  if (detail) Object.defineProperty(o, 'cutDetail', { value: detail });
+  return o;
+}
 const CUTS_KEPT = 64;
 export const clockCutsRecord = (cuts, ran, completedBoth = null) => {
   const byBound = {}; for (const c of cuts) for (const k of [c.parent, c.candidate]) if (k) byBound[k] = (byBound[k] ?? 0) + 1;
@@ -2082,9 +2114,13 @@ async function withTimeout(p, ms) {
   // the machine's load read at the bound (the new-unit child never read it before), and its stop is noted on
   // worldDeadline.stop (bound 'await', the wall and the factor). LEAN_BREAK=load-cpu-bound: the factor as last read
   const cpuRule = !broken('load-cpu-bound'), factor = cpuRule ? readLoadFactor() : null; // the stop is only ever set here, cleared by the caller before each input
-  const t = new Promise((_, rej) => { timer = setTimeout(() => { if (runnerDebug) { const d = debugAwait; debugSay(`await bound ${ms} ms: awaiting ${d ? debugKind(d.p) : 'unknown'}; clock ${JSON.stringify(d?.clock ?? null)}; at ${d ? stoppedAt(d.env) : '?'}; ${d ? debugTrace(d.env, d.from) : ''}`); } if (cpuRule) worldDeadline.stop = { bound: 'await', ms, wallMs: wallAllowance(ms), loadFactor: Math.round(factor * 100) / 100 }; rej(new Error('__timeout__')); }, wallAllowance(ms)); });
+  const duration = wallAllowance(ms);
+  const detail = broken('timeout-detail') ? null : { phase: 'a call', clock: 'wall', limitMs: duration, loadFactor: factor ?? loadFactor, trigger: 'await deadline' };
+  const t = new Promise((_, rej) => { timer = setTimeout(() => { if (runnerDebug) { const d = debugAwait; debugSay(`await bound ${ms} ms: awaiting ${d ? debugKind(d.p) : 'unknown'}; clock ${JSON.stringify(d?.clock ?? null)}; at ${d ? stoppedAt(d.env) : '?'}; ${d ? debugTrace(d.env, d.from) : ''}`); } if (cpuRule) worldDeadline.stop = { bound: 'await', ms, wallMs: wallAllowance(ms), loadFactor: Math.round(factor * 100) / 100 }; const e = new Error('__timeout__'); if (detail) awaitCutDetails.set(e, detail); rej(e); }, duration); });
+  const priorDetail = worldDeadline.detail;
+  worldDeadline.detail = detail;
   const outer = worldDeadline.at; worldDeadline.at = Date.now() + wallAllowance(ms); // (lane hs-load-rest2) past it the world answers nothing (fake.mjs worldDeadline): a synchronous loop in a continuation, which the timer cannot reach, ends at the world's next answer
-  try { return await Promise.race([p, t]); } catch (e) { if (cpuRule && (isTimeout(e) || e instanceof Unsettled)) worldDeadline.stop ??= { bound: 'await', ms, wallMs: e instanceof Unsettled ? wallAllowance(IDLE_MS) : wallAllowance(ms), ...(e instanceof Unsettled ? { unsettled: true } : {}), loadFactor: Math.round(factor * 100) / 100 }; throw e; } finally { clearTimeout(timer); worldDeadline.at = outer; } // a timeout inside the await (its timer, or the world past its deadline) is the await's stop
+  try { return await Promise.race([p, t]); } catch (e) { if (cpuRule && (isTimeout(e) || e instanceof Unsettled)) worldDeadline.stop ??= { bound: 'await', ms, wallMs: e instanceof Unsettled ? wallAllowance(IDLE_MS) : wallAllowance(ms), ...(e instanceof Unsettled ? { unsettled: true } : {}), loadFactor: Math.round(factor * 100) / 100 }; throw e; } finally { clearTimeout(timer); worldDeadline.at = outer; worldDeadline.detail = priorDetail; } // a timeout inside the await (its timer, or the world past its deadline) is the await's stop
 }
 
 // (m-hard-ask, design/handed-out.md) the changed lines of each side's file, by its path, for the loader's handed-out marks
@@ -2392,6 +2428,7 @@ const lateHook = (kind) => (e) => { if (runsInFlight > 0) { if (keepLate(lateErr
 if (!globalThis.__leanLateHooks) { globalThis.__leanLateHooks = true; process.on('unhandledRejection', lateHook('unhandled rejection')); process.on('uncaughtException', lateHook('uncaught exception')); }
 export async function observe(side, spec, args, ms) {
   const ws0 = worldDeadline.stop; // (design/clock-cuts.md) the await bound's note before this observation: a later one is its own
+  side.env.clockCutDetail = side.env.refusalDetail = null;
   try { const o = await observeWindow(side, spec, args, ms); if (o && o.harness === 'timeout' && !broken('clock-cuts')) Object.defineProperty(o, 'cutBy', { value: cutKind(side.env, o, ws0), enumerable: false }); return o; }
   finally { if (side.env?.escapes?.window) closeEscapes(side.env); } // a run that stopped before its drives closes its window
 }
@@ -2500,19 +2537,19 @@ async function observeWindow(side, spec, args, ms) {
     if (steppedOut) { const steps = []; let finished = false; for (let i = 0; i < DRIVE_STEPS * 2; i++) { let r; try { r = guardedCall(env, () => outcomeValue.next(), ms); if (r && typeof r.then === 'function') r = await awaitUnit(env, r, ms); } catch (e) { if (e instanceof BudgetError || isTimeout(e)) throw e; steps.push({ threw: render(e) }); finished = true; break; } steps.push(render(r)); if (!r || r.done) { finished = !!r && r.done === true; break; } } outcome.steps = steps; markStepped(outcomeValue); if (!finished) noteIteratorBound("the unit's result", DRIVE_STEPS * 2); }
     if (returnedPromise) outcome.promise = returnedPromise;
   } catch (e) {
-    if (e && isTimeout(e)) { callTimedOut(); return { harness: 'timeout', at: `timed out at ${stoppedAt(env)}` }; }
-    if (e instanceof Unsettled) return { harness: 'timeout', at: e.message }; // a promise nothing will settle is an input that never ends: skipped as a timed-out one is (both sides alike, or one side named), only at once and with where it waits
+    if (e && isTimeout(e)) { callTimedOut(); return describeTimeout({ harness: 'timeout', at: `timed out at ${stoppedAt(env)}` }, env, e); }
+    if (e instanceof Unsettled) return describeTimeout({ harness: 'timeout', at: e.message }, env, e); // a promise nothing will settle is an input that never ends: skipped as a timed-out one is (both sides alike, or one side named), only at once and with where it waits
     if (e instanceof BudgetError) return { harness: `budget: ${e.message}` };
     if (e instanceof Suspended || (e && typeof e.then === 'function')) return { harness: `suspense: ${e instanceof Suspended ? e.message.slice(10) : 'a thenable thrown during render'}` }; // ASK:suspense, never a crash and never a thrown-value outcome
     if (e instanceof RenderLoop) return { harness: e.message }; // ASK:render-loop: React would throw or never settle
-    if (e instanceof CallTimeout) { callTimedOut(); return { harness: 'timeout', at: `timed out at ${stoppedAt(env)}` }; }
+    if (e instanceof CallTimeout) { callTimedOut(); return describeTimeout({ harness: 'timeout', at: `timed out at ${stoppedAt(env)}` }, env, e); }
     if (e && (e instanceof RangeError || e.name === 'RangeError') && /call stack/i.test(String(e.message))) return { harness: 'stack overflow' }; // whichever realm threw it: the host's (a fake, a patched intrinsic) or the sandbox's (the unit's own recursion)
     { const lean = leanRaised(e); if (lean) return { harness: lean }; } // (lane m-speed, design/lean-throw.md) lean's own crash is never the unit's outcome
     outcomeSite = env.siteState?.completed ?? env.siteState?.current?.site ?? null;
     outcome = { threw: render(e) }; thrownValue = e;
     if (returnedPromise) outcome.promise = returnedPromise;
   }
-  if (env.worldRefused) { callTimedOut(); return { harness: 'timeout', at: `timed out at ${stoppedAt(env)} (the world answered nothing past the call's bound)` }; } // a run the world refused past its bound is a timed-out input, whatever the unit made of the refusal
+  if (env.worldRefused) { callTimedOut(); return describeTimeout({ harness: 'timeout', at: `timed out at ${stoppedAt(env)} (the world answered nothing past the call's bound)` }, env); } // a run the world refused past its bound is a timed-out input, whatever the unit made of the refusal
   // drain microtasks so pending work settles
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r)); // let a fire-and-forget continuation fail now rather than during the next side
@@ -3439,7 +3476,7 @@ async function observeModule(side, i, seed, ms, root, vary = false, who = null) 
   // LEAN_BREAK=hs-module-throw: the kept throw unread, every such evaluation 'evaluated'
   try { exportsObj = guardedCall(env, () => box.load(side.file), ms); outcome = env.loadThrew && !broken('hs-module-throw') ? { threw: render(env.loadThrew.error) } : { returned: 'evaluated' }; }
   catch (e) {
-    if (e instanceof CallTimeout || isTimeout(e)) { callTimedOut(); return { harness: 'timeout' }; }
+    if (e instanceof CallTimeout || isTimeout(e)) { callTimedOut(); return describeTimeout({ harness: 'timeout' }, env, e); }
     if (e instanceof BudgetError) return { harness: `budget: ${e.message}` };
     if (harnessStop(e)) return { harness: String(e && e.message).slice(0, 200) };
     if (e && (e instanceof RangeError || e.name === 'RangeError') && /call stack/i.test(String(e.message))) return { harness: 'stack overflow' };
@@ -3722,7 +3759,7 @@ async function runModuleUnitDrawn(opts) {
     const oP = injectedCut('parent', i) ?? await observeModule(sides.parent, i, seed, ms, roots.parent, false, 'parent'); realmGuard('parent', `module evaluation (input ${i})`, i, true); // (m-hard-ask, design/realm-guard.md)
     const oC = injectedCut('candidate', i) ?? await observeModule(sides.candidate, i, seed, ms, roots.candidate, false, 'candidate'); realmGuard('candidate', `module evaluation (input ${i})`, i, true); // (m-hard-ask, clock-cuts on module units) the tests' injected cut first
     ranModule++;
-    if (oP.harness === 'timeout' || oC.harness === 'timeout') moduleCuts.push({ input: i, parent: oP.harness === 'timeout' ? oP.cutBy ?? 'unknown' : null, candidate: oC.harness === 'timeout' ? oC.cutBy ?? 'unknown' : null });
+    if (oP.harness === 'timeout' || oC.harness === 'timeout') moduleCuts.push(clockCut(i, oP, oC));
     if (!oP.harness && !oC.harness) {
       completedModule++; for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x);
       if (!broken('module-statement-count')) { // (design/module-statement-count.md) the compared loads that completed each statement (a nested one by its mark)
@@ -4419,7 +4456,7 @@ async function runPairOnce(opts) {
     if (treeDone) return null;
     if (sides.parent.sawJsx || sides.candidate.sawJsx) sawJsx = true;
     if (oP.impure || oC.impure) return { verdict: 'REFUSE', kind: 'render-impure', unit, side: oP.impure ? 'parent' : 'candidate', input: i, ...drawnOf(sides), renders: (oP.impure ?? oC.impure), reason: `render-impure: the ${oP.impure ? 'parent' : 'candidate'} renders two different trees or request traces from the same state (Rules of React: a render is pure)`, bound: { n, seed, ms } };
-    if (oP.harness === 'timeout' || oC.harness === 'timeout') { clockCuts.push({ input: i, parent: oP.harness === 'timeout' ? oP.cutBy ?? 'unknown' : null, candidate: oC.harness === 'timeout' ? oC.cutBy ?? 'unknown' : null }); skipped.push(i); timeoutAt ??= (oP.harness === 'timeout' ? oP.at : oC.at) ?? null; if (oP.harness !== oC.harness) oneSided.push({ input: i, side: oP.harness ? 'parent' : 'candidate' }); return null; } // a side did not return within the limit (an unbounded loop, often on an aliased input): a timeout proves nothing, so the input is skipped; the other inputs still run, a witness among them counts, and no witness is ASK when only one side timed out
+    if (oP.harness === 'timeout' || oC.harness === 'timeout') { clockCuts.push(clockCut(i, oP, oC)); skipped.push(i); timeoutAt ??= (oP.harness === 'timeout' ? oP.at : oC.at) ?? null; if (oP.harness !== oC.harness) oneSided.push({ input: i, side: oP.harness ? 'parent' : 'candidate' }); return null; } // a side did not return within the limit (an unbounded loop, often on an aliased input): a timeout proves nothing, so the input is skipped; the other inputs still run, a witness among them counts, and no witness is ASK when only one side timed out
     if (oP.harness === 'stack overflow' && oC.harness === 'stack overflow') { skipped.push(i); return null; } // both sides exhausted the call stack on this input, with and without the recorder: the input proves nothing
     if ((oP.harness === 'stack overflow' && !oC.harness) || (oC.harness === 'stack overflow' && !oP.harness)) { // one side recursed past the stack where the other returned: the thrown RangeError is that side's outcome (SEMANTICS item 1), observed on the same stack without the recorder
       const side = oP.harness ? 'parent' : 'candidate';
