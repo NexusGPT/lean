@@ -3627,7 +3627,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   // a caller's, a receiver's) completed, and for each statement none did, why (behaviour.mjs gapReason, one text in both
   // paths); a member's gap also names the receiver fields it reads (readsAt). `kept` and `kills` once the test has them
   let own = null;
-  const behaviour = (kept = null, kills = null) => { if (!behaviourRecord?.statements.length) return null; const table = statementTable(behaviourRecord, { kept, mutants: kills?.planted ?? null }); return behaviourRecord.summary = summaryOf(behaviourRecord, table, { readsAt: (line) => (own ? readsAt(candidate, reading, unit, line) : null) }); };
+  const behaviour = (kept = null, kills = null, source = behaviourRecord) => { if (!source?.statements.length) return null; const table = statementTable(source, { kept, mutants: kills?.planted ?? null }); return behaviourRecord.summary = summaryOf(source, table, { readsAt: (line) => (own ? readsAt(candidate, reading, unit, line) : null) }); };
   const noteOf = () => { const s = behaviour(); return s ? { statements: { listed: s.statements.length, reached: s.statements.filter((x) => x.status !== 'unreached').length, gaps: s.gaps } } : {}; };
   // (lane hs-writer-stops) the drawn cases whose spied callbacks' calls name a restated handle by its literal (handedBody)
   const restatedNote = () => { const n = [...drawn, ...(pick.through?.cases ?? [])].filter((c) => c.callbackArgsRestated).length; return n ? { callbackArgsRestated: n } : {}; };
@@ -4216,6 +4216,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     return changed;
   };
   for (;;) {
+    const writtenOf = cs => writtenReach(cs, i => !broken('guard-targets') && changedTurn(spec, i) !== null);
     const reached = new Set(kept.flatMap((c) => c.reached ?? []));
     // (lane w9ct) the record's statement table with the kept cases and the planted mutants: the lines no input completes
     // (gaps, each with its reason) and the lines a kept case completes while no mutant planted there is told apart
@@ -4250,7 +4251,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       continue;
     }
     const { text, stubs, callers, location, valueKinds } = built;
-    const record = withAbsent(candidate, { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, ...(broken('written-reach') ? {} : { written: writtenReach(kept, (i) => !broken('guard-targets') && changedTurn(spec, i) !== null) }), mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
+    const record = withAbsent(candidate, { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, ...(broken('written-reach') ? {} : { written: writtenOf(kept) }), mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
       world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, ...(kept[0].importCall ? { loadCalls: [kept[0].importCall] } : {}), ...(kept[0].importValues ? { linkedReferences: kept[0].importValues } : {}), surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
       ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
       ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
@@ -4416,6 +4417,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       const originalRecord = { text: record.text, check: record.check, cases: record.cases, mutants: record.mutants };
       try {
         const added = [];
+        const supplemental = new Map();
+        let lastPassing = [];
         const subject = exported === 'default' ? 'default' : binding;
         const routes = preparedExamples ? preparationRoutes(reading, unit, expired) : [];
         const lookup = preparedExamples && own && constructorLookup(reading, unit);
@@ -4538,6 +4541,8 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
             }
             const body = block(expected), original = await run(body, null);
             if (original.s.selected !== record.check.selected + 1 || original.s.passed !== original.s.selected || original.s.world || expired()) continue;
+            const passing = original.outcomes.find(o => o.test === title && o.outcome === 'passed');
+            if (proposal.target && !passing?.reached?.includes(proposal.target)) continue;
             const changed = await run(body, mutant.virtual);
             if (!changed.outcomes.some(o => o.test === title && o.outcome === 'failed' && o.index === 0 && Object.hasOwn(o,'actual'))) continue;
             record.text += '\n' + body;
@@ -4547,6 +4552,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
             record.examples[proposal.kind] = (record.examples[proposal.kind] ?? 0) + 1;
             (record.examples.sites ??= []).push({source:proposal.source, kind:mutant.kind, lines:mutant.lines,
               ...(proposal.target ? {statement:proposal.target} : {})});
+            const origin = proposal.source === 'drawn' && usable.find(c => c.args === proposal.args);
+            supplemental.set(title, {i:title, args:proposal.args, target:proposal.target,
+              draw:origin?.draw ?? origin?.i, recipe:proposal.source !== 'drawn', outcome:{returned:expected}});
+            lastPassing = original.outcomes;
             added.push(title);
             return true;
           }
@@ -4555,7 +4564,10 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
         if (added.length) {
           const previous = originalRecord.mutants;
           const score = structuredClone(previous);
-          let complete = true, changed = 0;
+          const witnesses = new Map();
+          let complete = [...supplemental].every(([title, c]) => !c.target ||
+            lastPassing.some(o => o.test === title && o.outcome === 'passed' && o.reached?.includes(c.target)));
+          let changed = 0;
           for (const [i, mutant] of kills.planted.entries()) {
             if (expired() || !mutant.virtual) { complete = false; break; }
             const r = await checkOf({...built, text:record.text}, {against:mutant.virtual});
@@ -4563,10 +4575,11 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
             const failed = r.s.passed < r.s.selected;
             if (previous.sites[i].confirmed === true && !failed) { complete = false; break; }
             score.sites[i].confirmed = failed;
-            const proved = r.outcomes.some(o => added.includes(o.test) && o.outcome === 'failed' && o.index === 0 && observedReturn(o.actual));
+            const proved = r.outcomes.find(o => added.includes(o.test) && o.outcome === 'failed' && o.index === 0 && observedReturn(o.actual));
             if (failed && previous.sites[i].confirmed !== true && !proved) { complete = false; break; }
             if (proved && previous.sites[i].confirmed === false) {
               changed++;
+              witnesses.set(i, proved.test);
               if (mutant.killer === null) { score.killed++; score.kinds[mutant.kind].killed++; }
             }
           }
@@ -4575,6 +4588,24 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
             if (score.written) score.written = writtenScore(score.sites.map(s => s.confirmed), score.confirmed, null);
             delete score.confirmStop;
             delete score.none;
+            // Publish reach only for the accepted text, using its passing
+            // original run. A proposed argument or an expired score earns none.
+            if ([...supplemental.values()].some(c => c.target)) {
+              const extras = lastPassing.filter(o => o.outcome === 'passed' && supplemental.has(o.test))
+                .map(o => ({...supplemental.get(o.test), reached:o.reached ?? []}));
+              const finalCases = [...kept, ...extras];
+              const finalHits = new Set(finalCases.flatMap(c => c.reached ?? []));
+              const inputs = extras.map(c => ({i:c.i, family:'written example', args:c.args,
+                outcome:c.outcome, completed:c.reached, admitted:'yes', asked:false}));
+              const planted = kills.planted.map((m, i) => witnesses.has(i) ? {...m, killer:witnesses.get(i)} : m);
+              const finalWritten = record.written && writtenOf(finalCases);
+              const final = behaviour(finalCases, {planted}, {...behaviourRecord, inputs:[...behaviourRecord.inputs, ...inputs]});
+              record.statements = {...record.statements, reached:finalHits.size,
+                missed:missed.filter(id => !finalHits.has(id)).map(at),
+                unreached:unreached.filter(id => !finalHits.has(id)).map(at),
+                gaps:final.gaps, unseparated:final.unseparated, survivors:final.survivors};
+              if (finalWritten) record.written = finalWritten;
+            }
             record.mutants = score;
           } else {
             Object.assign(record, originalRecord);
