@@ -245,29 +245,48 @@ const ordinaryEqual = r => r.result === 'does not repeat' && r.nonrepeat?.failed
 export const retiredWords = n => n === 1 ? '1 drawn input gave a difference that did not repeat'
   : `${n} drawn inputs gave differences that did not repeat`;
 
-export async function judgeKept({unit, w, kept = [w], historyPlan, judge}) {
+export function unavailableAlternative(saved, why) {
+  const reason=String(why ?? 'the alternative gave no final item line').slice(0,240);
+  return {...saved,why:saved.why+'; retained alternative unavailable: '+reason,retirement:{...saved.retirement,
+    eligible:false,unavailable:{...saved.retirement.unavailable,result:'cannot be replayed',why:reason}}};
+}
+
+export async function judgeKept({unit, w, kept = [w], historyPlan, judge, checkpointAlternative}) {
   const first = await judge(w);
   if (broken('retire-ordinary-equal') || !ordinaryEqual(first)) return first;
   const {createHash} = await import('node:crypto');
   const {witnessSides} = await import('./run.mjs');
   const retired = [], inputs = new Set();
-  let unresolved, alternative;
+  let unresolved;
   const signature = keptSignature(createHash, unit, historyPlan, kept);
+  const ledger=(eligible,extra={})=>({version:3,signature,count:inputs.size,retired:[...retired],eligible,...extra});
   for (let index = 0; index < kept.length; index++) {
-    const evidence = kept[index], r = index === 0 ? first : await judge(evidence);
-    const input = witnessSides(evidence.input, evidence.input).parent;
+    const evidence=kept[index], input=witnessSides(evidence.input,evidence.input).parent;
+    const attempt={witness:index,input};
+    let r=first;
+    if(index) {
+      const saved={...first,why:first.why+'; '+retiredWords(inputs.size),
+        retirement:ledger(false,{unavailable:{...attempt,result:'cannot be replayed',why:'no final item line'}})};
+      await checkpointAlternative?.(saved);
+      try { r=await judge(evidence); }
+      catch(error) { r={result:'cannot be replayed',why:String(error?.message ?? error)}; }
+      if(r.result==='cannot be replayed') {
+        unresolved ??= unavailableAlternative(saved,r.why);
+        continue;
+      }
+    }
     if (ordinaryEqual(r)) {
-      retired.push({witness:index, input, ordinary:r.nonrepeat.ordinary});
+      retired.push({...attempt,ordinary:r.nonrepeat.ordinary});
       inputs.add(text([evidence.input,evidence.quiet ?? evidence.record?.quiet]));
     } else if (r.result === 'repeats') {
-      alternative = {witness:index,input};
       const why = retiredWords(inputs.size) + '; retained witness ' + index + ' repeats: ' + r.why;
-      return {...r, why, retirement:{version:3,signature,count:inputs.size,retired,alternative,eligible:false}};
+      return {...r, why, retirement:ledger(false,{alternative:attempt})};
     } else unresolved ??= r;
   }
   const r = unresolved ?? first;
-  return {...r, why:r.why + '; ' + retiredWords(inputs.size),
-    retirement:{version:3,signature,count:inputs.size,retired,eligible:!unresolved}};
+  const unavailable=r.retirement?.unavailable;
+  return {...r, why:unavailable ? first.why+'; '+retiredWords(inputs.size)+'; retained alternative unavailable: '+unavailable.why : r.why+'; '+retiredWords(inputs.size),
+    retirement:ledger(!unresolved,unavailable ? {unavailable} : {})};
 }
 
 export function keptSignature(createHash, unit, plan, kept) {

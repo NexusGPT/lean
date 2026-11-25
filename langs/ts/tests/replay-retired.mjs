@@ -42,3 +42,4 @@ const mismatch=await run((v,vary)=>v.input===1?pair(3,3,v):vary?pair(5,6,v):pair
 assert.equal(mismatch.result,'does not repeat');
 assert.equal(mismatch.retirement.eligible,false);
 console.log('replay-retired: stable alternative, complete retirement, unstable, stopped and mismatched judgments pass');
+if(process.argv.includes('--rows')) console.log('ROWS',JSON.stringify({good,all,killed,bad}));

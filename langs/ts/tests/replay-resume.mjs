@@ -56,5 +56,6 @@ try {
   const alternative=resume({...secondItem,exactReplay:anew});
   assert.equal(alternative.verdict,'WITNESS',JSON.stringify(alternative));
   assert.equal(alternative.replay.result,'repeats');
+  if(process.argv.includes('--rows')) console.log('ROWS',JSON.stringify({done,zero,small,alternative}));
   console.log('replay-resume: discarded draw excluded, floor and reach retained, spent budget and unstable or unrelated row stay open');
 } finally {fs.rmSync(dir,{recursive:true,force:true});}

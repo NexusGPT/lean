@@ -25,7 +25,7 @@ process.once('message', async (m) => {
       return judgeWitness({ unit: it.unit, w, historyPlan: it.historyPlan, checkpoint: line => new Promise((ok,fail) => process.send({history:it.k,line},e => e ? fail(e) : ok())), once });
       };
       line = it.resume ? await (await import('./resume-unit.mjs')).resumeUnit(it, judge)
-        : await judgeKept({unit:it.unit, w:it.witness, kept:it.kept, historyPlan:it.historyPlan, judge});
+        : await judgeKept({unit:it.unit, w:it.witness, kept:it.kept, historyPlan:it.historyPlan, judge, checkpointAlternative:line=>new Promise((ok,fail)=>process.send({alternative:it.k,line},e=>e?fail(e):ok()))});
     } catch (e) { line = { result: 'cannot be replayed', why: threwLine(e) }; }
     if (realmDirty()) { process.send({ item: it.k, line: { ...line, cpuSeconds: Math.round((cpu() - c0) * 100) / 100, readingSeconds: Math.round(programReadings.cpuMs - r0) / 1000, wallSeconds: Math.round((Date.now() - w0) / 10) / 100 } }, () => process.exit(0)); return; } // (m-hard-ask, design/realm-guard.md) a changed child ends after its item
     process.send({ item: it.k, line: { ...line, cpuSeconds: Math.round((cpu() - c0) * 100) / 100, readingSeconds: Math.round(programReadings.cpuMs - r0) / 1000, wallSeconds: Math.round((Date.now() - w0) / 10) / 100 } });
