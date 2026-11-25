@@ -63,6 +63,9 @@ for (const [name,map,mode,counts,proof] of [
   ['stopped prefix',undefined,'stopped',undefined,null],
   ['omitted',{version:1,omitted:'byte bound'},'equal',undefined,null],
   ['mounted fresh request',tape,'equal',{parent:0,candidate:1},null],
+  ['omitted with completed history',{version:1,omitted:'byte bound'},'history',undefined,null],
+  ['fresh request with completed history',tape,'history',{parent:1,candidate:0},null],
+  ['mounted and completed history',tape,'history',undefined,'history'],
   ['mounted only',tape,'equal',undefined,'mounted'],
   ['completed prefix',undefined,'history',undefined,'history']]) {
   const r=await retirement(map,mode,counts);
