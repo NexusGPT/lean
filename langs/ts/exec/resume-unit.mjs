@@ -31,7 +31,7 @@ export async function resumeUnit(it, judge) {
       (exact.result ?? exact.word) !== 'does not repeat' || exact.nonrepeat?.failed !== 'ordinary-equal' ||
       ledger.signature !== keptSignature(createHash,it.unit,it.historyPlan,kept) ||
       !Array.isArray(ledger.retired) || ledger.retired.length !== kept.length ||
-      ledger.retired.some((r,i) => r.witness !== i || !r.ordinary?.parent || !r.ordinary?.candidate) ||
+      ledger.retired.some((r,i) => r.witness !== i || !['mounted','history'].includes(r.proof) || r.unmatched?.parent !== 0 || r.unmatched?.candidate !== 0 || !r.ordinary?.parent || !r.ordinary?.candidate) ||
       ledger.count !== new Set(kept.map(w=>JSON.stringify([w.input,w.quiet ?? w.record?.quiet]))).size)
     return finish('ASK','the unit, draw plan or complete ordinary-equal retirement does not match');
   const retired = retiredInputs(kept);

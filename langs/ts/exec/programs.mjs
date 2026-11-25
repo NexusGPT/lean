@@ -4,7 +4,7 @@
 // two sides' observations (outcome, the instance's fields, the trace, the reachable graph) are compared; the first
 // divergence is shrunk by deleting commands while a divergence stays, and the shrunk program is the WITNESS. A clean
 // run is PASS-bounded with the program and command counts in the certificate (bound.programs).
-import {WorldChoices, keptChoices, mountedChoices} from './world-choices.mjs';
+import {WorldChoices, unmatchedChoices, keptChoices, mountedChoices} from './world-choices.mjs';
 import { snapshot, witnessRecord } from './record.mjs';
 import { Environment, renderDrawn, makeRng, render } from './fake.mjs';
 import { specOf, argsFor } from './spec.mjs';
@@ -94,9 +94,9 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
       }
       if (obs.parent.harness || obs.candidate.harness) return { harness: `command ${k} (${c.method}): ${obs.parent.harness ? 'parent ' + obs.parent.harness : 'candidate ' + obs.candidate.harness}` };
       steps.push({ method: c.method, args: obs.parentArgs });
-      if (JSON.stringify(obs.parent) !== JSON.stringify(obs.candidate)) return { seen, ...keptChoices(sides), record: witnessRecord({ seed, leanHead: recordHead ?? 'unknown', input: null, sides, invocation: { kind: 'program', className } }), diverged: k, steps, parent: obs.parent, candidate: obs.candidate, where: rt.firstDifference(obs.parent, obs.candidate) };
+      if (JSON.stringify(obs.parent) !== JSON.stringify(obs.candidate)) return { seen, ...unmatchedChoices(sides.parent.env.choices,sides.candidate.env.choices), ...keptChoices(sides), record: witnessRecord({ seed, leanHead: recordHead ?? 'unknown', input: null, sides, invocation: { kind: 'program', className } }), diverged: k, steps, parent: obs.parent, candidate: obs.candidate, where: rt.firstDifference(obs.parent, obs.candidate) };
     }
-    return { steps, record: witnessRecord({ seed, leanHead: recordHead ?? 'unknown', input: null, sides, invocation: { kind: 'program', className } }) };
+    return { steps, ...unmatchedChoices(sides.parent.env.choices,sides.candidate.env.choices), record: witnessRecord({ seed, leanHead: recordHead ?? 'unknown', input: null, sides, invocation: { kind: 'program', className } }) };
   };
   let commands = 0, ran = 0;
   // (design/witness-replay.md) the replay of one recorded program: run once on fresh instances of both versions, no draw,
@@ -105,7 +105,7 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
     { const k = replay.program.findIndex((c) => !c || typeof c.method !== 'string' || !cmds.includes(c.method)); if (k >= 0) return { replayed: { harness: `command ${k} of the recorded program names ${String(replay.program[k]?.method)}, which is no command of the class on both sides: the program no longer applies` } }; }
     const r = await run(replay.program.map((c) => ({ ...c })));
     if (r.harness || r.cut || r.built) return { replayed: { harness: r.harness ?? (r.cut ? 'the stage share was spent' : 'the two constructions build different instances') } };
-    return { replayed: r.diverged === undefined ? { steps: r.steps, agreed: true } : { steps: r.steps, diverged: r.diverged, parent: r.parent, candidate: r.candidate, where: r.where } };
+    return { choices:r.unmatched ? {unmatched:r.unmatched} : {}, replayed: r.diverged === undefined ? { steps: r.steps, agreed: true } : { steps: r.steps, diverged: r.diverged, parent: r.parent, candidate: r.candidate, where: r.where } };
   }
   // (lane hs-state) the later steps: after the drawn programs, which end at the unit, one program per later step of
   // the unit's state, [unit, reader] (laterSteps): what the unit left in a field (a stored deferred it settles later, a

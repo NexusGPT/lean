@@ -14,7 +14,7 @@ try {
   const {runPair}=await import('../exec/run.mjs');
   const opts={parent,candidate,unit,n,seed,project:false,ms:800};
   const first=await runPair({...opts,replay:{input:1}});
-  const w={input:1,args:first.replay.args,parent:{outcome:{returned:100}},candidate:{outcome:{returned:101}}};
+  const w={worldChoices:{version:1,entries:[]},input:1,args:first.replay.args,parent:{outcome:{returned:100}},candidate:{outcome:{returned:101}}};
   const witness={unit,witness:w,bound:{n,seed}};
   const item={...opts,witness};
   const file=path.join(dir,'unit.jsonl');
@@ -72,8 +72,8 @@ try {
   assert.equal(savedRecipe.result,'repeats',JSON.stringify(savedRecipe));
   const folder=fileURLToPath(new URL('./fixtures/replay-draw-history/',import.meta.url));
   const callback={...opts,unit:'inspect',parent:path.join(folder,'parent.ts'),candidate:path.join(folder,'candidate.ts'),seed:276,n:9};
-  const orphan=await runPair({...callback,replay:{input:1}});
-  const callbackItem={...callback,witness:{unit:callback.unit,bound:{n:9,seed:276},witness:{...w,input:1,args:orphan.replay.args}}};
+  const orphan=await runPair({...callback,replay:{input:1,captureChoices:true}});
+  const callbackItem={...callback,witness:{unit:callback.unit,bound:{n:9,seed:276},witness:{...w,input:1,args:orphan.replay.args,worldChoices:orphan.replay.worldChoices}}};
   const accepted=call('replay-batch',callbackItem);
   const resumedCallback=resume({...callbackItem,exactReplay:accepted});
   assert.equal(resumedCallback.verdict,'WITNESS',JSON.stringify(resumedCallback));

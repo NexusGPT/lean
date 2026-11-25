@@ -30,12 +30,14 @@ export function mountedChoices(record) {
   return result;
 }
 export class WorldChoices {
-  constructor(mounted) { this.mounted=mounted; this.counts=new Map(); this.entries=[]; this.bytes=32; }
+  constructor(mounted) { this.mounted=mounted; this.unmatched=0; this.counts=new Map(); this.entries=[]; this.bytes=32; }
   take(kind,path,drawn) {
     if (this.omitted && !this.mounted) return drawn;
     const site=JSON.stringify([kind,path]), n=(this.counts.get(site) ?? 0)+1;
     this.counts.set(site,n);
-    const key=keyOf(kind,path,n), value=this.mounted?.has(key) ? this.mounted.get(key) : drawn;
+    const key=keyOf(kind,path,n), known=this.mounted?.has(key);
+    if (this.mounted && !known) this.unmatched++;
+    const value=known ? this.mounted.get(key) : drawn;
     if (!this.omitted) {
       const entry=[kind,path,n,value];
       this.bytes += Buffer.byteLength(JSON.stringify(entry))+1;
@@ -44,6 +46,9 @@ export class WorldChoices {
     }
     return value;
   }
+}
+export function unmatchedChoices(parent,candidate) {
+  return parent?.mounted && candidate?.mounted ? {unmatched:{parent:parent.unmatched,candidate:candidate.unmatched}} : {};
 }
 export const keptChoices = sides => mergeChoices(sides.parent.env.choices,sides.candidate.env.choices);
 export function mergeChoices(p,c) {
