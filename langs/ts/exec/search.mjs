@@ -118,7 +118,7 @@ export function reachTable(sf, changed, table = branchTable(sf), headKeys = null
   const visit = (n) => {
     if (ts.isStatement(n) && !transparent(n) && !ts.isSourceFile(n.parent)) { // a statement inside a function (the module's own statements are the module unit's)
       const kids = nested(n), own = ownLines(n, kids), point = [...own].some((L) => changed.has(L)) ? pointOf(n) : null;
-      if (point) { const start = n.getStart(sf); out.push({ id: out.length, ...point, start, end: n.end, line: lineOf(start), endLine: lineOf(n.end), text: text.slice(start, n.end).slice(0, 80), changedOwn: [...own].filter((L) => changed.has(L)).sort((a, b) => a - b) }); } // changedOwn: the changed lines of its own text (the hunks it belongs to, design/w9cw-hunk-witnesses.md)
+      if (point) { const start = n.getStart(sf); out.push({ id: out.length, ...point, kind: ts.isVariableStatement(n) ? 'VariableStatement' : ts.SyntaxKind[n.kind], start, end: n.end, line: lineOf(start), endLine: lineOf(n.end), text: text.slice(start, n.end).slice(0, 80), changedOwn: [...own].filter((L) => changed.has(L)).sort((a, b) => a - b) }); } // changedOwn: the changed lines of its own text (the hunks it belongs to, design/w9cw-hunk-witnesses.md)
     }
     ts.forEachChild(n, visit);
   };
@@ -152,7 +152,7 @@ export function reachTable(sf, changed, table = branchTable(sf), headKeys = null
           // changedOwn empty: the target counts in the reach record and belongs to no hunk, so a witness is attributed to a
           // hunk by the edit's own statements as before (design/hs-signature-pair.md: a changed signature is an input map,
           // not the hunk a witness stands at; tests/hs-signature-pair.mjs part 2)
-          out.push({ id: out.length, ...point, start, end: st.end, line: lineOf(start), endLine: lineOf(st.end), text: text.slice(start, st.end).slice(0, 80), changedOwn: [], head: true });
+          out.push({ id: out.length, ...point, kind: ts.isVariableStatement(st) ? 'VariableStatement' : ts.SyntaxKind[st.kind], start, end: st.end, line: lineOf(start), endLine: lineOf(st.end), text: text.slice(start, st.end).slice(0, 80), changedOwn: [], head: true });
           if (point.at) taken.add(point.at);
         }
       }
@@ -2364,7 +2364,7 @@ export const RESUME_TRIES = 2;
 // LEAN_BREAK=hs-unit-cost-turns: every unreached target takes turns
 export const TURNS_CEILING = 0.9; // the pair path's turns end by this share of the unit's allowance in the worker's process CPU (run.mjs runPair): the last tenth is the margin for a witness's replay, the records after the turns (1.8 s measured on cline#14359~h3) and the parent's CPU poll (CPU_POLL_MS)
 const SEARCH_LOG = process.env.LEAN_SEARCH_LOG === '1';
-export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, makeAim = null, keep = true, onDiff = null, goals = null, proposed = false, turns = false, statements = null }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
+export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, makeAim = null, onTargetTry = null, keep = true, onDiff = null, goals = null, proposed = false, turns = false, statements = null }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
   const clock = clockBound(maxMs); let resumed = null; // resumed: the turn's clock, target, share and last gain, while resume() runs
   const T = new Set(targets), reached = new Set();
   for (const s of start) for (const h of s.hits) if (T.has(h)) reached.add(h);
@@ -2388,6 +2388,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   while (aim && tried < Math.floor(maxInputs * fraction) && !bounded() && !overNow() && clock.spent() < maxMs * fraction) {
     const recipe = await aim.next(() => overNow() || clock.spent() >= maxMs * fraction);
     if (!recipe || overNow() || clock.spent() >= maxMs * fraction) break;
+    onTargetTry?.(recipe.aim);
     const result = await run(recipe);
     tried++;
     aimedTries++;
@@ -2510,6 +2511,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (idlePart('once') && !o.c.proposal && !onceOff(o.c) && idleSeen.has(idleKey(o.c, e))) { idleSkipped++; continue; } // (m-hard-ask, idle-moves) this site and value was idle once already
     const recipe = extend(e.recipe, o.c);
     const key = recipeKey(recipe); if (seen.has(key)) continue; seen.add(key);
+    if (resumed) onTargetTry?.(resumed.target);
     const r = await run(recipe); tried++; if (turn) turn.tries++;
     if (SEARCH_LOG) process.stderr.write(`lean search-try ${JSON.stringify({ n: tried, from: recipe.from, changes: recipe.changes.map(changeTexts), status: r.status, fresh: [...(r.hits ?? [])].filter((h) => T.has(h) && !reached.has(h)), further: !!r.further, deeper: !!r.deeper, ...(r.newRead ? { newRead: true } : {}), root: e.root })}\n`); // LEAN_SEARCH_LOG=1: each try of the input search on stderr (a debug aid, no verdict reads it)
     if (r.status === 'skip') continue;

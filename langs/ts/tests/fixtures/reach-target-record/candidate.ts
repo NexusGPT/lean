@@ -45,3 +45,16 @@ export function inspect(arg: { gate: boolean }) {
   }
   return value;
 }
+
+export function stopped() {
+  JSON.parse('{');
+  return 2;
+}
+
+export function partial(arg: boolean) {
+  let value = 2 - 2;
+  if (arg && !arg) {
+    value += 2;
+  }
+  return value;
+}

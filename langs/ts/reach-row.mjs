@@ -6,6 +6,7 @@
 // reached (side, line); `measured: false` with why when lane B ran and made no such count. null when lane B left no
 // bound (a ledger row, an intake row, a unit that never ran). `mapLine(side, line)` maps a line of the file lane B ran
 // to the file's own (a component's emitted module to the component).
+import { TARGET_LIMIT } from './exec/target-facts.mjs';
 import { broken } from './break.mjs';
 
 const LISTED = 24; // the lines not reached a row names; the rest counted
@@ -90,6 +91,43 @@ export function reachOf(row, mapLine = null) {
   if (r && !broken('reach-words')) { const w = reachWords(row); if (w) r.words = w; }
   if (r && !broken('completing-floor')) { const c = completingOf(row, mapLine); if (c) r.completing = c; }
   { const ms = row?.certificate?.lanes?.B?.bound?.reach?.statements; if (r && Array.isArray(ms) && !broken('module-statement-count')) r.statements = ms.slice(0, LISTED).map((x) => ({ ...x, line: mapLine ? mapLine(x.side, x.line) : x.line })); } // (design/module-statement-count.md) a module unit: the compared loads that completed each changed statement
+  const bound = row?.certificate?.lanes?.B?.bound;
+  if (r && r.reached < r.targets && !broken('reach-target-record')) {
+    const module = bound.reach?.statements, st = bound.behaviour?.statements;
+    const fallback = bound.search?.statements ?? bound.reach;
+    const rows = module ?? st ?? (fallback ? [...(fallback.notReached ?? []).map(x => ({...x,inputs:0})), ...(fallback.completed ?? []).map(x => ({...x,inputs:null}))] : null);
+    if (Array.isArray(rows)) {
+      const searches = [bound.search, ...(bound.observed?.late?.searches ?? [])].filter(Boolean);
+      const targeted = new Map();
+      for (const s of searches) for (const [id,n] of Object.entries(s.targetTries ?? {})) targeted.set(id,(targeted.get(id) ?? 0)+n);
+      const turns = new Map();
+      for (const s of searches) for (const t of turnsOf(s.resumed?.turns ?? s.turns)) {
+        const prev = turns.get(t.target);
+        turns.set(t.target, {ran:true, tried:t.tried + (prev?.tried ?? 0), stop:t.stop});
+      }
+      r.statements = rows.slice(0,TARGET_LIMIT).map(x => {
+        const line = n => mapLine ? mapLine(x.side,n) : n;
+        const d = x.target ?? {};
+        const {id, ...facts} = d;
+        const inputs = module ? x.loads : facts.inputs ?? (x.search ? null : x.inputs);
+        const entry = {...(module ? x : {}), ...facts, side:x.side, line:line(x.line), kind:facts.kind ?? x.kind ?? 'not known', inputs};
+        if (x.status === 'built') entry.builtNotCalled = {line:line(x.inner?.[0] ?? x.line)};
+        if (!inputs || x.status === 'built') {
+          const guard = facts.guard ?? x.guard;
+          entry.guard = guard ? {...guard, line:line(guard.line)} : null;
+          entry.everyInputThrew = facts.everyInputThrew ?? x.everyInputThrew ?? null;
+          entry.firstThrow = facts.firstThrow ?? x.firstThrow ?? null;
+          const tried = targeted.get(id) ?? turns.get(id)?.tried;
+          const stop = searches.at(-1)?.resumed?.stop ?? searches.at(-1)?.stop;
+          entry.search = {ran:tried !== undefined ? tried > 0 : module || !searches.some(s => s.tried) ? false : null,
+            ...(tried !== undefined ? {tried} : {}), why:module ? 'module evaluations' : cut(turns.get(id)?.stop ?? stop ?? 'no target search record')};
+        }
+        return entry;
+      });
+      const total = Math.max(r.targets,rows.length);
+      if (total > r.statements.length) r.omittedStatements = {count:total - r.statements.length, reason:rows.length >= TARGET_LIMIT ? 'target record limit' : 'target locations unavailable'};
+    }
+  }
   return r;
 }
 function reachCore(row, mapLine = null) {

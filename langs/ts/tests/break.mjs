@@ -1173,6 +1173,7 @@ export const MECHANISMS = {
   'deleted-place': 'exec/search.mjs changedLines (withPlaces): a side that lost lines has no gap, so a try whose catch lost or gained a statement on one side only is no catch start, a branch arm that lost one is no target (lane m-catch-deleted-change, design/deleted-place.md; tests/deleted-place.mjs, pair deleted_place)',
   'timeout-detail': 'omit the trigger, clock limit, load factor and execution phase of a side timeout',
   'written-score': 'omit the written text run and catch counts and its evaluation words',
+  'reach-target-record': 'omit structured reach evidence for individual target statements',
   'aim-floor': 'leave the completing floor to ordinary draws; no aimed input search',
   'completing-floor': 'reach-row.mjs reachOf/reachRule: no count of completing inputs on the row (reach.completing) and no floor: a bounded PASS stays PASS-bounded on any number of completing inputs, as before (lane m-catch-deleted-change, design/completing-floor.md; tests/completing-floor.mjs, pair completing_floor)',
   'same-keys': 'reach-row.mjs sameKeys and exec/run.mjs (the held draws-only and draws-cut records): a bounded PASS names no clock-cut counts and no K where none was kept (a module unit has no K, a draws-only row only the kill), as before (lane m-catch-deleted-change, design/same-keys.md; tests/same-keys.mjs, pair same_keys)',

@@ -25,3 +25,5 @@ gets a row here, naming the design note that argues for it.
 | `ENV_DRAW_PRESENT` | `drawn` | `exec/env-draw.mjs` | the text of a variable the code only needs present | design/env-draw.md: a recognisable text no guard reads as a number, an address or a literal |
 
 Written example selection uses `EXTRA_EXAMPLES` and `EXAMPLE_SHARE` from `exec/written-examples.mjs` for the maximum additions per unit and the fraction of its remaining mutation budget.
+
+The reach statement record uses TARGET_LIMIT (256 per unit, both sides together) in exec/target-facts.mjs. The count and reason for omitted locations are retained.

@@ -81,6 +81,7 @@ import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) 
 import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
+import { TARGET_LIMIT, noteTargetObservation, moduleGuard, throwClass } from './target-facts.mjs';
 import { completingFloor } from '../reach-row.mjs';
 import { completingAim, pairRecords, recordDraw, compareRecords, agreementReason } from './behaviour.mjs'; // (lane w9ct) one behaviour record per side, compared (design/w9ct-behaviour-records.md)
 
@@ -3646,7 +3647,8 @@ const NESTING = (st) => ts.isIfStatement(st) || ts.isIterationStatement(st, fals
 function moduleChanged(side, changed) {
   if (!changed?.size) return [];
   const sf = ts.createSourceFile(side.file, fs.readFileSync(side.file, 'utf8'), ts.ScriptTarget.Latest, true), lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
-  const out = [];
+  const out = [], syntax = {sf, unit:'(module)', calls:new Set()};
+  const diagnostics = !broken('reach-target-record');
   for (const s of side.statements) {
     const st = s.node; if (ts.isFunctionDeclaration(st)) continue;
     const cut = []; const walk = (n) => { if (ts.isFunctionLike(n) || (ts.isPropertyDeclaration(n) && !n.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword))) { cut.push([n.getStart(sf), n.end]); return; } ts.forEachChild(n, walk); };
@@ -3654,15 +3656,16 @@ function moduleChanged(side, changed) {
     const nested = []; if (NESTING(st)) { const kid = (n) => { if (ts.isStatement(n)) { nested.push([n.getStart(sf), n.end]); return; } ts.forEachChild(n, kid); }; ts.forEachChild(st, kid); }
     const own = new Set(), inner = new Set();
     for (let p = st.getStart(sf); p < st.end; p++) { if (/\s/.test(sf.text[p]) || cut.some(([a, b]) => p >= a && p < b)) continue; const L = lineOf(p); if (!changed.has(L)) continue; if (nested.some(([a, b]) => p >= a && p < b)) inner.add(L); else own.add(L); }
-    let mark = null;
+    let kind = ts.isVariableStatement(st) ? 'VariableStatement' : ts.SyntaxKind[st.kind];
+    let mark = null, nestedNode = null;
     if (!own.size && inner.size && !broken('module-statement-count')) { // the innermost listed statement that holds the first changed line inside a nested statement: its first line is its mark (moduleMarks nestVisit)
       const first = [...inner].sort((x, y) => x - y)[0], listed = [];
-      const list = (n) => { if (ts.isFunctionLike(n) || ts.isClassLike(n)) return; if ((ts.isBlock(n) || ts.isCaseClause(n) || ts.isDefaultClause(n)) && n !== st) for (const c of n.statements) if (!ts.isFunctionDeclaration(c) && !ts.isClassDeclaration(c) && !ts.isEmptyStatement(c)) listed.push([lineOf(c.getStart(sf)), lineOf(c.end - 1), c.end - c.getStart(sf)]); ts.forEachChild(n, list); };
+      const list = (n) => { if (ts.isFunctionLike(n) || ts.isClassLike(n)) return; if ((ts.isBlock(n) || ts.isCaseClause(n) || ts.isDefaultClause(n)) && n !== st) for (const c of n.statements) if (!ts.isFunctionDeclaration(c) && !ts.isClassDeclaration(c) && !ts.isEmptyStatement(c)) listed.push([lineOf(c.getStart(sf)), lineOf(c.end - 1), c.end - c.getStart(sf), ts.isVariableStatement(c) ? 'VariableStatement' : ts.SyntaxKind[c.kind], c]); ts.forEachChild(n, list); };
       ts.forEachChild(st, list);
       const holds = listed.filter(([a, b]) => a <= first && first <= b).sort((x, y) => x[2] - y[2])[0];
-      if (holds) mark = holds[0];
+      if (holds) { mark = holds[0]; kind = holds[3]; nestedNode = holds[4]; }
     }
-    if (own.size || inner.size) out.push({ index: s.index, line: [...own, ...inner].sort((x, y) => x - y)[0], nested: !own.size, ...(mark ? { mark } : {}) });
+    if (own.size || inner.size) out.push({ index: s.index, kind: !own.size && !mark ? 'not known' : kind, line: [...own, ...inner].sort((x, y) => x - y)[0], nested: !own.size, ...(mark ? { mark } : {}), ...(diagnostics && nestedNode ? {guardAt: loads => moduleGuard(nestedNode,syntax,loads)} : {}) });
   }
   return out;
 }
@@ -3743,6 +3746,7 @@ async function runModuleUnitDrawn(opts) {
   // (m-hard-ask, design/clock-cuts.md) a module unit's inputs a clock cut, as the drawn path keeps them (bound.clockCuts):
   // each input one side or both timed out on, by side and bound; the inputs run and the inputs completed on both sides.
   // LEAN_BREAK=clock-cuts: no record, as before
+  const moduleThrows = {parent:{count:0, first:null}, candidate:{count:0, first:null}};
   const moduleCuts = []; let ranModule = 0, completedModule = 0;
   const reachRecord = () => {
     if (!changedOf) return;
@@ -3752,7 +3756,8 @@ async function runModuleUnitDrawn(opts) {
     const hit = ([side, x]) => { const c = countOf([side, x]); return c === null ? !x.nested && passed[side].has(x.index) : c > 0; };
     // why a statement no compared load completed did not run (the row's words): a load ended in its own failure before it, a branch or loop no load entered, or no load completed it
     const whyNot = ([side, x]) => (counting && ownFail.loads > 0 && ownFail.loads === completedModule && x.index > ownFail.last[side] ? `the loads ended in their own failure (${String(ownFail.error).slice(0, 80)}) before it` : counting && x.nested && x.mark ? 'inside a branch or loop no compared load entered' : counting ? 'no compared load completed it' : null);
-    bound.reach = { source: 'module marks', targets: all.length, reached: all.filter(hit).length, notReached: all.filter((t) => !hit(t)).map((t) => ({ side: t[0], line: t[1].line, ...(t[1].nested ? { nested: true } : {}) })), ...(broken('reach-completed') ? {} : { completed: all.filter(hit).map(([side, x]) => ({ side, line: x.line })) }), ...(counting ? { statements: all.map(([side, x]) => ({ side, line: x.line, ...(x.nested ? { nested: true } : {}), loads: countOf([side, x]), ...(!hit([side, x]) && whyNot([side, x]) ? { why: whyNot([side, x]) } : {}) })) } : {}) };
+    const targetDetails = !broken('reach-target-record') && all.some(t => !hit(t));
+    bound.reach = { source: 'module marks', targets: all.length, reached: all.filter(hit).length, notReached: all.filter((t) => !hit(t)).map((t) => ({ side: t[0], line: t[1].line, ...(t[1].nested ? { nested: true } : {}) })), ...(broken('reach-completed') ? {} : { completed: all.filter(hit).map(([side, x]) => ({ side, line: x.line })) }), ...(counting ? { statements: all.map(([side, x]) => ({ side, line: x.line, ...(targetDetails ? {kind:x.kind, ...(!hit([side,x]) ? {guard:x.guardAt?.(loads[side]) ?? null, firstThrow:moduleThrows[side].first, everyInputThrew:completedModule ? moduleThrows[side].count === completedModule : null} : {})} : {}), ...(x.nested ? { nested: true } : {}), loads: countOf([side, x]), ...(!hit([side, x]) && whyNot([side, x]) ? { why: whyNot([side, x]) } : {}) })) } : {}) };
   };
   for (let i = 0; i < n; i++) {
     if (extra.over(diffs)) break;
@@ -3762,6 +3767,9 @@ async function runModuleUnitDrawn(opts) {
     ranModule++;
     if (oP.harness === 'timeout' || oC.harness === 'timeout') moduleCuts.push(clockCut(i, oP, oC));
     if (!oP.harness && !oC.harness) {
+      if (!broken('reach-target-record')) for (const [name,o] of [['parent',oP],['candidate',oC]]) {
+        if (Object.hasOwn(o.outcome ?? {}, 'threw')) { moduleThrows[name].count++; moduleThrows[name].first ??= throwClass(o.outcome.threw); }
+      }
       completedModule++; for (const x of passedOf(oP)) passed.parent.add(x); for (const x of passedOf(oC)) passed.candidate.add(x);
       if (!broken('module-statement-count')) { // (design/module-statement-count.md) the compared loads that completed each statement (a nested one by its mark)
         for (const [side, o] of [['parent', oP], ['candidate', oC]]) { for (const k of passedOf(o)) loads[side].set(k, (loads[side].get(k) ?? 0) + 1); for (const L of o.nests ?? []) loads[side].set('n' + L, (loads[side].get('n' + L) ?? 0) + 1); }
@@ -4593,6 +4601,10 @@ async function runPairOnce(opts) {
           aim.credit(a.sides.parent.drawn, hits)) {
         recordDraw(behaviourRecords, { input: `aim-${++aimCount}`, family: 'aimed draw', ...a, differs: false });
       }
+      else if (status !== 'skip' && behaviourRecords) {
+        noteTargetObservation(behaviourRecords.parent, a.sides.parent.env, a.oP, true);
+        noteTargetObservation(behaviourRecords.candidate, a.sides.candidate.env, a.oC, true);
+      }
       if (status !== 'diff') return { status, hits, further, deeper, newRead, places };
       withdrawDraws(); // (m-hard-ask, phase-keeps) the sides differ: the draws-only hold no longer speaks for the unit
       const b = await pairOf(recipe); // the replay: the same recipe on fresh environments must give the same two observations
@@ -4612,12 +4624,14 @@ async function runPairOnce(opts) {
     } : null;
     // the goals (design/w9cw-hunk-witnesses.md, rule 2): past a witness, the targets of the hunks with no witness yet go first
     const un = new Set(unwitnessedHunks()), goals = diffs.length && hunkPlan === sPlan && !broken('hunk-objective') ? new Set(targets.filter((t) => sPlan.hunksOfTarget(t).some((h) => un.has(h)))) : null;
+    const targetTries = broken('reach-target-record') ? null : new Map((sPlan.statements ?? []).slice(0,TARGET_LIMIT).map(id => [id,0]));
+    const onTargetTry = targetTries && (id => { if (targetTries.has(id)) targetTries.set(id,targetTries.get(id)+1); });
     let r;
-    try { r = await searchInputs({ seed, targets, start, run, changes, makeAim, maxInputs: n, maxMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals, proposed: sPlan.literals.proposals, statements: reach && sPlan.statements?.length ? sPlan.statements : null }); } // statements (lane hs-unit-cost): the turns' targets // proposed: the hunk proposals (design/w9dk-hunk-proposals.md)
+    try { r = await searchInputs({ seed, targets, start, run, changes, makeAim, onTargetTry, maxInputs: n, maxMs, keep: !/\bkeep\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), onDiff, goals, proposed: sPlan.literals.proposals, statements: reach && sPlan.statements?.length ? sPlan.statements : null }); } // statements (lane hs-unit-cost): the turns' targets // proposed: the hunk proposals (design/w9dk-hunk-proposals.md)
     catch (e) { if (!diffs.length) throw e; r = null; extra.error ??= `search: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the search, never the WITNESS
     const take = async (r) => {
       const { witness, recipe, ...rest } = r;
-      const summary = { ...rest, unconfirmed, changedLines: sPlan.changed, unreached: rest.unreached.map(sPlan.describe), ...(goals ? { goals: goals.size } : {}) };
+      const summary = { ...rest, ...(targetTries ? {targetTries:Object.fromEntries(targetTries)} : {}), unconfirmed, changedLines: sPlan.changed, unreached: rest.unreached.map(sPlan.describe), ...(goals ? { goals: goals.size } : {}) };
       if (!late) baseUnreached = rest.unreached;
       if (reach) { const byDraws = new Set((late ? start : baseHits()).flatMap((x) => [...x.hits])), un = new Set(rest.unreached); summary.statements = { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => byDraws.has(t)).length, reached: sPlan.statements.filter((t) => !un.has(t)).length, notReached: notReachedOf(sPlan, (t) => !un.has(t)), ...completedOf(sPlan, (t) => !un.has(t)) }; }
       if (late) { (lateInputs.searches ??= []).push(summary); lateUnreached = rest.unreached; } else searchSummary = summary; // (lane hs-inputs-additive) each late search has its own summary (bound.observed.late.searches)
@@ -4648,7 +4662,7 @@ async function runPairOnce(opts) {
     if (broken('phase-keeps') || diffs.length || harnessAsk || loadDiffers || diffs.unloadable || sawJsx || (reached.body === 0 && reached.guard > 0) || (!broken('one-argument') && sameArg.drawn > 0 && sameArg.compared === 0)) return;
     const T = new Set(sPlan && !sPlan.error ? sPlan.targets ?? [] : []), got = new Set(drawHits.flatMap((x) => [...x.hits].filter((h) => T.has(h))));
     const search = sPlan && !sPlan.error ? { source: 'search', stop: 'draws only: the phases past the draws did not finish', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length, notReached: notReachedOf(sPlan, (t) => got.has(t)), ...completedOf(sPlan, (t) => got.has(t)) } } : {}) } : null;
-    const behaviour = behaviourRecords ? compareRecords(behaviourRecords, { searched: false, unreached: null, exit: null }) : null, agreement = behaviour ? agreementReason(behaviour) : null;
+    const behaviour = behaviourRecords ? compareRecords(behaviourRecords, { searched: false, unreached: null, exit: null, reach:search?.statements }) : null, agreement = behaviour ? agreementReason(behaviour) : null;
     drawsHeldOut = true;
     tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'PASS-bounded', unit, drawsOnly: true, ...(agreement ? { reason: agreement } : {}), bound: { ...(broken('one-argument') ? {} : { sameArgument: sameArg }), n, seed, ms, reached, ...(search ? { search } : {}), ...(behaviour ? { behaviour } : {}), ...(broken('clock-cuts') || broken('same-keys') ? {} : { clockCuts: clockCutsRecord(clockCuts, drawCount, states.length) }), held: { before: 'the phases past the draws', drawsOnly: true } }, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } })));
   };
@@ -4683,7 +4697,12 @@ async function runPairOnce(opts) {
     const run = async (recipe, world) => {
       const a = await pairOf(recipe, world); if (!a) return { status: 'skip', answered: [], ran: 0, threw: false, infected: false, at: null };
       const ex = ran0(a.sides); noteRun(a.sides); const view = goalHunks ? viewOf(a.sides) : null;
-      const status = statusOf(a); if (unitTrace) traceRun('w', probes ? hitsOf(a.sides) : null, a.oP, a.oC, status); const seen = { answered: answeredOf(a.sides), ran: ranOf(a.sides), threw: threwOf(a.oP, a.oC), executed: goalHunks ? executedIn(view, goalHunks) : ex, ...(goalHunks ? infectionIn(view, goalHunks) : infectionOf(a.sides)), guide: guideRunOf(a.sides) };
+      const status = statusOf(a);
+      if (status !== 'skip' && behaviourRecords) {
+        noteTargetObservation(behaviourRecords.parent, a.sides.parent.env, a.oP, true);
+        noteTargetObservation(behaviourRecords.candidate, a.sides.candidate.env, a.oC, true);
+      }
+      if (unitTrace) traceRun('w', probes ? hitsOf(a.sides) : null, a.oP, a.oC, status); const seen = { answered: answeredOf(a.sides), ran: ranOf(a.sides), threw: threwOf(a.oP, a.oC), executed: goalHunks ? executedIn(view, goalHunks) : ex, ...(goalHunks ? infectionIn(view, goalHunks) : infectionOf(a.sides)), guide: guideRunOf(a.sides) };
       if (status !== 'diff') return { status, ...seen };
       withdrawDraws(); // (m-hard-ask, phase-keeps) the sides differ: the draws-only hold no longer speaks for the unit
       const b = await pairOf(recipe, world); // the replay
@@ -4909,7 +4928,7 @@ async function runPairOnce(opts) {
     crumb.hunkCost = { unitSeconds: Math.round(unitMsAll / 10) / 100, ceilingSeconds: Math.round(unitMsAll * REACH_CEILING / 10) / 100, usedSeconds: Math.round(boundNow() / 10) / 100, drawCpuSeconds: Math.round(drawCpu / 10) / 100, meanDrawSeconds: drawCount ? Math.round(drawCpu / drawCount / 10) / 100 : 0, ...(roomReads.length ? { room: { first: roomReads[0], last: roomReads[roomReads.length - 1] } } : {}) };
     tellCrumb();
   }
-  if (behaviourRecords) bound.behaviour = compareRecords(behaviourRecords, { searched: !!searchSummary && searchSummary.tried > 0, unreached: searchSummary?.unreached ?? null, exit: bound.unreached?.exit ?? null }); // (lane w9ct) the changed statements' status (agree, witnessed, unreached) and the gaps named
+  if (behaviourRecords) bound.behaviour = compareRecords(behaviourRecords, { searched: !!searchSummary && searchSummary.tried > 0, unreached: searchSummary?.unreached ?? null, reach:searchSummary?.statements, exit: bound.unreached?.exit ?? null }); // (lane w9ct) the changed statements' status (agree, witnessed, unreached) and the gaps named
   if (worldSummary) bound.world = worldSummary;
   else if (!broken('reach-words')) { const why = !wPlan ? 'off: no world plan' : harnessAsk ? 'a harness stop' : sawJsx ? 'a rendered unit' : !worldStarts.length ? 'no world start' : diffs.length ? 'a witness: past it, only for hunks with no witness and the time to share' : 'not run'; bound.worldNot = why; } // (m-merge-lean, design/reach-words.md) why the world search did not run, for the reach record's words
   { const rows = repositoryRows(Object.values(mountedEnvs)); if (rows) bound.repository = rows; } // (lane w9cp) each global and mapped module the loader took from the repository, or the reason it faked one
