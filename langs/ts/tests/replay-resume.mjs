@@ -56,6 +56,23 @@ try {
   const alternative=resume({...secondItem,exactReplay:anew});
   assert.equal(alternative.verdict,'WITNESS',JSON.stringify(alternative));
   assert.equal(alternative.replay.result,'repeats');
+  // The decision can be stored and used by the ordinary replay entry again.
+  const restore=(details,row)=>call('replay-batch',{...details,witness:{
+    unit:details.unit,bound:{seed:details.seed,n:details.n},witness:row.witness}});
+  const savedRecipe=restore(secondItem,alternative);
+  assert.equal(savedRecipe.result,'repeats',JSON.stringify(savedRecipe));
+  const folder=fileURLToPath(new URL('./fixtures/replay-draw-history/',import.meta.url));
+  const callback={...opts,unit:'inspect',parent:path.join(folder,'parent.ts'),candidate:path.join(folder,'candidate.ts'),seed:276,n:9};
+  const orphan=await runPair({...callback,replay:{input:1}});
+  const callbackItem={...callback,witness:{unit:callback.unit,bound:{n:9,seed:276},witness:{...w,input:1,args:orphan.replay.args}}};
+  const accepted=call('replay-batch',callbackItem);
+  const resumedCallback=resume({...callbackItem,exactReplay:accepted});
+  assert.equal(resumedCallback.verdict,'WITNESS',JSON.stringify(resumedCallback));
+  assert.ok(resumedCallback.witness.worldChoices?.entries?.length);
+  const savedCallback=restore(callbackItem,resumedCallback);
+  assert.equal(savedCallback.result,'repeats');
+  assert.equal(savedCallback.historyReplay,undefined);
+
   if(process.argv.includes('--rows')) console.log('ROWS',JSON.stringify({done,zero,small,alternative}));
   console.log('replay-resume: discarded draw excluded, floor and reach retained, spent budget and unstable or unrelated row stay open');
 } finally {fs.rmSync(dir,{recursive:true,force:true});}
