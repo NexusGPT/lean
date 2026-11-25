@@ -462,6 +462,7 @@ export const MECHANISMS = {
   // lane w9dn (tests/new-unit-test.mjs: a .mjs function unit's test imports it with its extension)
   // m-reach (tests/new-unit-test.mjs node-esm, node-esm-moved, node-bare)
   'callback-result': 'leave indexed handles inside a driven callback argument unrestated',
+  'load-time-world': 'omit fresh installed initializers and their observed import identities',
   'import-value-replay': 'withhold a call depending on a linked package identity and a host reference used only for comparison',
   'component-load-context': 'a component module export test inherits the server renderer environment even though it never renders',
   'native-runtime-imports': 'exec/environment.mjs wholeNames counts erased type-only imports as runner resolution evidence',

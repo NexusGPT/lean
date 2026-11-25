@@ -3615,7 +3615,7 @@ export function observedText({ unit, binding, defaultExport = false, importFrom,
   return { text, cases: texts.size, inputs: [...texts.values()], ...(held.length ? { packages: [...lacking.keys()].sort() } : {}), ...(broken('observed-members') ? {} : { members }) };
 }
 
-async function writeRoute({ candidate, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, exactOptional = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, heldGlobals = [], reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
+async function writeRoute({ candidate, loadWorld: expectedLoad = null, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, exactOptional = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, heldGlobals = [], reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
   // the unit as the repository's runner imports it: a top-level binding the module exports under its own name, or its default
   let exported = spec?.exported ?? null, binding = unit.includes('.') ? null : unit;
   const componentSource = !broken('component-source') && !!sourceName && isComponent(String(sourceName).replace(/\.[cm]?[jt]sx?$/, ''));
@@ -3965,6 +3965,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
   const stateTest = unit + ' leaves the observed state';
   let stateText = null;
   const stateFailures = new Set();
+  let observedInText;
   const checkOf = async ({ text, respec, callers }, { against = null, plain = false } = {}) => {
     const virtual = path.join(path.dirname(path.resolve(candidate)), `.lean_test_${process.pid}_${unit.replace(/[^\w$]+/g, '_')}${pick.attempt ? `_r${pick.attempt}` : ''}${runs++ ? `_${runs}` : ''}.test${path.extname(candidate) || '.ts'}`); // (lane hs-writer-route-fallback) the second route's runs their own files
     readsAs(virtual, place.file); // (lane hs-test-environment) the copy runs under the environment of the test's place
@@ -3977,6 +3978,9 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
     const s = { files: 0, selected: 0, passed: 0, failed: 0, world: 0, notModelled: 0, unsettled: 0 }, bad = [], outcomes = [];
     for (const name of callers ? [...new Set(callers.map((c) => c.binding))] : [own ? binding : unit]) { // (lane w9bj) a member's tests name its class
       const r = await timedStage('test-check', () => runTests({ candidate: path.resolve(checked), unit: name, testFiles: [virtual], texts: new Map([[virtual, textAt]]), ms, seed, load: plain ? (f, e, x) => load(f, e, { ...(x ?? {}), plain: true }) : load, graphWorld: () => [], options, mocks: true, runnerKind: dialect, exact: nodeWhole, reach: checked === candidate && !plain ? listed : null })); // (lane w9al) the test's own stubs run as the runner runs them; (lane w9cs3) its matchers as that runner reads them
+      if (expectedLoad && !against && r.summary.passed > 0 && r.summary.selected === r.summary.passed)
+        observedInText = !r.summary.world && !r.summary.unsettled && !r.summary.notModelled &&
+          JSON.stringify(r.loadWorld) === JSON.stringify(expectedLoad) ? text : undefined;
       for (const k of Object.keys(s)) s[k] += r.summary[k] ?? 0;
       outcomes.push(...(r.outcomes ?? []));
       bad.push(...r.records.filter((x) => x.kind !== 'new:coverage' || x.phase !== 'test' || !/does not import/.test(String(x.reason))));
@@ -4646,6 +4650,7 @@ async function writeRoute({ candidate, sourceName = null, unit, spec, declared =
       if (record.check?.selected !== record.cases || record.check?.passed !== record.cases || confirmedBodies.size !== requiredBodies.size) return cover('no confirmed change inside the driven closure body');
       record.callbackResult = { confirmed: true, sites: [...confirmedBodies.values()] };
     }
+    if (observedInText === record.text && record.mutants?.confirmed > 0 && record.check?.selected === record.check?.passed) record.loadWorld = expectedLoad;
     return record;
   }
 }
