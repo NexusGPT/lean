@@ -45,6 +45,108 @@ const run = (name) => {
   fs.writeFileSync(path.join(dir, 'run.log'), `${r.stdout}\n${r.stderr}`);
   try { return { exit: r.status, ...JSON.parse(fs.readFileSync(out, 'utf8')) }; } catch (e) { return { exit: r.status, verdict: null, reason: `no result: ${e.message}` }; }
 };
+// A named import through a forwarding module, or between two implementation files.
+async function definitionPairs() {
+  const { rebindings } = await import('../exec/import-bind.mjs');
+  const use = spec => `import { helper } from '${spec}';\nexport function read(n: number) { return helper(n); }\n`;
+  const fn = 'export function helper(n: number) { return step(n); }\n';
+  const impl = n => fn + `function step(n: number) { return n + ${n}; }\n`;
+  for (const [label, before, after, forward, want] of [
+    ['named forwarding chain', impl(1), impl(1), true, true],
+    ['implementation moved', impl(1), impl(1), false, true],
+    ['changed closure', impl(1), impl(2), false, false],
+    ['mutable export', 'export let helper = (n: number) => n;', 'export let helper = (n: number) => n;', false, false],
+    ['decorated arrow', 'export const helper = (n: number) => n; helper.label = 1;',
+      'export const helper = (n: number) => n; helper.label = 2;', false, false],
+    ['effectful initializer', 'export const helper = make();', 'export const helper = make();', false, false],
+    ['different export channel', impl(1), 'export default function helper(n: number) { return n; }', false, false],
+  ]) {
+    const roots = {}, files = {}, loaded = {};
+    for (const [side, body] of [['parent',before], ['candidate',after]]) {
+      const d = roots[side] = path.join(tmp,label,side);
+      fs.mkdirSync(d,{recursive:true});
+      const dest = side === 'parent' || forward ? 'first' : 'second';
+      const spec = forward && side === 'candidate' ? 'middle' : dest;
+      fs.writeFileSync(path.join(d,dest+'.ts'),body);
+      if (spec === 'middle') fs.writeFileSync(path.join(d,'middle.ts'),"export { helper } from './first';\n");
+      files[side] = path.join(d,'main.ts'); fs.writeFileSync(files[side], label === 'different export channel' && side === 'candidate'
+        ? use('./'+spec).replace('import { helper }','import helper') : use('./'+spec));
+      loaded[side] = new Map([[files[side]+'\0./'+spec, path.join(d,spec+'.ts')],
+        [path.join(d,'middle.ts')+'\0./first', path.join(d,'first.ts')]]);
+    }
+    const row = rebindings(files.parent,files.candidate,roots,loaded).find(r=>r.name==='helper');
+    check(label, row?.same===want, JSON.stringify(row));
+    if (label === 'named forwarding chain') {
+      for (const off of [false,true]) {
+        const output = path.join(tmp, off ? 'disabled.json' : 'enabled.json');
+        const env = off ? { ...process.env, LEAN_BREAK: [process.env.LEAN_BREAK,'bound-definition'].filter(Boolean).join(',') } : process.env;
+        spawnSync(process.execPath,[path.join(lean,'exec/run.mjs'),'--parent',files.parent,'--candidate',files.candidate,
+          '--unit','(module)','--n','4','--no-project','--out',output],{cwd:lean,env});
+        const observed = JSON.parse(fs.readFileSync(output,'utf8'));
+        check('actual loaded binding '+(off ? 'disabled' : 'enabled'), off ? observed.verdict === 'ASK' :
+          observed.verdict === 'PASS-bounded' && observed.bound?.equalBindings?.[0]?.name === 'helper', observed.verdict);
+      }
+    }
+  }
+  // The caller can observe a closure's inferred name and its identity.
+  for (const label of ['inferred name', 'two live copies', 'split captured alias']) {
+    const roots = {}, files = {}, loaded = {};
+    for (const side of ['parent', 'candidate']) {
+      const old = side === 'parent';
+      const dir = roots[side] = path.join(tmp, label, side);
+      fs.mkdirSync(dir, { recursive: true });
+      const write = (name, source) => fs.writeFileSync(path.join(dir, name + '.ts'), source);
+      const dest = old ? 'first' : 'second';
+      const main = files[side] = path.join(dir, 'main.ts');
+      const edges = loaded[side] = new Map();
+      const edge = (from, to) => edges.set(path.join(dir, from + '.ts') + '\0./' + to, path.join(dir, to + '.ts'));
+      edge('main', dest);
+      if (label === 'inferred name') {
+        const name = old ? 'left' : 'right';
+        write(dest, 'export const ' + name + ' = (x: number) => x;');
+        write('main', 'import { ' + name + ' as helper } from "./' + dest + '";\nexport function read() { return helper.name; }');
+      } else if (label === 'two live copies') {
+        const body = 'export function helper(x: number) { return x; }';
+        write('first', body);
+        write(dest, body);
+        edge('main', 'first');
+        write('main', 'import { helper } from "./' + dest + '";\nimport { helper as original } from "./first";\nexport function read() { return helper === original; }');
+      } else {
+        const fn = 'export function item(x: number) { return x; }';
+        const other = old ? 'one' : 'two';
+        write('one', fn);
+        write(other, fn);
+        edge(dest, 'one');
+        edge(dest, other);
+        write(dest, 'import { item as a } from "./one";\nimport { item as b } from "./' + other + '";\nexport function helper() { return a === b; }');
+        write('main', 'import { helper } from "./' + dest + '";\nexport function read() { return helper(); }');
+      }
+    }
+    const row = rebindings(files.parent, files.candidate, roots, loaded).find(r => r.name === 'helper');
+    check(label, row?.same === false, JSON.stringify(row));
+  }
+  for (const [label, declaration, expected] of [
+    ['exported arrow moves', 'export const helper = (n: number) => n + 1;', true],
+    ['mutable local moves', 'let helper = (n: number) => n + 1;', false],
+    ['initialization call moves', 'const helper = make();', false],
+  ]) {
+    const roots = {}, files = {}, loaded = {};
+    for (const side of ['parent','candidate']) {
+      const d = roots[side] = path.join(tmp,label,side);
+      fs.mkdirSync(d,{recursive:true}); files[side] = path.join(d,'main.ts');
+      const local = side === 'parent';
+      const library = path.join(d,'core.ts');
+      fs.writeFileSync(library, declaration.startsWith('export ') ? declaration : 'export '+declaration);
+      fs.writeFileSync(files[side], (local ? declaration : "import {helper} from './core';") + '\nexport function read(n:number) { return helper(n); }\n');
+      loaded[side] = local ? new Map() : new Map([[files[side]+'\0./core',library]]);
+    }
+    const row = rebindings(files.parent,files.candidate,roots,loaded).find(r=>r.name==='helper');
+    check(label,row?.same===expected,JSON.stringify(row));
+  }
+
+}
+await definitionPairs();
+
 const m = run('moved');
 check('moved: the module unit asks', m.verdict === 'ASK', `verdict ${m.verdict}: ${String(m.reason ?? '').slice(0, 220)}`);
 check('moved: its reason names the import, the name and the unit that uses it', /import at line 1 binds helper/.test(m.reason ?? '') && /\buse\b/.test(m.reason ?? ''), String(m.reason ?? '').slice(0, 220));
