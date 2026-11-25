@@ -56,6 +56,8 @@ async function definitionPairs() {
     ['implementation moved', impl(1), impl(1), false, true],
     ['changed closure', impl(1), impl(2), false, false],
     ['mutable export', 'export let helper = (n: number) => n;', 'export let helper = (n: number) => n;', false, false],
+    ['decorated arrow', 'export const helper = (n: number) => n; helper.label = 1;',
+      'export const helper = (n: number) => n; helper.label = 2;', false, false],
     ['effectful initializer', 'export const helper = make();', 'export const helper = make();', false, false],
     ['different export channel', impl(1), 'export default function helper(n: number) { return n; }', false, false],
   ]) {
@@ -67,7 +69,8 @@ async function definitionPairs() {
       const spec = forward && side === 'candidate' ? 'middle' : dest;
       fs.writeFileSync(path.join(d,dest+'.ts'),body);
       if (spec === 'middle') fs.writeFileSync(path.join(d,'middle.ts'),"export { helper } from './first';\n");
-      files[side] = path.join(d,'main.ts'); fs.writeFileSync(files[side],use('./'+spec));
+      files[side] = path.join(d,'main.ts'); fs.writeFileSync(files[side], label === 'different export channel' && side === 'candidate'
+        ? use('./'+spec).replace('import { helper }','import helper') : use('./'+spec));
       loaded[side] = new Map([[files[side]+'\0./'+spec, path.join(d,spec+'.ts')],
         [path.join(d,'middle.ts')+'\0./first', path.join(d,'first.ts')]]);
     }
