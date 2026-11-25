@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { completingFloor } from '../reach-row.mjs';
-import { pairRepo } from './pr-pair.mjs';
+import { pairRepo, prPair } from './pr-pair.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'common-domain-'));
@@ -31,5 +31,12 @@ try {
   for (const name of ['disjoint', 'unknownType', 'widened']) assert.equal(row(name).verdict, 'ASK', name);
   assert.equal(row('reorder').verdict, 'WITNESS');
   assert.equal(row('reorder').commonDomain, undefined);
+  const fixture = path.join(here, 'fixtures/drawn-apart/renamed-retyped');
+  const checks = await prPair(fixture, { tmp, env: { LEAN_W1F_KEEP: '1' } });
+  assert.ok(checks.every(c => c.ok), JSON.stringify(checks.filter(c => !c.ok)));
+  const expected = JSON.parse(fs.readFileSync(path.join(fixture, 'expect.json'))).pr.rows[0];
+  const actual = JSON.parse(fs.readFileSync(path.join(tmp, 'pr_renamed-retyped', 'report.json'))).rows.find(r => r.unit === expected.unit);
+  assert.deepEqual(actual.commonDomain, expected.commonDomain);
+  assert.deepEqual(actual.sameArgument, expected.sameArgument);
   console.log('common-domain: admitted positional comparisons, completion and four refusal controls pass');
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
