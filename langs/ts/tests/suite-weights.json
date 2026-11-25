@@ -425,6 +425,7 @@
   "repo": 0.74,
   "reads": 0.47,
   "convert": 0.8,
+  "runtime/separating-examples": 1,
   "witness-lines": 0.99
  },
  "keys_p90": {
@@ -849,6 +850,7 @@
   "repo": 1.8,
   "reads": 1.22,
   "convert": 1.52,
+  "runtime/separating-examples": 1,
   "witness-lines": 1.66
  }
 }
