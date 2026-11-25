@@ -3048,6 +3048,7 @@ export function absentOutsideReads() {
 // kept when every value is plain data and the whole is at most RECIPE_BYTES (the stored text of the 447's search
 // witnesses: median 109 bytes, the largest 4,059); else the reason it is not kept
 import {WorldChoices, keptChoices, mergeChoices, mountedChoices, RECIPE_BYTES} from './world-choices.mjs';
+import {recipeSelector} from './replay-recipe.mjs';
 export {RECIPE_BYTES};
 export function recipeDataOf(recipe, world) {
   let why = null;
@@ -4605,7 +4606,7 @@ async function runPairOnce(opts) {
       ? completingAim(behaviourRecords, Math.min(n, completingFloor()), i => drawnIndex(i) >= 0, r => changes(r)) : null;
     let aimCount = 0;
     const pairOf = async (recipe) => {
-      if (opts.retired?.recipes.includes(JSON.stringify(recipeDataOf(recipe, null)))) return null;
+      if (opts.retired?.recipes.includes(recipeSelector(recipeDataOf(recipe, null)))) return null;
       step('search', recipe.from); const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return searchFree({ sides, oP, oC }, () => mountSides(recipe.from, recipe)); };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
     let unconfirmed = 0;
@@ -4704,7 +4705,7 @@ async function runPairOnce(opts) {
   if (wPlan && !harnessAsk && !sawJsx && worldStarts.length && (!diffs.length ? !keepsWorld || worldFits(worldLeft) : (goalHunks && goalHunks.size && !extra.full && shareFits(worldLeft)))) { // (lane w9fd) two draws' worth left, past a witness
     let unconfirmed = 0;
     const pairOf = async (recipe, world) => {
-      if (opts.retired?.recipes.includes(JSON.stringify(recipeDataOf(recipe, world)))) return null;
+      if (opts.retired?.recipes.includes(recipeSelector(recipeDataOf(recipe, world)))) return null;
       step('world', recipe.from); const sides = await mountSides(recipe.from, recipe, world); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return searchFree({ sides, oP, oC }, () => mountSides(recipe.from, recipe, world)); };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
     const run = async (recipe, world) => {

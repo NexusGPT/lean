@@ -1,4 +1,5 @@
 // A search is possible only when the matching replay retired every witness.
+import {savedRecipe, recipeSelector} from './replay-recipe.mjs';
 import {createHash} from 'node:crypto';
 import {broken} from '../break.mjs';
 import {completingFloor, reachOf, reachRule, sameKeys} from '../reach-row.mjs';
@@ -9,7 +10,7 @@ function retiredInputs(kept) {
   const draws = [], quietDraws = [], recipes = [], programs = [];
   for (const w of kept) {
     if (Number.isSafeInteger(w.input) && w.input >= 0) (w.quiet || w.record?.quiet ? quietDraws : draws).push(w.input);
-    else if (w.recipeData?.recipe) recipes.push(JSON.stringify({recipe:w.recipeData.recipe,world:w.recipeData.world ?? null}));
+    else if (w.recipeData?.recipe) recipes.push(recipeSelector(w.recipeData));
     else if (Array.isArray(w.programData)) programs.push(JSON.stringify(w.programData));
     else return null;
   }
@@ -40,8 +41,17 @@ export async function resumeUnit(it, judge) {
   if (r.verdict === 'WITNESS') {
     let why;
     for (const w of r.witnesses ?? []) {
-      const fresh = await judge(w);
-      if (fresh.result === 'repeats') return finish('WITNESS',fresh.why,{witness:{input:w.input,args:w.args,where:w.where},replay:fresh});
+      const witness = {input:w.input, args:w.args, where:w.where};
+      if (!w.where) Object.assign(witness,{parent:w.parent,candidate:w.candidate});
+      if (w.recipeData) witness.recipeData = savedRecipe(w.recipeData);
+      for (const key of ['programData','worldChoices','through']) {
+        if (w[key] !== undefined) witness[key] = w[key];
+      }
+      const quiet = w.quiet ?? w.record?.quiet;
+      if (quiet) witness.quiet = quiet;
+      const saved = JSON.parse(JSON.stringify(witness));
+      const fresh = await judge(saved);
+      if (fresh.result === 'repeats') return finish('WITNESS',fresh.why,{witness:saved,replay:fresh});
       why ??= fresh.why;
     }
     return finish('ASK',why ?? 'the resumed search kept no repeatable witness');
