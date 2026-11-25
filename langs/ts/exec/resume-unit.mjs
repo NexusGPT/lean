@@ -1,4 +1,5 @@
 // A search is possible only when the matching replay retired every witness.
+import {conflictingWorld} from './world-choices.mjs';
 import {savedRecipe, recipeSelector} from './replay-recipe.mjs';
 import {createHash} from 'node:crypto';
 import {broken} from '../break.mjs';
@@ -24,6 +25,8 @@ export async function resumeUnit(it, judge) {
   const finish = (verdict, why, extra = {}) => ({verdict,reason:[why,words].filter(Boolean).join('; '),compared,...extra});
   if (broken('retire-ordinary-equal')) return finish('ASK','retirement is disabled');
   const kept = it.kept;
+  const conflict = conflictingWorld(exact) || kept?.map(conflictingWorld).find(Boolean);
+  if (conflict) return finish('ASK',conflict.why,{worldChoices:conflict.worldChoices});
   if (!it.historyPlan || !ledger?.eligible || ledger.version !== 3 || !words || exact.unit !== it.unit ||
       (exact.result ?? exact.word) !== 'does not repeat' || exact.nonrepeat?.failed !== 'ordinary-equal' ||
       ledger.signature !== keptSignature(createHash,it.unit,it.historyPlan,kept) ||

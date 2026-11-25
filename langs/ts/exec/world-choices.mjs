@@ -1,5 +1,15 @@
 // Store the fake's choices, never a unit result. Both versions replay one
 // common choice for the same operation, site and occurrence.
+import {broken} from '../break.mjs';
+
+export function conflictingWorld(witness) {
+  if (witness?.worldChoices?.conflict !== true || broken('witness-world-choices')) return null;
+  return {
+    why:'the replay world is not common: the same fake request received different effective choices',
+    worldChoices:{version:1,conflict:true}
+  };
+}
+
 export const RECIPE_BYTES = 4096;
 const menu = new Set(['fake','null','undefined','list','empty','zero','false','true']);
 const kinds = new Set(['fault','menu','typed','drawn','number','string','boolean']);
