@@ -1,0 +1,43 @@
+{
+  "why": "An awaited method is the source of an indexed reply. Both declared element types must admit the field value. The unit must complete its changed statement.",
+  "pr": {
+    "rows": [
+      {
+        "file": "index.ts",
+        "unit": "dispatch",
+        "verdict": "WITNESS",
+        "reach": {
+          "targets": 2,
+          "reached": 2
+        }
+      },
+      {
+        "file": "index.ts",
+        "unit": "prepare",
+        "verdict": "WITNESS",
+        "reach": {
+          "targets": 2,
+          "reached": 2
+        }
+      },
+      {
+        "file": "index.ts",
+        "unit": "excluded",
+        "notVerdict": "WITNESS",
+        "reach": {
+          "targets": 2,
+          "reached": 0
+        }
+      },
+      {
+        "file": "index.ts",
+        "unit": "rejected",
+        "notVerdict": "WITNESS",
+        "reach": {
+          "targets": 2,
+          "reached": 0
+        }
+      }
+    ]
+  }
+}
