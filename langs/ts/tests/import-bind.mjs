@@ -59,7 +59,7 @@ async function definitionPairs() {
     ['effectful initializer', 'export const helper = make();', 'export const helper = make();', false, false],
     ['different export channel', impl(1), 'export default function helper(n: number) { return n; }', false, false],
   ]) {
-    const roots = {}, files = {};
+    const roots = {}, files = {}, loaded = {};
     for (const [side, body] of [['parent',before], ['candidate',after]]) {
       const d = roots[side] = path.join(tmp,label,side);
       fs.mkdirSync(d,{recursive:true});
@@ -68,10 +68,31 @@ async function definitionPairs() {
       fs.writeFileSync(path.join(d,dest+'.ts'),body);
       if (spec === 'middle') fs.writeFileSync(path.join(d,'middle.ts'),"export { helper } from './first';\n");
       files[side] = path.join(d,'main.ts'); fs.writeFileSync(files[side],use('./'+spec));
+      loaded[side] = new Map([[files[side]+'\0./'+spec, path.join(d,spec+'.ts')],
+        [path.join(d,'middle.ts')+'\0./first', path.join(d,'first.ts')]]);
     }
-    const row = rebindings(files.parent,files.candidate,roots).find(r=>r.name==='helper');
+    const row = rebindings(files.parent,files.candidate,roots,loaded).find(r=>r.name==='helper');
     check(label, row?.same===want, JSON.stringify(row));
   }
+  for (const [label, declaration, expected] of [
+    ['exported arrow moves', 'export const helper = (n: number) => n + 1;', true],
+    ['mutable local moves', 'let helper = (n: number) => n + 1;', false],
+    ['initialization call moves', 'const helper = make();', false],
+  ]) {
+    const roots = {}, files = {}, loaded = {};
+    for (const side of ['parent','candidate']) {
+      const d = roots[side] = path.join(tmp,label,side);
+      fs.mkdirSync(d,{recursive:true}); files[side] = path.join(d,'main.ts');
+      const local = side === 'parent';
+      const library = path.join(d,'core.ts');
+      fs.writeFileSync(library, declaration.startsWith('export ') ? declaration : 'export '+declaration);
+      fs.writeFileSync(files[side], (local ? declaration : "import {helper} from './core';") + '\nexport function read(n:number) { return helper(n); }\n');
+      loaded[side] = new Map([[files[side]+'\0./core',library]]);
+    }
+    const row = rebindings(files.parent,files.candidate,roots,loaded).find(r=>r.name==='helper');
+    check(label,row?.same===expected,JSON.stringify(row));
+  }
+
 }
 await definitionPairs();
 
