@@ -754,6 +754,16 @@ export class Environment {
         }
         const answer = tspec && tspec.kind === 'method' ? env.typed(`${path}()#${k}`, siteReturns(tspec, args)) : env.answer(`${path}()#${k}`); // the declared return type answers, else the varied answer
         const settled = handedRuns ? settleAfterHanded(answer, handedRuns, !!env.answers) : answer; // (lane m-world-restate) named only on the writer's runs (env.answers)
+        // Preserve the generic dependency's own answer at load. An opaque answer is
+        // identified by its actual cached reference. No unit result enters this record.
+        if (env.loading && env.loadAnswers?.length === 0 && !broken('import-value-replay') && !model &&
+            !wrote && !env.loadDrive && settled === answer && typeof answer === 'function') {
+          const key = `${path}()#${k}`;
+          if (env.cache.get(key) === answer && answer.__isFake === true && answer.__fakePath === key &&
+              Object.getPrototypeOf(answer) === Function.prototype) {
+            env.loadAnswers.push({ importCall: path, identity: key, prototype: 'Function.prototype', rawArgs: args });
+          }
+        }
         env.callAnswers?.set(`${path}()#${k}`, { value: answer, wrote });
         return settled;
       },

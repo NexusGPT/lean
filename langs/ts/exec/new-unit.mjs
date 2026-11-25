@@ -1362,6 +1362,10 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     const slot = mod.namespace[mod.leanUnitSlot];
     const loadTrace = env.trace.slice(environmentMark); // (lane w9dj) the module's own load, past the environment's install
     const out = { exports: { ...mod.namespace, __lean_units: typeof slot === 'function' ? slot() : slot }, fakes: [...fakeNames], real: [...realNames], loadTrace, decorated: env.decorated ?? null, graph: [...cache.keys()], links, kinds, environmentEntries: environmentMark, runner, syntheticBindings, held: () => heldBindings(cache), modelled: loadTrace.filter((t) => env.fakeModels?.byPath.get(t.path)).map((t) => t.path), /* (lane w9cq) read off the models' memo of the load's own lookups: env.modelOf would make a model the load never made */ loadAnswers: env.loadAnswers ?? [], loadCoercions: env.loadCoercions ?? [], heldGlobals: [...heldGlobals], ...(body ? { body } : {}) };
+    out.hostReference = (name, value) => {
+      const desc = Object.getOwnPropertyDescriptor(g, name);
+      return !!desc && Object.hasOwn(desc, 'value') && desc.value === value;
+    };
     out.originals = [...originalFiles]; out.metUnmocked = [...metUnmocked]; // (lane m-mock-factory)
     Object.defineProperty(out, 'repoModules', { value: () => [...cache].filter(([f]) => path.resolve(f) !== path.resolve(file) && !/[\\/]node_modules[\\/]/.test(f)), enumerable: false }); // (lane m-hard-ask, design/new-unit-installed.md) boundOutcome
     Object.defineProperty(out, 'unitText', { value: () => { for (const [f, m] of cache) if (path.resolve(f) === path.resolve(file)) return m.leanJs ?? null; return null; }, enumerable: false });
@@ -2108,6 +2112,40 @@ function caseRecord(call) {
   const world = rec.world ? { ...rec.world, ...(Array.isArray(rec.world.trace) ? { trace: rec.world.trace.filter((t) => ours(t.path)) } : {}), ...(Array.isArray(rec.world.answers) ? { answers: rec.world.answers.filter((a) => ours(a?.path)) } : {}), ...(Array.isArray(rec.world.driveSpans) ? { driveSpans: rec.world.driveSpans.filter((x) => { const k = /^#(\d+)/.exec(x?.fn ?? '')?.[1]; return k === undefined || reach.has(k); }) } : {}) } : rec.world;
   return withRunRecord({ ...rec, outcome: { ...rec.outcome, returned: b.returned }, realBound: b.realBound.map(({ value, at, ...x }) => x), ...(boundFns.length ? { boundFns } : {}), ...(rec.drives ? { drives } : {}), ...(rec.world ? { world } : {}) }, rec);
 }
+// Match one dependency's actual load call against the host leaves of its literal arguments.
+function recordedLoadCall(load, note) {
+  if (!load || !note) return null;
+  const { spec, name, leaves } = JSON.parse(note.slice('host argument '.length));
+  const path = `module:${spec}.${name}`;
+  const trace = load.loadTrace.filter((t) => !linkerOrRunner(t, load));
+  const took = load.loadAnswers.filter((a) => a.importCall === path);
+  if (trace.length === 1 && trace[0].op === 'call' && trace[0].path === path && took.length === 1) {
+    const args = trace[0].args;
+    // Only literal records, primitive leaves, and references to the named host.
+    // Reject every other marker in the rendering, including truncated values.
+    const seen = new Set();
+    const known = (value, steps) => {
+      const index = leaves.findIndex((l) => JSON.stringify(l.steps) === JSON.stringify(steps));
+      if (index >= 0) {
+        const host = leaves[index].host;
+        let raw = took[0].rawArgs;
+        for (const step of steps) {
+          const desc = raw && Object.getOwnPropertyDescriptor(raw, step);
+          if (!desc || !Object.hasOwn(desc, 'value')) return false;
+          raw = desc.value;
+        }
+        if (!load.hostReference(host, raw) || typeof value?.$fake !== 'string' || Object.keys(value).length !== 1) return false;
+        seen.add(index); return true;
+      }
+      return value === null || ['number', 'string', 'boolean'].includes(typeof value) ||
+        (value && typeof value === 'object' && !Array.isArray(value) &&
+         Object.entries(value).every(([key, v]) => !key.startsWith('$') && known(v, [...steps, key])));
+    };
+    if (args.every((a, i) => known(a, [i])) && seen.size === leaves.length)
+      return { spec, name, args, hosts: leaves, identity: took[0].identity, prototype: took[0].prototype };
+  }
+  return null;
+}
 function caseRecordOf({ i, step, shown, env, observation, decl, threw, thenable, sync, world, answers, graph, requests, callbacks }) {
   // (lane w9do) what this input's own load answered that a test restates at load, and what closed its load stubs: each
   // input loads the module afresh, under its own draws (new-test.mjs loadsOf, stubsOf)
@@ -2115,6 +2153,7 @@ function caseRecordOf({ i, step, shown, env, observation, decl, threw, thenable,
   if (graph?.load?.notes && [...graph.load.notes.keys()].some((entry) => entry.startsWith('host identity ')) && env.lastLoad?.syntheticBindings) {
     importValues = [];
     for (const [spec, mod] of env.lastLoad.syntheticBindings) {
+      if (mod.status !== 'evaluated') continue;
       for (const name of env.lastLoad.links.get(spec) ?? []) {
         const value = mod.namespace[name];
         if (typeof value === 'function' && value.__isFake === true && typeof value.__fakePath === 'string') {
@@ -2123,8 +2162,10 @@ function caseRecordOf({ i, step, shown, env, observation, decl, threw, thenable,
       }
     }
   }
+  const argsNotes = [...(graph?.load?.notes?.keys() ?? [])].filter((entry) => entry.startsWith('host argument '));
+  const importCall = argsNotes.length === 1 ? recordedLoadCall(env.lastLoad, argsNotes[0]) : null;
   const ask = graph?.load && env.lastLoad ? env.lastLoad.ask : null;
-  return withDriveReach(env, newProbes, { i, step, ...(importValues ? { importValues } : {}), ...(env.machineActs?.length ? { acts: env.machineActs.slice() } : {}), /* (lane r3-no-real-act) */ ...(env.envUnset?.size && !broken('env-unset-at-load') ? { envUnset: [...env.envUnset].sort() } : {}), /* (design/program-facts.md) the variables read unset at load */ ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length || ask.globals?.length || ask.coerced?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.coerced?.length ? { coerced: ask.coerced } : {}), ...(ask.made?.length ? { made: ask.made } : {}), ...(ask.globals?.length ? { globals: ask.globals } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
+  return withDriveReach(env, newProbes, { i, step, ...(importValues ? { importValues } : {}), ...(argsNotes.length ? { importCall } : {}), ...(env.machineActs?.length ? { acts: env.machineActs.slice() } : {}), /* (lane r3-no-real-act) */ ...(env.envUnset?.size && !broken('env-unset-at-load') ? { envUnset: [...env.envUnset].sort() } : {}), /* (design/program-facts.md) the variables read unset at load */ ...(ask && (ask.answers.length || ask.closed.length || ask.made?.length || ask.globals?.length || ask.coerced?.length) ? { load: { answers: ask.answers, closed: ask.closed, ...(ask.coerced?.length ? { coerced: ask.coerced } : {}), ...(ask.made?.length ? { made: ask.made } : {}), ...(ask.globals?.length ? { globals: ask.globals } : {}) } } : {}), args: shown, reached: newProbes ? newProbes.statements.filter((t) => env.siteState.hits?.has(t)) : null, taken: newProbes && env.siteState.hits ? [...env.siteState.hits].filter((h) => !newProbes.statements.includes(h)) : null, outcome: threw ? { threw: render(observation.raw?.threw), declared: !!declaredThrow(decl, observation.raw?.threw) } : { returned: observation.drives?.length ? observation.outcome.returned : render(observation.raw?.returned) }, drives: drivesOf(observation.drives, env), ...(callbacks?.length ? { callbacks } : {}), thenable, sync,
     ...(world.length || answers.length || requests.length ? { world: { answers, trace: requests.map(({ op, path: p, args }) => ({ op, path: p, args })), pending: [...observation.pending.map((x) => x.op), ...(observation.drives ?? []).flatMap((d) => (Array.isArray(d.pending) ? d.pending.map((x) => x?.op ?? 'pending') : d.pending ? ['pending'] : []))], graph, ...((t) => (t ? { timers: t } : {}))(timersOf(env, observation, requests)), ...(observation.drives?.length && !broken('hs-world-callbacks') ? { driveSpans: observation.drives.map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length, pending: Array.isArray(d.pending) ? d.pending.length : d.pending ? 1 : 0 })) } : {}) } } : {}) }); // (lane hs-newcode-callbacks) each drive's requests and armed work, in requestsOf's order: a drive set aside takes them with it
 }
 // the case of an admitted call, or null when the call asked the world and is no case. A call that asked the world is a
@@ -3688,9 +3729,54 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
   };
   const loaderConst = (df, name) => (!broken('hs-newunit-world3-loader-consts') && path.resolve(df.fileName) !== path.resolve(start.getSourceFile().fileName) && loaderOnly(df, name) ? [] : null); // the declaring file's place: the unit's own file is loaded under the candidate's name, its place lean's own
   const placeOf = (n, f) => (!broken('hs-newcode-load-loader-place') && (n.text === '__filename' || n.text === '__dirname') && path.resolve(f.fileName) !== path.resolve(start.getSourceFile().fileName) ? [] : null);
+  // A host reference inside literal arguments of a top-level call to a named
+  // package import. Cross-check its path against the actual load request below.
+  const loadCallArgument = (n) => {
+    if (broken('import-value-replay') || !stubbedByName(n.text)) return null;
+    let arg = n;
+    while (ts.isPropertyAssignment(arg.parent) && arg.parent.initializer === arg &&
+           ts.isObjectLiteralExpression(arg.parent.parent)) arg = arg.parent.parent;
+    const call = arg.parent;
+    if (!ts.isCallExpression(call) || !call.arguments.includes(arg) || !ts.isIdentifier(call.expression)) return null;
+    const declaration = call.parent;
+    if (!ts.isVariableDeclaration(declaration) || declaration.initializer !== call ||
+        !ts.isVariableStatement(declaration.parent.parent) || !ts.isSourceFile(declaration.parent.parent.parent)) return null;
+    const binding = checker.getSymbolAtLocation(call.expression)?.declarations?.find(ts.isImportSpecifier);
+    if (!binding) return null;
+    const spec = binding.parent.parent.parent.moduleSpecifier.text;
+    const name = (binding.propertyName ?? binding.name).text;
+    if (!loaded.syntheticBindings?.has(spec)) return null;
+    const leaves = [];
+    const visit = (x, steps) => {
+      if (ts.isObjectLiteralExpression(x)) {
+        const keys = new Set();
+        return x.properties.every((p) => {
+          if (!ts.isPropertyAssignment(p) || !(ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ||
+              keys.has(p.name.text) || p.name.text === '__proto__') return false;
+          keys.add(p.name.text);
+          return visit(p.initializer, [...steps, p.name.text]);
+        });
+      }
+      if (ts.isIdentifier(x) && stubbedByName(x.text)) {
+        const sym = checker.getSymbolAtLocation(x);
+        if (sym && !ambientOnly(sym)) return false;
+        leaves.push({ steps, host: x.text });
+        return true;
+      }
+      return ts.isStringLiteral(x) || ts.isNumericLiteral(x) || [ts.SyntaxKind.NullKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword].includes(x.kind);
+    };
+    if (!call.arguments.every((x, i) => visit(x, [i]))) return null;
+    // Use a side-effect-free host reference of this VM. The trace's actual
+    // argument shape and the export's own answer are checked afresh per draw.
+    return { spec, name, leaves };
+  };
   const noteGlobal = (n, file) => {
     if (identityOnly(n)) note(`host identity ${n.text} (${at(n)})`, []);
-    else note(`names ${n.text} (${at(n)})`, placeOf(n, file) ?? namedOutside(n, file));
+    else {
+      const arg = loadCallArgument(n);
+      if (arg) note(`host argument ${JSON.stringify(arg)}`, [arg.spec]);
+      else note(`names ${n.text} (${at(n)})`, placeOf(n, file) ?? namedOutside(n, file));
+    }
   };
   // (lane w9ex) a module the unit loads dynamically links what its value imports reach (a side-effect import, an export
   // from, an import-equals of a module): their load-time code runs then, so none of them is unloaded

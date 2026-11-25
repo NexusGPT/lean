@@ -9,10 +9,11 @@
           "kind": "new:proposed-test",
           "text": "unexpected import arguments",
           "check": {
+            "passed": 1,
             "failed": 0
           },
           "mutants": {
-            "confirmed": 1
+            "confirmed": 2
           },
           "world": {
             "loadCalls": [
@@ -35,7 +36,8 @@
                     "host": "process"
                   }
                 ],
-                "identity": "module:adapter.prepare()#1"
+                "identity": "module:adapter.prepare()#1",
+                "prototype": "Function.prototype"
               }
             ]
           }
