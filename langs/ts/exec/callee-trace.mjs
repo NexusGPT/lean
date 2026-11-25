@@ -20,6 +20,7 @@ import { types } from 'node:util';
 import vm from 'node:vm';
 import { ts } from '../common.mjs';
 import { broken } from '../break.mjs'; // the one --break convention (A6; names in tests/break.mjs)
+import { callMemoryProbe } from './call-memory.mjs'; // (the lead, design/call-memory.md) the heap read at the marks of a guarded call
 
 export const CHECKED_PER_SITE = 64, GRAPH_LIMIT = 5000, PRIOR_LIMIT = 512;
 const mapEntries = Map.prototype.entries, setValues = Set.prototype.values, dateTime = Date.prototype.getTime, fnText = Function.prototype.toString;
@@ -94,7 +95,7 @@ export function factCall(env, pos, receiver, fn, args) {
 
 // the hook the sandbox hands the compiled file as `__lean_site.f` (exec/run.mjs sandbox): defined here so that a built-in
 // called through it still names the unit's file as its caller (transitions.mjs callerFile skips this file's frames)
-export const factHook = (env) => (pos, receiver, fn, ...args) => factCall(env, pos, receiver, fn, args);
+export const factHook = (env) => (pos, receiver, fn, ...args) => { callMemoryProbe(); return factCall(env, pos, receiver, fn, args); }; // (the lead, design/call-memory.md) every marked call is a place where a guarded call's memory is read
 // (lane m-hard-survivors-read-parity, design/read-parity.md) a marked call whose callee is no function: the engine's
 // TypeError, its text the call's own callee as the program wrote it, raised after the arguments were evaluated (they are
 // this function's arguments), never a second read of the callee

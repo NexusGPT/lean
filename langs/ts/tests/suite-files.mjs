@@ -41,6 +41,7 @@ export const JOINED = [
   'tests/break-trace.mjs',
   'tests/budget-input.mjs',
   'tests/call-answers-first.mjs',
+  'tests/call-memory.mjs',
   'tests/callback-capture.mjs',
   'tests/ci/inline.test.mjs',
   'tests/ci/refusals.test.mjs',

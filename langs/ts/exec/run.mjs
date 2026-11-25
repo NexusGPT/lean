@@ -32,6 +32,7 @@ import { guard as libGuard } from './guard-state.mjs'; // (design/lib-outside-ca
 import { buildPlatformLib } from './fakes/web/platform.mjs';
 import crypto from 'node:crypto';
 import { broken } from '../break.mjs';
+import { callMemoryEnter, callMemoryLeave } from './call-memory.mjs'; // (the lead, design/call-memory.md)
 import { drawSearch, drawnWords, moduleTexts, noteLoadedUnder, ENV_DRAW_CANDIDATES } from './env-draw.mjs';
 import { runnerRow } from './runner-table.mjs'; // (lane m-envload) the runner's own import.meta.env keys (metaEnv) // (lane m-envload, design/env-draw.md)
 import { joinRealms } from './realm-join.mjs'; // (lane m-hard-survivors-class-identity)
@@ -2042,9 +2043,13 @@ function guardedCall(env, fn, ms) {
   // that ends is a timeout when its CPU passed ms. Noted on env.timeoutStop. LEAN_BREAK=load-cpu-bound: as before
   const cpuRule = !broken('load-cpu-bound'); // the stop is only ever set here, cleared by the caller before each input (new-unit.mjs)
   const factor = cpuRule ? readLoadFactor() : null;
-  try { const r = vm.runInContext('__leanCall()', env.ctx, { timeout: Math.max(1, cpuRule ? Math.round(ms * factor) : wallAllowance(ms)) }); if (cpuRule ? cpuSpentMs(u0) > ms : Date.now() - t0 > ms && cpuSpentMs(u0) > ms) { if (cpuRule) env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)) }; throw new CallTimeout(ms); } return r; } // past the bound both ways: a timeout, as on an idle machine
-  catch (e) { if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') { if (cpuRule) { const c = cpuSpentMs(u0); env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(c), ...(c < 0.9 * ms ? { guard: true, wallMs: Date.now() - t0, loadFactor: Math.round(factor * 100) / 100 } : {}) }; } if (runnerDebug) debugSay(`call bound ${ms} ms: synchronous, wall ${Date.now() - t0} ms cpu ${Math.round(cpuSpentMs(u0))} ms; at ${stoppedAt(env)}; ${debugTrace(env, tr0)}`); throw new CallTimeout(ms); } throw e; }
-  finally { restoreHostState(held); libGuard.depth--; delete env.ctx.__leanCall; closeWindow(w); }
+  // (the lead, design/call-memory.md) the call is bounded in memory too: the marks of the unit's file read the heap while
+  // it runs (callee-trace.mjs factHook); a stop raised there is read here when the call ends, however it ended, and the
+  // observation is a timed-out one whose bound is named `call, memory` (cutKind). LEAN_BREAK=call-memory: nothing is read
+  callMemoryEnter(); let memRead = false; const memStop = () => { if (memRead) return null; memRead = true; return callMemoryLeave(); };
+  try { const r = vm.runInContext('__leanCall()', env.ctx, { timeout: Math.max(1, cpuRule ? Math.round(ms * factor) : wallAllowance(ms)) }); { const m = memStop(); if (m) { env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)), memory: m }; throw new CallTimeout(ms); } } if (cpuRule ? cpuSpentMs(u0) > ms : Date.now() - t0 > ms && cpuSpentMs(u0) > ms) { if (cpuRule) env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)) }; throw new CallTimeout(ms); } return r; } // past the bound both ways: a timeout, as on an idle machine
+  catch (e) { { const m = memStop(); if (m && !(e instanceof CallTimeout)) { env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(cpuSpentMs(u0)), memory: m }; throw new CallTimeout(ms); } } if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') { if (cpuRule) { const c = cpuSpentMs(u0); env.timeoutStop = { bound: 'call', ms, cpuMs: Math.round(c), ...(c < 0.9 * ms ? { guard: true, wallMs: Date.now() - t0, loadFactor: Math.round(factor * 100) / 100 } : {}) }; } if (runnerDebug) debugSay(`call bound ${ms} ms: synchronous, wall ${Date.now() - t0} ms cpu ${Math.round(cpuSpentMs(u0))} ms; at ${stoppedAt(env)}; ${debugTrace(env, tr0)}`); throw new CallTimeout(ms); } throw e; }
+  finally { memStop(); restoreHostState(held); libGuard.depth--; delete env.ctx.__leanCall; closeWindow(w); }
 }
 // (design/clock-cuts.md) which bound cut a timed-out observation, from the notes the bounds leave (guardedCall's
 // env.timeoutStop, withTimeout's worldDeadline.stop, the world's refusal past its deadline); never read for a verdict
@@ -2053,7 +2058,7 @@ const cutKind = (env, o, ws0) => {
   const ws = worldDeadline.stop !== ws0 ? worldDeadline.stop : null;
   if (ws && ws.bound === 'await') return ws.unsettled ? 'await, unsettled' : 'await';
   const cs = env?.timeoutStop;
-  if (cs && cs.bound === 'call') return cs.guard ? 'call, starved' : 'call';
+  if (cs && cs.bound === 'call') return cs.memory ? 'call, memory' : cs.guard ? 'call, starved' : 'call'; // (design/call-memory.md) the call's memory bound
   return 'unknown';
 };
 // (m-hard-ask, design/clock-cuts.md, second form) beside the counts: `cut`, every input a clock cut in the draws' order
