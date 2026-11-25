@@ -2333,7 +2333,11 @@ function newRecordText(x) {
   if (x.kind === 'new:nan') return `input ${x.input}${args}: returned NaN${x.at ? ` at \`${x.at}\`` : ''} out of an input that holds none (${x.inputs} input(s))`;
   if (x.kind === 'new:unread' || x.kind === 'new:ignored') return `the parameter \`${x.param}\` ${x.kind === 'new:unread' ? 'is never named by the body' : 'changes nothing'}: on ${x.trials} drawn inputs, replacing it alone left the returned value and the other arguments unchanged`;
   if (x.kind === 'new:module') return `${x.claim}${x.requests?.length ? `; requests at load: ${x.requests.slice(0, 4).map((r) => `\`${r.what}\``).join(', ')}${x.requests.length > 4 ? ' and more' : ''}` : '; no request at load'}${x.armed?.length ? `; armed: ${x.armed.slice(0, 4).map((r) => `\`${r.what}\``).join(', ')}` : ''}; exports ${x.exports?.length ?? 0} key(s)`;
-  if (x.kind === 'new:proposed-test') return `a test from the unit's behaviour: ${x.cases} case(s) of ${x.closed} closed call(s), completing ${x.statements?.reached ?? '?'} of ${x.statements?.listed ?? '?'} statements${x.mutants && !x.mutants.error ? `, telling apart ${x.mutants.killed} of ${x.mutants.planted} planted mutants` : ''}, passing under lean's runner model${x.check ? ` (${x.check.passed} of ${x.check.selected})` : ''}; proposed at \`${x.file}\` (${x.runner})`;
+  if (x.kind === 'new:proposed-test') {
+    const score = x.mutants?.written;
+    const scored = score ? `, written test ran against ${score.ran} planted changes and caught ${score.caught}${score.ran === 0 ? ` (${score.words})` : ''}` : '';
+    return `a test from the unit's behaviour: ${x.cases} case(s) of ${x.closed} closed call(s), completing ${x.statements?.reached ?? '?'} of ${x.statements?.listed ?? '?'} statements${x.mutants && !x.mutants.error ? `, telling apart ${x.mutants.killed} of ${x.mutants.planted} planted mutants` : ''}${scored}, passing under lean's runner model${x.check ? ` (${x.check.passed} of ${x.check.selected})` : ''}; proposed at \`${x.file}\` (${x.runner})`;
+  }
   return x.reason ?? '';
 }
 
