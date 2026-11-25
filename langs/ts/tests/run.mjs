@@ -1023,8 +1023,12 @@ async function adviceLabels(add) {
     ['deleted-place', scriptRow('runtime', 'deleted-place', 'changedLines gives a side that lost lines a gap and a replacement none; pair deleted_place through pr.mjs: a cleanup deleted from or added to a catch is a WITNESS, a local\'s cleanup stays PASS-bounded, a catch no input enters stays ASK', [path.join(here, 'deleted-place.mjs')], lastLine)],
     ['deleted-place-break', async (R, add) => { const r = await R.run('node', [path.join(here, 'deleted-place.mjs'), '--break']); add('runtime', 'deleted-place --break', 'red without the mechanism', r.status === 1, (r.stdout + r.stderr).trim().split('\n').filter((l) => l.startsWith('FAIL')).join(' | ').slice(0, 300)); }],
     // (lane m-catch-deleted-change, design/completing-floor.md) a bounded PASS names the inputs that complete its changed statements (reach.completing) and asks under the floor
+    ['replay-retired', scriptRow('runtime', 'replay-retired', 'retire ordinary-equal witnesses and replay retained alternatives', [path.join(here, 'replay-retired.mjs')], lastLine)],
+    ['replay-resume', scriptRow('runtime', 'replay-resume', 'resume one unit inside the remaining pull request budget', [path.join(here, 'replay-resume.mjs')], lastLine)],
+    ['replay-world-choices', scriptRow('runtime', 'replay-world-choices', 'mount the effective choices of the witnessing fake', [path.join(here, 'replay-world-choices.mjs')], lastLine)],
     ['cpu-cut-inputs', scriptRow('runtime', 'cpu-cut-inputs', 'read input cost and size from the existing processor-cut record', [path.join(here, 'cpu-cut-inputs.mjs')], lastLine)],
     ['replay-history-stop', scriptRow('runtime', 'replay-history-stop', 'keep the completed comparison when history stops', [path.join(here, 'replay-history-stop.mjs')], lastLine)],
+    ['replay-key-order', scriptRow('runtime', 'replay-key-order', 'compare the recorded key order', [path.join(here, 'replay-key-order.mjs')], lastLine)],
     ['replay-draw-history', scriptRow('runtime', 'replay-draw-history', 'replay the original prefix after an equal early fault', [path.join(here, 'replay-draw-history.mjs')], lastLine)],
     ['replay-nonrepeat-detail', scriptRow('runtime', 'replay-nonrepeat-detail', 'bounded observations from a nonrepeating exact replay', [path.join(here, 'replay-nonrepeat-detail.mjs')], lastLine)],
     ['clock-timeline', scriptRow('runtime', 'clock-timeline', 'the seed and fired timers drive one observable timeline', [path.join(here, 'clock-timeline.mjs')], lastLine)],

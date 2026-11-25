@@ -3,6 +3,8 @@
 // input on both versions through lane B (opts.replay) and returns lane B's result. The answer is one of three words:
 // repeats, does not repeat, cannot be replayed, with its reason; never a guess.
 import { broken } from '../break.mjs';
+import {conflictingWorld} from './world-choices.mjs';
+import {restoredRecipe} from './replay-recipe.mjs';
 const text = (v) => JSON.stringify(v);
 export const RESULTS = { repeats: 0, 'does not repeat': 1, 'cannot be replayed': 3 };
 // (design/witness-replay.md, "A difference that holds at one place") Every place (a path of keys into the two results) at
@@ -138,15 +140,26 @@ export async function judgeWitness({ unit, w, once, historyPlan, checkpoint, all
   if (!w || typeof w !== 'object') return out('cannot be replayed', 'no witness');
   // a search's or the world's witness is replayed from its recipe kept as data (recipeData: the change objects and the
   // world's answers); one kept only as text, or a program run, is not
+  const conflict = conflictingWorld(w);
+  if (conflict) return {result:'does not repeat',...conflict};
   const isProgram = typeof w.input === 'string' && /^program \d+$/.test(w.input);
   // (lane m-hard-ask-own-names) a witness with no input (a row that is no witness, a record without one) is answered, never
   // thrown at: text(undefined) is no string. LEAN_BREAK=replay-no-input: read on, as before
   if (w.input === undefined && !broken('replay-no-input')) return out('cannot be replayed', 'the witness holds no input');
-  const rd = Number.isInteger(w.input) ? null : isProgram ? (Array.isArray(w.programData) ? { program: w.programData } : null) : (w.recipeData && w.recipeData.recipe ? { recipe: w.recipeData.recipe, world: w.recipeData.world ?? null } : null);
+  let rd = Number.isInteger(w.input) ? null : isProgram ? (Array.isArray(w.programData) ? { program: w.programData } : null) : restoredRecipe(w.recipeData);
   if (!Number.isInteger(w.input) && !rd) return out('cannot be replayed', w.recipeData?.omitted ? `the witness's recipe was not kept as data: ${w.recipeData.omitted}` : isProgram ? `the program witness keeps its program only as steps of rendered arguments (no programData)` : `the witness's input is not a drawn one (${text(w.input).slice(0, 160)}): its changes are kept only as text in its record (no recipeData)`);
+  if (w.worldChoices && !broken('witness-world-choices')) {
+    if (!w.worldChoices.omitted) {
+      const {mountedChoices} = await import('./world-choices.mjs');
+      if (!mountedChoices(w.worldChoices)) return out('cannot be replayed','the witness has an invalid or oversized effective choice record');
+      rd = {...rd,worldChoices:w.worldChoices};
+    }
+  }
   // the recorded difference: both full results, or (a row keeps only the difference) its where: the field, the path at it
   // and each side's value there, as lane B's firstDifference wrote them
-  const full = !!(w.parent && w.candidate), wh = w.where && typeof w.where.field === 'string' && 'parent' in w.where && 'candidate' in w.where ? w.where : null;
+  const keyOrder=w.where?.field==='key order' && !broken('witness-key-order');
+  if (keyOrder) rd={...rd,orderAt:w.where.at};
+  const full = !keyOrder && !!(w.parent && w.candidate), wh = w.where && typeof w.where.field === 'string' && 'parent' in w.where && 'candidate' in w.where ? w.where : null;
   if (!full && !wh) return out('cannot be replayed', 'the witness holds no recorded result of each side and no recorded difference (where)');
   const diffOf = (d) => (d ? text({ field: d.field, at: d.at ?? '', parent: d.parent, candidate: d.candidate }) : null);
   // the way two results differ: every field of the two results whose values differ, with each side's value at it (all of
@@ -178,7 +191,7 @@ export async function judgeWitness({ unit, w, once, historyPlan, checkpoint, all
   })();
   // (design/witness-replay.md, "A difference that holds at one place") LEAN_BREAK=replay-stable-paths: a record not
   // given again stops here, and the moved run is judged whole, never by its places, as before
-  const places = !broken('replay-stable-paths');
+  const places = !keyOrder && !broken('replay-stable-paths');
   if (notAgain && !places) return rejected(notAgain, full ? 'full-result-mismatch' : 'field-mismatch');
   movedAttempted = true;
   const v = (await once(true, field, rd))?.replay;
@@ -214,5 +227,78 @@ export function witnessOf(doc, explicit = {}) {
   const counts = [explicit.n, bound.n].filter(v => v != null).map(Number);
   const unique = xs => xs.length && xs.every(v => Number.isSafeInteger(v) && v === xs[0]);
   const historyPlan = unique(seeds) && unique(counts) ? { seed: seeds[0], n: counts[0] } : null;
-  return { w, historyPlan, seed: w?.record?.seed ?? bound.seed ?? 1, n: bound.n ?? 100, ms: bound.ms ?? 2000 };
+  return { w, kept: keptWitnesses(doc), historyPlan, seed: w?.record?.seed ?? bound.seed ?? 1, n: bound.n ?? 100, ms: bound.ms ?? 2000 };
+}
+// Replay only. An ordinary equal observation retires that witness. Unavailable
+// or unstable evidence never authorizes a new comparison or an agreement.
+export function keptWitnesses(doc) {
+  const main = doc?.witness ?? doc;
+  const seen = new Set(), kept = [];
+  for (const w of [main, ...(Array.isArray(doc?.witnesses) ? doc.witnesses : [])]) {
+    if (!w) continue;
+    const key = text([w.input, w.args, w.where?.field, w.where?.at ?? '', w.where?.parent, w.where?.candidate,
+      w.recipeData, w.programData, w.quiet ?? w.record?.quiet]);
+    if (!seen.has(key)) { seen.add(key); kept.push(w); }
+  }
+  return kept;
+}
+
+const ordinaryEqual = r => !conflictingWorld(r) && r.result === 'does not repeat' && r.nonrepeat?.failed === 'ordinary-equal' &&
+  (!r.historyReplay || r.historyReplay.status === 'compared');
+export const retiredWords = n => n === 1 ? '1 drawn input gave a difference that did not repeat'
+  : `${n} drawn inputs gave differences that did not repeat`;
+
+export function unavailableAlternative(saved, why) {
+  const reason=String(why ?? 'the alternative gave no final item line').slice(0,240);
+  return {...saved,why:saved.why+'; retained alternative unavailable: '+reason,retirement:{...saved.retirement,
+    eligible:false,unavailable:{...saved.retirement.unavailable,result:'cannot be replayed',why:reason}}};
+}
+
+export async function judgeKept({unit, w, kept = [w], historyPlan, judge, checkpointAlternative}) {
+  const first = await judge(w);
+  if (broken('retire-ordinary-equal') || !ordinaryEqual(first)) return first;
+  const {createHash} = await import('node:crypto');
+  const {witnessSides} = await import('./run.mjs');
+  const retired = [], inputs = new Set();
+  let unresolved;
+  const signature = keptSignature(createHash, unit, historyPlan, kept);
+  const ledger=(eligible,extra={})=>({version:3,signature,count:inputs.size,retired:[...retired],eligible,...extra});
+  for (let index = 0; index < kept.length; index++) {
+    const evidence=kept[index], input=witnessSides(evidence.input,evidence.input).parent;
+    const attempt={witness:index,input};
+    let r=first;
+    if(index) {
+      const saved={...first,why:first.why+'; '+retiredWords(inputs.size),
+        retirement:ledger(false,{unavailable:{...attempt,result:'cannot be replayed',why:'no final item line'}})};
+      await checkpointAlternative?.(saved);
+      try { r=await judge(evidence); }
+      catch(error) { r={result:'cannot be replayed',why:String(error?.message ?? error)}; }
+      if (conflictingWorld(r)) {
+        unresolved ??= {...first,worldChoices:r.worldChoices,why:first.why+'; retained witness '+index+': '+r.why};
+        continue;
+      }
+      if(r.result==='cannot be replayed') {
+        unresolved ??= unavailableAlternative(saved,r.why);
+        continue;
+      }
+    }
+    if (ordinaryEqual(r)) {
+      retired.push({...attempt,ordinary:r.nonrepeat.ordinary});
+      inputs.add(text([evidence.input,evidence.quiet ?? evidence.record?.quiet]));
+    } else if (r.result === 'repeats') {
+      const why = retiredWords(inputs.size) + '; retained witness ' + index + ' repeats: ' + r.why;
+      return {...r, why, retirement:ledger(false,{alternative:attempt})};
+    } else unresolved ??= r;
+  }
+  const r = unresolved ?? first;
+  const unavailable=r.retirement?.unavailable;
+  return {...r, why:unavailable ? first.why+'; '+retiredWords(inputs.size)+'; retained alternative unavailable: '+unavailable.why : r.why+'; '+retiredWords(inputs.size),
+    retirement:ledger(!unresolved,unavailable ? {unavailable} : {})};
+}
+
+export function keptSignature(createHash, unit, plan, kept) {
+  const h = createHash('sha256');
+  h.update(text([unit,plan?.seed ?? null,plan?.n ?? null]));
+  for (const w of kept) h.update(text([w.input, w.args, w.where, w.parent, w.candidate, w.recipeData, w.programData, w.worldChoices, w.quiet ?? w.record?.quiet]));
+  return h.digest('hex');
 }

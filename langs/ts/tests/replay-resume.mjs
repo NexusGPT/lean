@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'resume-witness-'));
+const entry=s=>fileURLToPath(new URL('../exec/'+s+'.mjs',import.meta.url));
+try {
+  const parent=path.join(dir,'parent.ts'),candidate=path.join(dir,'candidate.ts'),unit='read';
+  fs.writeFileSync(parent,'export function read(n: number) {\n return n;\n}\n');
+  fs.writeFileSync(candidate,'export function read(n: number) {\n return +n;\n}\n');
+  const seed=1,n=12;
+  const {runPair}=await import('../exec/run.mjs');
+  const opts={parent,candidate,unit,n,seed,project:false,ms:800};
+  const first=await runPair({...opts,replay:{input:1}});
+  const w={input:1,args:first.replay.args,parent:{outcome:{returned:100}},candidate:{outcome:{returned:101}}};
+  const witness={unit,witness:w,bound:{n,seed}};
+  const item={...opts,witness};
+  const file=path.join(dir,'unit.jsonl');
+  const call=(name,x,flags=[])=>{
+    fs.writeFileSync(file,JSON.stringify(x)+'\n');
+    const r=spawnSync(process.execPath,[entry(name),'--list',file,...flags],{encoding:'utf8',maxBuffer:2**24});
+    assert.equal(r.status,0,r.stdout+r.stderr);return JSON.parse(r.stdout.split('\n')[0]);
+  };
+  const exactReplay=call('replay-batch',item);
+  assert.equal(exactReplay.retirement?.eligible,true,JSON.stringify(exactReplay));
+  const resume=(x,seconds='42')=>call('replay-resume',x,['--item-seconds',seconds,'--call-seconds',seconds]);
+  const done=resume({...item,exactReplay});
+  assert.equal(done.verdict,'PASS-bounded',JSON.stringify(done));
+  assert.equal(done.compared,11);
+  assert.ok(done.reach.completing.min>=5);
+  assert.match(done.reason,/1 drawn input gave a difference that did not repeat/);
+  const zero=resume({...item,exactReplay},'0');
+  assert.equal(zero.verdict,'ASK');
+  assert.match(zero.reason,/budget/);
+  const conflicting=resume({...item,exactReplay:{...exactReplay,worldChoices:{version:1,conflict:true}}});
+  assert.equal(conflicting.verdict,'ASK');
+  assert.equal(conflicting.compared,0);
+  assert.match(conflicting.reason,/world/);
+  const conflictedStop=resume({...item,exactReplay:{...exactReplay,worldChoices:{version:1,conflict:true}}},'0');
+  assert.equal(conflictedStop.verdict,'ASK');
+  assert.equal(conflictedStop.compared,0);
+  assert.equal(conflictedStop.worldChoices?.conflict,true);
+
+  const other=resume({...item,unit:'other',exactReplay});
+  assert.equal(other.verdict,'ASK');
+  assert.match(other.reason,/unit|match/);
+  const moved=resume({...item,exactReplay:{...exactReplay,nonrepeat:{...exactReplay.nonrepeat,failed:'moved-unstable'}}});
+  assert.equal(moved.verdict,'ASK');
+  assert.equal(moved.compared,0);
+  const few={...item,n:5,witness:{...witness,bound:{n:5,seed}}};
+  const f=await runPair({...opts,n:5,replay:{input:1}});
+  few.witness.witness={...w,args:f.replay.args};
+  const retiredFew=call('replay-batch',few);
+  const small=resume({...few,exactReplay:retiredFew});
+  assert.equal(small.verdict,'ASK',JSON.stringify(small));
+  assert.equal(small.compared,4);
+  assert.match(small.reason,/floor/);
+  fs.writeFileSync(candidate,'export function read(n: number) {\n return n + 0;\n}\n');
+  const changed=await runPair({...opts,replay:{input:1}});
+  const secondItem={...item,witness:{...witness,witness:{...w,args:changed.replay.args}}};
+  const anew=call('replay-batch',secondItem);
+  assert.equal(anew.retirement?.eligible,true,JSON.stringify(anew));
+  const alternative=resume({...secondItem,exactReplay:anew});
+  assert.equal(alternative.verdict,'WITNESS',JSON.stringify(alternative));
+  assert.equal(alternative.replay.result,'repeats');
+  // The decision can be stored and used by the ordinary replay entry again.
+  const restore=(details,row)=>call('replay-batch',{...details,witness:{
+    unit:details.unit,bound:{seed:details.seed,n:details.n},witness:row.witness}});
+  const savedRecipe=restore(secondItem,alternative);
+  assert.equal(savedRecipe.result,'repeats',JSON.stringify(savedRecipe));
+  const folder=fileURLToPath(new URL('./fixtures/replay-draw-history/',import.meta.url));
+  const callback={...opts,unit:'inspect',parent:path.join(folder,'parent.ts'),candidate:path.join(folder,'candidate.ts'),seed:276,n:9};
+  const orphan=await runPair({...callback,replay:{input:1}});
+  const callbackItem={...callback,witness:{unit:callback.unit,bound:{n:9,seed:276},witness:{...w,input:1,args:orphan.replay.args}}};
+  const accepted=call('replay-batch',callbackItem);
+  const resumedCallback=resume({...callbackItem,exactReplay:accepted});
+  assert.equal(resumedCallback.verdict,'WITNESS',JSON.stringify(resumedCallback));
+  assert.ok(resumedCallback.witness.worldChoices?.entries?.length);
+  const savedCallback=restore(callbackItem,resumedCallback);
+  assert.equal(savedCallback.result,'repeats');
+  assert.equal(savedCallback.historyReplay,undefined);
+
+  if(process.argv.includes('--rows')) console.log('ROWS',JSON.stringify({done,zero,small,alternative}));
+  console.log('replay-resume: discarded draw excluded, floor and reach retained, spent budget and unstable or unrelated row stay open');
+} finally {fs.rmSync(dir,{recursive:true,force:true});}

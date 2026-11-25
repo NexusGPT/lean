@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import { witnessOf, judgeWitness } from '../exec/replay-judge.mjs';
+import * as review from '../exec/replay-judge.mjs';
+assert.equal(typeof review.judgeKept, 'function', 'exact replay must try the kept witnesses after the first failed draw');
+const val = n => ({outcome:{returned:n}});
+const pair = (p,c,w) => ({verdict:'REPLAY',replay:{args:w.args,parent:val(p),candidate:val(c),
+  differences: p === c ? [] : [{field:'outcome'}]}});
+const w = (i,a,b) => ({input:i,args:[i],parent:val(a),candidate:val(b),where:{field:'outcome',at:'',parent:{returned:a},candidate:{returned:b}}});
+const main=w(1,2,3), alt=w(3,4,5);
+const doc={unit:'read',bound:{seed:17,n:12},witness:main,witnesses:[main,alt]};
+const id = witnessOf(doc);
+const run = (read,record=doc) => review.judgeKept({unit:'read',...witnessOf(record),
+  judge: evidence => judgeWitness({unit:'read',w:evidence,historyPlan:id.historyPlan,
+    once:(vary)=>read(evidence,vary)})});
+let calls=[];
+const good=await run((v)=>{calls.push(v.input);return v.input===1?pair(3,3,v):pair(4,5,v)});
+assert.equal(good.result,'repeats');
+assert.deepEqual(calls,[1,3,3]);
+assert.equal(good.retirement.count,1);
+assert.equal(good.retirement.retired[0].witness,0);
+assert.equal(good.retirement.retired[0].input,1);
+assert.ok(good.retirement.retired[0].ordinary.parent.replay);
+assert.equal(good.retirement.alternative.witness,1);
+assert.equal(good.retirement.alternative.input,3);
+assert.equal(good.retirement.eligible,false);
+const all=await run(v=>pair(7,7,v));
+assert.equal(all.result,'does not repeat');
+assert.equal(all.retirement.eligible,true);
+assert.equal(all.retirement.count,2);
+assert.match(all.why,/2 drawn inputs gave differences that did not repeat/);
+const bad=await run((v,vary)=>v.input===1?pair(3,3,v):vary?pair(3,3,v):pair(4,5,v));
+assert.equal(bad.result,'does not repeat');
+assert.equal(bad.nonrepeat.failed,'moved-unstable');
+assert.equal(bad.retirement.count,1);
+assert.equal(bad.retirement.eligible,false);
+const killed=await run(v=>v.input===1?pair(3,3,v):{verdict:'ASK',reason:'time bound'});
+assert.equal(killed.result,'does not repeat');
+assert.equal(killed.retirement.unavailable.result,'cannot be replayed');
+assert.match(killed.retirement.unavailable.why,/time bound/);
+assert.equal(killed.retirement.eligible,false);
+const mismatch=await run((v,vary)=>v.input===1?pair(3,3,v):vary?pair(5,6,v):pair(6,7,v));
+assert.equal(mismatch.result,'does not repeat');
+assert.equal(mismatch.retirement.eligible,false);
+console.log('replay-retired: stable alternative, complete retirement, unstable, stopped and mismatched judgments pass');
+if(process.argv.includes('--rows')) console.log('ROWS',JSON.stringify({good,all,killed,bad}));

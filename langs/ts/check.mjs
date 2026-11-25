@@ -47,6 +47,7 @@
 // with `z3Path` the executable and `z3Source` saying where it came from (solve/z3.mjs: LEAN_Z3, else the one bundled
 // beside the dafny executable, else the `z3` on PATH, else null with the reason). That one Z3 is the one Dafny is given
 // (--solver-path) and the one the doubles reading runs, so the record names the binary that ran.
+import {conflictingWorld} from './exec/world-choices.mjs';
 import { startClosed } from './exec/closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
 import { bothCpu, round, phaseSecondsOn } from './exec/phase-cpu.mjs'; // (lane m-hard-survivors-unit-bound) the accounting
 import { RUN_SETTINGS, settingsMark, settingsOn } from './exec/run-settings.mjs'; // (m-hard-ask, design/run-settings.md)
@@ -297,7 +298,12 @@ async function checkUnit(opts, made) {
   // (no Dafny) say which; with an adapter lane B is not the adapted claim and lane A answers (lane B does not run the
   // candidate through A: the map is a Dafny expression, not code lane B can run)
   const witnessed = b.verdict === 'WITNESS' && !adapter;
-  const witnessOut = () => finish('WITNESS', cert, { witness: b.witnesses[0] });
+  const witnessOut = () => {
+    const witness = b.witnesses[0];
+    const conflict = conflictingWorld(witness);
+    return conflict ? finish('ASK', cert, {reason:conflict.why,worldChoices:conflict.worldChoices}) :
+      finish('WITNESS', cert, {witness});
+  };
   if (b.bound?.library) cert.library = { records: b.bound.library.records, ops: b.bound.library.ops, outOfModel: b.bound.library.outOfModel, callbackEffects: b.bound.library.callbackEffects, defects: b.bound.library.defects.length }; // the library table validated by this run
   const bounded = b.verdict === 'PASS-decided' ? 'PASS-decided' : 'PASS-bounded'; // the rung lane B reached: decided (a finite component over every click order) outranks bounded
   const rung = () => (adapter ? 'ASK' : (b.verdict === 'PASS-bounded' || b.verdict === 'PASS-decided') ? bounded : 'ASK'); // what lane B alone supports; under an adapter it compared raw inputs, so nothing
