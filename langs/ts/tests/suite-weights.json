@@ -4,6 +4,7 @@
  "lean_pairs": "numbers,clock_read",
  "weight": "mean busy cores",
  "keys": {
+  "runtime/separating-examples": 1,
   "runtime/written-score": 1,
   "runtime/timeout-detail": 1,
   "runtime/aim-floor": 1,
@@ -428,10 +429,10 @@
   "repo": 0.74,
   "reads": 0.47,
   "convert": 0.8,
-  "runtime/separating-examples": 1,
   "witness-lines": 0.99
  },
  "keys_p90": {
+  "runtime/separating-examples": 1,
   "conformance/model numbers,clock_read": 1.86,
   "runtime/self-pair numbers,clock_read": 2.67,
   "shared/filter_then_sum": 0.96,
@@ -853,7 +854,6 @@
   "repo": 1.8,
   "reads": 1.22,
   "convert": 1.52,
-  "runtime/separating-examples": 1,
   "witness-lines": 1.66
  }
 }
