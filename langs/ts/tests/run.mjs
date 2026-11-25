@@ -1026,6 +1026,7 @@ async function adviceLabels(add) {
     ['replay-resume', scriptRow('runtime', 'replay-resume', 'resume one unit inside the remaining pull request budget', [path.join(here, 'replay-resume.mjs')], lastLine)],
     ['replay-world-choices', scriptRow('runtime', 'replay-world-choices', 'mount the effective choices of the witnessing fake', [path.join(here, 'replay-world-choices.mjs')], lastLine)],
     ['replay-history-stop', scriptRow('runtime', 'replay-history-stop', 'keep the completed comparison when history stops', [path.join(here, 'replay-history-stop.mjs')], lastLine)],
+    ['replay-key-order', scriptRow('runtime', 'replay-key-order', 'compare the recorded key order', [path.join(here, 'replay-key-order.mjs')], lastLine)],
     ['replay-draw-history', scriptRow('runtime', 'replay-draw-history', 'replay the original prefix after an equal early fault', [path.join(here, 'replay-draw-history.mjs')], lastLine)],
     ['replay-nonrepeat-detail', scriptRow('runtime', 'replay-nonrepeat-detail', 'bounded observations from a nonrepeating exact replay', [path.join(here, 'replay-nonrepeat-detail.mjs')], lastLine)],
     ['timeout-detail', scriptRow('runtime', 'timeout-detail', 'record the bound and phase of a side cut on input zero', [path.join(here, 'timeout-detail.mjs')], lastLine)],

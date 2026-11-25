@@ -8,6 +8,7 @@
   "runtime/timeout-detail": 1,
   "runtime/replay-world-choices": 1,
   "runtime/replay-history-stop": 1,
+  "runtime/replay-key-order": 1,
   "runtime/replay-draw-history": 1,
   "runtime/replay-retired": 1,
   "runtime/replay-resume": 1,
