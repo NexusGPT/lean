@@ -14,3 +14,9 @@ export function widened(after: 'left' | 'right') {
 export function reorder(right: string, left: string) {
   return left.length - right.length;
 }
+export function candidateEdge(input: number | null) {
+  return input === null ? 7 : Number(input);
+}
+export function parentEdge(input: number | undefined) {
+  return Number(input);
+}

@@ -21,6 +21,13 @@ try {
   if (save > 0) fs.writeFileSync(process.argv[save + 1], JSON.stringify(rows, null, 2));
   for (const r of rows) console.log(r.unit, r.verdict, r.reach?.reached, '/', r.reach?.targets, r.reason ?? '');
   const row = name => { const r = rows.find(x => x.unit === name); assert.ok(r, name); return r; };
+  for (const [name, side] of [['candidateEdge', 'candidate'], ['parentEdge', 'parent']]) {
+    const boundary = row(name);
+    assert.equal(boundary.verdict, 'WITNESS', name);
+    assert.equal(boundary.witness.where.admittedBy, side);
+    assert.ok(boundary.declarationInputs.jointAgreed > 0);
+    assert.ok(boundary.declarationInputs.setAside[side] > 0);
+  }
   const positive = row('narrow');
   assert.equal(positive.verdict, 'PASS-bounded', 'both declarations admit the positional common inputs');
   assert.ok(positive.commonDomain.compared >= completingFloor());
