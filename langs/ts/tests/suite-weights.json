@@ -1,5 +1,4 @@
 {
-  "runtime/declared-object": 1,
   "runtime/receiver-lineage": 1,
   "runtime/page-observations": 1,
   "runtime/guard-record-input": 1,
@@ -8,6 +7,7 @@
  "lean_pairs": "numbers,clock_read",
  "weight": "mean busy cores",
  "keys": {
+  "runtime/declared-object": 1,
   "runtime/separating-examples": 1,
   "runtime/state-after-write": 1,
   "runtime/load-time-world": 1,
