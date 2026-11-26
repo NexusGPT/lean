@@ -1,0 +1,4 @@
+{
+  "why": "When a fixture declares only pull-request rows, the worker must check those rows and conformance has no model scope.",
+  "pr": { "rows": [{ "file": "index.ts", "unit": "offset", "verdict": "WITNESS" }] }
+}
