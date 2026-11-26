@@ -17,17 +17,32 @@ export function literalData(v) {
 // has no observed assertion operand and comes back as bare undefined.
 export const observedReturn = v => literalData(v) || (v?.$undefined === true && Object.keys(v).length === 1);
 
-export async function separatingValue(observe, expired) {
-  const read = async (mutated) => {
-    if (expired()) return;
-    try { return await observe(mutated); } catch { return undefined; }
+// Only code-defined reason words enter these counts. No argument, outcome or
+// exception text is retained. The number of buckets is independent of the input.
+export function searchCounts() {
+  const counts = {outcomes:{}, skips:{}, stops:{}};
+  const increment = (group, reason, n = 1) => {
+    if (n) group[reason] = (group[reason] ?? 0) + n;
   };
+  return {counts, outcome:(reason, n) => increment(counts.outcomes, reason, n),
+    skip:reason => increment(counts.skips, reason), stop:reason => { counts.stops[reason] = true; }};
+}
+
+export async function separatingValue(observe, expired, rejected) {
+  let failure;
+  const read = async (mutated) => {
+    if (expired()) { failure = 'budget'; return; }
+    try { return await observe(mutated); } catch { failure = 'probe-error'; return undefined; }
+  };
+  const miss = reason => { rejected?.(failure ?? reason); };
   const a = await read(false);
-  if (!literalData(a)) return;
+  if (!literalData(a)) return miss('original-not-literal');
   const b = await read(true);
-  if (!observedReturn(b) || JSON.stringify(b) === JSON.stringify(a)) return;
+  if (!observedReturn(b)) return miss('plant-not-observed');
+  if (JSON.stringify(b) === JSON.stringify(a)) return miss('same-observation');
   const again = await read(false);
   if (JSON.stringify(again) === JSON.stringify(a)) return a;
+  return miss('original-did-not-repeat');
 }
 
 export async function eachSurvivor(sites, expired, visit) {

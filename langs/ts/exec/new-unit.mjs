@@ -2376,16 +2376,16 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       if (!applyRecipe(inputs, recipe)) return [];
       return meets.changes(recipe, inputs, spec, literals);
     },
-    async run(recipe) {
+    async run(recipe, rejected) {
       const env = Environment.writer(seed, recipe.from); env.shapes = spec;
-      let loaded; try { loaded = await loadCandidate(abs, env, options, ms, sources); } catch { return null; }
-      const picked0 = pickUnit(loaded.exports, spec, env); if (!picked0) return null;
+      let loaded; try { loaded = await loadCandidate(abs, env, options, ms, sources); } catch { rejected?.('load-failed'); return null; }
+      const picked0 = pickUnit(loaded.exports, spec, env); if (!picked0) { rejected?.('not-callable'); return null; }
       let sync = false, thenable = false;
       const picked = { ...picked0, call: (args) => { let r; try { r = picked0.call(args); } catch (e) { sync = true; throw e; } try { thenable = !!r && (typeof r === 'object' || typeof r === 'function') && typeof r.then === 'function'; } catch { /* a value that refuses its members */ } return r; } };
       await new Promise((r) => setImmediate(r));
       env.trace.length = 0; env.pending.length = 0; pastLoad(env);
       const { step, inputs } = inputsOf(recipe.from, env);
-      if (!applyRecipe(inputs, recipe)) return null;
+      if (!applyRecipe(inputs, recipe)) { rejected?.('move-not-applicable'); return null; }
       env.inputsNow = inputs; // (design/member-holds.md) the run's inputs, where a holds change names its object (`in:`)
       if (Number.isInteger(recipe.world) && !broken('writer-full-world')) { enterWorld(env, spec, recipe.from, inputs, recipe.world); env.quietFaults = true; } // (design/writer-full-world.md) a full-world draw of the writer: every untyped read a handle, no seeded fault (the other draws fault)
       env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
@@ -2397,11 +2397,11 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       const observation = await observe({ env, unit: picked }, spec, inputs, ms);
       const answers = env.answers ?? []; env.answers = null;
       meets.keep(recipe, env, Object.hasOwn(observation.outcome, 'threw'), answers, ownFieldsOf(picked0));
-      if (observation.harness) return null;
+      if (observation.harness) { rejected?.('observation-stopped'); return null; }
       // (lane hs-writer-reach) an input admitted only through a stand-in (lean's handle for a type it cannot read) is a
       // case of the test alone, as runNew's draw of it is (lane w9av): marked so, never a fact
       const strict = admitted(declared, inputs, { nullable, exactOptional }) === 'yes', only = !strict && !broken('hs-writer-reach') && !broken('hs-writer-reach-stand-in') && admitted(declared, inputs, { nullable, exactOptional, standIn: true }) === 'yes';
-      if (!strict && !only) return null;
+      if (!strict && !only) { rejected?.('declared-input'); return null; }
       const world = broken('closed-call') ? [] : [...graph, ...observation.trace.map(({ op, path: p }) => `${op} ${p}`)];
       const c = callCase({ i: recipe.from, step, shown, env, observation, decl, threw: Object.hasOwn(observation.outcome, 'threw'), thenable, sync, world, answers, graph });
       return { case: c && only ? withRunRecord({ ...c, standIn: true }, c) : c, hits: new Set(env.siteState.hits) };
@@ -2442,14 +2442,17 @@ function memberSearch({ candidate, spec, decl, declared, reading, project, optio
       if (!applyRecipe(inputs, recipe)) return [];
       return meets.changes(recipe, inputs, spec, literals);
     },
-    async run(recipe) {
+    async run(recipe, rejected) {
       const kind = kindOf(recipe.from);
-      if (kind === 'constructed' && ctor?.refused) return null;
-      if (kind === 'object' && spec.branded) return null;
-      let r; try { r = await memberCall({ ...argsOf(recipe), meets }); } catch { return null; }
-      if (!r || r.skip || r.observation.harness) return null;
+      if (kind === 'constructed' && ctor?.refused) { rejected?.('constructor-unavailable'); return null; }
+      if (kind === 'object' && spec.branded) { rejected?.('receiver-not-admitted'); return null; }
+      let r; try { r = await memberCall({ ...argsOf(recipe), meets }); } catch { rejected?.('member-run-failed'); return null; }
+      if (!r || r.skip || r.observation.harness) {
+        rejected?.(r?.skip ? 'receiver-not-admitted' : 'member-run-unavailable');
+        return null;
+      }
       const strict = admitted(declared, r.inputs, { nullable, exactOptional }) === 'yes', loose = !strict && standInAdmits(declared, r.inputs, { nullable, exactOptional });
-      if (!strict && !loose) return null;
+      if (!strict && !loose) { rejected?.('declared-input'); return null; }
       if (!graphs.has(kind)) { let w = null; try { w = unitWorld(reading, spec.unit, r.loaded, options); if (w && kind === 'constructed' && ctor?.spec) { const c = unitWorld(reading, `${ctor.name}.constructor`, r.loaded, options, { own: true }); w = c ? joinWorld(w, c) : null; } } catch { w = null; } graphs.set(kind, w ?? graphWorld(r.loaded, sources)); } // the member's reach once per kind, a constructed receiver's constructor's joined, as memberCases reads it
       const graph = graphs.get(kind);
       const world = broken('closed-call') ? [] : [...graph, ...r.observation.trace.map(({ op, path: p }) => `${op} ${p}`)];

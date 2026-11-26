@@ -4,6 +4,7 @@
  "lean_pairs": "numbers,clock_read",
  "weight": "mean busy cores",
  "keys": {
+  "runtime/search-rejections": 1,
   "runtime/separating-examples": 1,
   "runtime/state-after-write": 1,
   "runtime/load-time-world": 1,
@@ -447,6 +448,7 @@
   "witness-lines": 0.99
  },
  "keys_p90": {
+  "runtime/search-rejections": 1,
   "runtime/separating-examples": 1,
   "runtime/state-after-write": 1,
   "runtime/load-time-world": 1,

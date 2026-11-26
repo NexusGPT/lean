@@ -1001,6 +1001,7 @@ async function adviceLabels(add) {
     ['hunk-search-key', scriptRow('runtime', 'hunk-search-key', 'the row says what lean did for a hunk the draws left with no witness: row.hunkSearch', [path.join(here, 'hunk-search-key.mjs')], lastLine)],
     ['revert-marks', scriptRow('runtime', 'revert-marks', 'one emit path for a reversion: a hunk that changes nothing on the walked path gets no witness under either read-parity setting', [path.join(here, 'revert-marks.mjs')], lastLine)],
     ['written-kinds', scriptRow('runtime', 'written-kinds', 'planted changes where nothing was planted: a pass-through, an awaited call, a built collection', [path.join(here, 'written-kinds.mjs')], lastLine)],
+    ['search-rejections', scriptRow('runtime', 'search-rejections', 'bounded rejection counts', [path.join(here, 'search-rejections.mjs')], lastLine)],
     ['separating-examples', scriptRow('runtime', 'separating-examples', 'stable bounded observations', [path.join(here, 'separating-examples.mjs')], lastLine)],
     ['state-after-write', scriptRow('runtime', 'state-after-write', 'a public observer distinguishes the planted write', [path.join(here, 'state-after-write.mjs')], lastLine)],
     ['load-time-world', scriptRow('runtime', 'load-time-world', 'original load references', [path.join(here, 'load-time-world.mjs')], lastLine)],

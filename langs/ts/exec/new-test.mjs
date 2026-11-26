@@ -34,7 +34,7 @@ import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant l
 import { addInput, completingAim, statementTable, summaryOf } from './behaviour.mjs'; // (lane w9ct) the behaviour record the writer prints (design/w9ct-behaviour-records.md)
 import { searchInputs, applyRecipe, recipeText, MEET_TIER } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
 
-import { stateObservers, constructorLookup, preparationRoutes, arrayMoves, literalData, observedReturn, separatingValue, eachSurvivor, EXAMPLE_SHARE } from './written-examples.mjs';
+import { stateObservers, constructorLookup, preparationRoutes, arrayMoves, literalData, observedReturn, separatingValue, eachSurvivor, searchCounts, EXAMPLE_SHARE } from './written-examples.mjs';
 
 export const CASES = 12; // the cases a proposed test holds at most (design/constants.md)
 // (lane m-speed) LEAN_UNIT_TRACE=1, a measuring aid off by default: a new unit's thread CPU by stage, each stage's own
@@ -3260,7 +3260,7 @@ export function faultMoves(c) {
   }
   return out;
 }
-async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, replay, searchOwn, listed, at }) {
+async function survivorSearch({ audit, kills, usable, rerun, admit, prepare, sameLoad, replay, searchOwn, listed, at }) {
   const alive = (kills?.planted ?? []).filter((m) => m.killer === null && !m.load && m.virtual);
   if (!alive.length || broken('hs-survivor-search')) return null;
   const clock = kills.clock, found = []; let tried = 0, refused = 0, unsettled = 0, stop = null;
@@ -3280,6 +3280,7 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
     // changed value shows where the unit goes on to use it. LEAN_BREAK=hs-hard-new-tests-starts: the usable cases' order
     const further = (c) => (broken('hs-hard-new-tests-starts') ? 0 : -(c.reached?.length ?? 0));
     const starts = [...usable.filter((c) => t && c.reached?.includes(t)).map((c, k) => [c, k]).sort((x, y) => further(x[0]) - further(y[0]) || x[1] - y[1]).map(([c]) => c), ...usable.filter((c) => !(t && c.reached?.includes(t)))].filter((c) => !c.script && (memberOk && c.receiver ? true : !c.replay && !c.receiver)) /* a member's case holds its own replay (memberSearch): a start */.slice(0, SURVIVOR_STARTS);
+    if (!starts.length) audit?.skip('no-start');
     let literals = null; if (searchOwn && (!searchOwn.member || memberOk) && t) { try { literals = searchOwn.plan([t]).literals; } catch { literals = null; } }
     let n = 0;
     search: for (const s of starts) {
@@ -3296,25 +3297,34 @@ async function survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad, 
         const nArgs = Array.isArray(s.args) ? s.args.length : 0;
         if (!broken('survivor-own-moves')) for (let i = 0; i < nArgs; i++) for (const v of [...(literals?.strings ?? []), ...(literals?.numbers ?? [])]) moves.push(...fenced([{ at: [i], op: 'set', value: v, tier: 0, source: 'own' }]));
       }
+      if (!moves.length) audit?.skip('no-move');
       for (const mv of moves) {
-        if (n >= SURVIVOR_TRIES) break search;
+        if (n >= SURVIVOR_TRIES) { audit?.stop('move-limit'); break search; }
         if (clock?.over()) { stop = 'the mutant loop\'s bound'; break search; }
         n++; tried++; if (mv.source) bySource[mv.source]++;
         if (memberOk && s.receiver) memberMoves[typeof mv.at?.[0] === 'number' ? 'args' : mv.at?.[0] === 'world' ? 'fields' : 'other']++;
         const recipe = { from, changes: [...base.filter((c) => JSON.stringify(c.at) !== JSON.stringify(mv.at)), mv], ...(Number.isInteger(s.recipe?.world) ? { world: s.recipe.world } : {}) }; // (design/writer-full-world.md) a start's full-world tier kept
-        let a; try { a = await rerun(s, recipe); } catch { a = null; }
-        if (!a || a.world?.pending?.length) continue;
+        let missing = 'no-case', a;
+        try { a = await rerun(s, recipe, audit && (why => { missing = why; })); }
+        catch { missing = 'run-error'; }
+        if (!a || a.world?.pending?.length) { audit?.outcome(a ? 'world-pending' : missing); continue; }
         Object.assign(a, { i: SURVIVOR_INDEX + found.length, draw: from, step: s.step ?? null, recipe, search: recipeText(recipe), ...(s.via ? { via: s.via, isAsync: !!a.thenable || !!s.via.spec?.isAsync } : {}) });
         prepare(a);
-        if (!admit(a, false) || !sameLoad(a)) { refused++; continue; }
-        const k = await replay(m.virtual, a); if (!k || k.load) continue; // the survivor gives this case too
-        if ((await replay(null, a)) !== null) { unsettled++; continue; } // not the same case again on the unit: never kept
+        if (!admit(a, false)) { audit?.outcome('writer-refused'); refused++; continue; }
+        if (!sameLoad(a)) { audit?.outcome('different-load'); refused++; continue; }
+        const k = await replay(m.virtual, a); if (!k || k.load) {
+          audit?.outcome(k?.load ? 'plant-load-failed' : t && Array.isArray(a.reached) && !a.reached.includes(t) ? 'statement-not-reached' : 'same-observation');
+          continue;
+        }
+        if ((await replay(null, a)) !== null) { audit?.outcome('original-did-not-repeat'); unsettled++; continue; } // not the same case again on the unit: never kept
+        audit?.outcome('kept');
         found.push(a); m.killer = a.i; m.how = `${k.how} (searched)`; told.push({ kind: m.kind, lines: m.lines, move: a.search.changes.at(-1) });
         for (const o of alive) if (o !== m && o.killer === null) { if (clock?.over()) break; const r = await replay(o.virtual, a); if (r && !r.load) { o.killer = a.i; o.how = `${r.how} (searched)`; told.push({ kind: o.kind, lines: o.lines, move: a.search.changes.at(-1) }); } }
         break search;
       }
     }
   }
+  if (stop) audit?.stop('budget');
   if (stop && kills.shareMs) stop = `the unit's share of ${Math.round(kills.shareMs / 1000)} s CPU: mutants not scored: budget`; // (lane m-speed, design/verdict-first.md)
   return { cases: found, summary: { survivors: alive.length, told: told.length, tried, kept: found.length, refused, unsettled, ...(stop ? { stop } : {}), ...(bySource.own ? { bySource } : {}), ...(memberMoves.args || memberMoves.fields || memberMoves.other ? { memberMoves } : {}), sites: told } };
 }
@@ -4134,9 +4144,16 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   // drawn again with a move, through the caller it came by or the unit's own run; joined to the usable cases
   const loadKey = (c) => (c.loads && c.load?.answers?.length && !broken('w9do-load-answers') ? JSON.stringify(c.load.answers) : '');
   const memberSearched = !!searchOwn?.member && !broken('member-survivor-search'); // (m-hard-ask, design/member-survivor-search.md)
-  const rerun = async (c, recipe) => (c.via && !c.via.member ? (await drawCaller?.(c.via.name, recipe))?.cases?.[0] ?? null : !c.via && searchOwn && !searchOwn.member ? (await searchOwn.run(recipe))?.case ?? null : !c.via && memberSearched && c.receiver ? (await searchOwn.run(recipe))?.case ?? null : null);
+  const diagnostics = !broken('search-rejections');
+  const earlyCounts = diagnostics && searchCounts();
+  const rerun = async (c, recipe, rejected) => {
+    if (c.via && !c.via.member) return (await drawCaller?.(c.via.name, recipe))?.cases?.[0] ?? null;
+    if (!c.via && searchOwn && (!searchOwn.member || (memberSearched && c.receiver)))
+      return (await searchOwn.run(recipe, rejected))?.case ?? null;
+    return null;
+  };
   const prepare = (c) => { c.runner = runnerSurface ?? (c.world ? runnerSurfaceOf(candidate) : null); c.drives = runnerDrives(c.drives, { trace: c.world?.trace, answers: c.world?.answers, outcome: c.outcome }, c.runner); };
-  const told = !scripted && (!own || memberSearched) ? await timedStage('survivor-search', () => survivorSearch({ kills, usable, rerun, admit, prepare, sameLoad: (c) => loadKey(c) === loadKey(usable[0]), replay: replayOf, searchOwn, listed, at })) : null; // (lane hs-literal-redraw) a literal case by its test's run
+  const told = !scripted && (!own || memberSearched) ? await timedStage('survivor-search', () => survivorSearch({ audit: earlyCounts || null, kills, usable, rerun, admit, prepare, sameLoad: (c) => loadKey(c) === loadKey(usable[0]), replay: replayOf, searchOwn, listed, at })) : null; // (lane hs-literal-redraw) a literal case by its test's run
   if (told) for (const c of told.cases) {
     usable.push(c);
     if (behaviourRecord) addInput(behaviourRecord, { i: c.i, family: 'search', step: c.step ?? null, args: c.args ?? null, receiver: null, admitted: 'yes', outcome: Object.hasOwn(c.outcome ?? {}, 'threw') ? { threw: c.outcome.threw } : { returned: c.outcome?.returned }, completed: c.reached ?? null, taken: c.taken ?? null, asked: !!c.world, search: c.search });
@@ -4268,7 +4285,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
       continue;
     }
     const { text, stubs, callers, location, valueKinds } = built;
-    const record = withAbsent(candidate, { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, ...(broken('written-reach') ? {} : { written: writtenOf(kept) }), mutants: mutantsOf(kills, told?.summary), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
+    const record = withAbsent(candidate, { kind: 'new:proposed-test', unit, ...(needsExport ? { needs: { export: { name: needsExport.name, edits: needsExport.edits } }, through: { callers: [], tried: needsExport.tried, refused: needsExport.refused, direct: true } } : {}), file: path.relative(dir, place.file), runner: runner ?? 'unknown (vitest dialect)', dialect, ...runRecord(run, dir, place.file, mocks), cases: kept.length, closed, usable: usable.length, drives: { cases: kept.filter((c) => c.drives?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.drives?.length ? c.handed?.calls ?? 0 : 0), 0) }, callbacks: { cases: kept.filter((c) => c.callbacks?.length && c.handed).length, calls: kept.reduce((n, c) => n + (c.handed?.callbackCalls ?? 0), 0), ...(kept.some((c) => c.callbackArgsRestated) ? { restated: kept.filter((c) => c.callbackArgsRestated).length } : {}) }, ...restatedNote(), statements: { listed: listed.length, reached: reached.size, lines: listed.map(at), missed: missed.map(at), unreached: unreached.map(at), ...named }, ...(broken('written-reach') ? {} : { written: writtenOf(kept) }), mutants: mutantsOf(kills, told?.summary), ...(earlyCounts && told ? {exampleSearch:{survivor:earlyCounts.counts}} : {}), ...(scripted ? { script: { runs: cases.length, imported: place.importFrom } } : {}),
       world: { asked, stubs: stubs.stubs, calls: stubs.calls ?? 0, ...(kept[0].importCall ? { loadCalls: [kept[0].importCall] } : {}), ...(kept[0].importValues ? { linkedReferences: kept[0].importValues } : {}), surfaces: [...stubs.surfaces].sort(), ...(refusals.length ? { refused: [...new Set(refusals)].slice(0, 4) } : {}), ...(kept.some((c) => c.world?.graph?.load?.readOn) ? { readOn: kept.find((c) => c.world?.graph?.load?.readOn).world.graph.load.readOn } : {}), /* (lane w9dy2) a reach the draws' bound stopped before its first entries, read on by the writer */ ...(kept.some((c) => c.loads) ? { loads: [...new Set(kept.flatMap((c) => [...(c.loads ?? [])]))].sort(), bound: [...new Set(kept.flatMap((c) => [...(c.bound?.values() ?? [])].map((b) => b.expr)))].sort() } : {}) }, // (lane w9cq) the packages stubbed at load, the handles stated as bindings
       ...(callers ? { through: { callers: callers.map((c) => c.name), tried: through.tried, reaches: [...reached].map(at) } } : {}),
       ...searched, // (lane w3d) the reach search's summary: its targets, what the draws reached, the inputs tried and kept, its stop
@@ -4444,8 +4461,16 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
         (!through || needsExport) && binding && DIALECT[dialect]?.style === 'expect' &&
         record.check?.passed && record.check.selected === record.check.passed &&
         record.mutants?.sites?.some(s => s.confirmed === false)) {
+      const audit = diagnostics ? searchCounts() : null;
+      if (audit) (record.exampleSearch ??= {}).written = audit.counts;
       const cap = clockBound(killBound() * EXAMPLE_SHARE);
-      const expired = () => cap.over() || kills.clock.over();
+      const expired = () => {
+        const over = cap.over() || kills.clock.over();
+        if (over) audit?.stop('budget');
+        return over;
+      };
+      let pending = 0, active = false;
+      const reject = reason => { audit?.outcome(reason); active = false; };
       const originalRecord = { text: record.text, check: record.check, cases: record.cases, mutants: record.mutants };
       try {
         const added = [];
@@ -4488,10 +4513,12 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
           try {
             const routeSpec = specOf(candidate, own ? own.class + '.' + route : route, {project, loaded:reading});
             if (routeSpec.declared) routeTypes.set(route, routeSpec);
-          } catch { /* cannot draw admitted inputs for this operation */ }
+            else audit?.skip('undeclared-setup');
+          } catch { audit?.skip('undeclared-setup'); }
         }
         await eachSurvivor(kills.planted.entries(), expired, async ([index, mutant]) => {
           if (record.mutants.sites[index].confirmed !== false || !mutant.virtual) return false;
+          if (own && !lookup && !routeTypes.size && !observers.length) audit?.skip('no-preparation-route');
           if (added.length) {
             const current = await checkOf({...built, text:record.text}, {against:mutant.virtual});
             if (current.outcomes.some(o => added.includes(o.test) && o.outcome === 'failed' && o.index === 0 && observedReturn(o.actual))) return false;
@@ -4564,7 +4591,9 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
             for (const [route, routeSpec] of routeTypes) {
               for (const c of usable) {
                 if (expired()) return;
-                if (c.world || c.standIn || !literalData(c.args) || (own && c.receiver?.kind !== 'constructed')) continue;
+                if (c.world || c.standIn || !literalData(c.args) || (own && c.receiver?.kind !== 'constructed')) {
+                  audit?.skip(c.world ? 'world-dependent-input' : 'input-not-printable'); continue;
+                }
                 const ctor = own ? c.receiver.args ?? [] : [];
                 if (!literalData(ctor) || (c.receiver?.declared &&
                     admitted(c.receiver.declared, ctor, {nullable, exactOptional}) !== 'yes')) continue;
@@ -4573,6 +4602,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
                 for (const seedArgs of [c.args, drawn]) {
                   if (literalData(seedArgs) && seedArgs.length <= routeSpec.declared.params.length && admitted(routeSpec.declared, seedArgs, {nullable, exactOptional}) === 'yes')
                     yield {args:c.args, route, seedArgs, ctor, kind:'prepared', source:'public-call'};
+                  else audit?.skip('setup-input-not-admitted');
                 }
               }
             }
@@ -4580,6 +4610,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
             for (const c of usable) {
               if (!c.receiver && !c.world && !c.standIn && literalData(c.args) && Object.hasOwn(c.outcome ?? {}, 'returned'))
                 yield {args:c.args, kind:'argument', source:'drawn'};
+              else audit?.skip(c.world ? 'world-dependent-input' : 'no-printable-returning-call');
             }
             if (!searchOwn || searchOwn.member || expired()) return;
             const start = usable.find(c => !c.via && !c.receiver && !c.standIn);
@@ -4590,9 +4621,11 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
             if (statement) moves.push(...await searchOwn.changes(recipe, searchOwn.plan([statement]).literals));
             for (const move of moves.slice(0, SURVIVOR_TRIES)) {
               if (expired()) return;
-              const c = (await searchOwn.run({...recipe, changes:[move]}))?.case;
+              let missing = 'no-case';
+              const c = (await searchOwn.run({...recipe, changes:[move]}, audit && (why => { missing = why; })))?.case;
               if (c && !c.world && !c.standIn && literalData(c.args) && Object.hasOwn(c.outcome ?? {}, 'returned'))
                 yield {args:c.args, kind:'argument', source:'aimed'};
+              else audit?.skip(!c ? missing : c.world ? 'world-dependent-input' : 'no-printable-returning-call');
             }
             if (!behaviourRecord || broken('aim-floor') || expired()) return;
             const target = searchOwn.holding(...mutant.span);
@@ -4609,16 +4642,18 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
               if (result?.hits.has(target) && c && !c.world && !c.standIn &&
                   literalData(c.args) && Object.hasOwn(c.outcome ?? {}, 'returned'))
                 yield {args:c.args, kind:'argument', source:'statement-aim', target};
+              else audit?.skip(!result?.hits.has(target) ? 'statement-not-reached' : c?.world ? 'world-dependent-input' : 'no-printable-returning-call');
             }
           }
           // An unavailable plan or a failed fresh load leaves this site as it was.
           async function* available() {
-            try { yield* examples(); } catch { return; }
+            try { yield* examples(); } catch { audit?.skip('plan-unavailable'); return; }
           }
           for await (const proposal of available()) {
             if (expired()) break;
             const key = JSON.stringify(proposal);
-            if (seen.has(key)) continue;
+            if (seen.has(key)) { audit?.skip('duplicate'); continue; }
+            active = true;
             seen.add(key);
             const title = unit + ' observed example ' + (added.length + 1);
             const prepared = proposal.kind === 'prepared';
@@ -4637,23 +4672,29 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
                 (proposal.observer ? proposal.readingArgs.join(', ') : argsText(proposal.args)) + ')).toStrictEqual(' + JSON.stringify(expected) + ');', '});', ''
             ].join('\n');
             const run = async (body, against) => checkOf({...built, text: record.text + '\n' + body}, {against});
+            let probeFailure;
             const expected = await separatingValue(async (mutated) => {
               const result = await run(block({$probe:true}), mutated ? mutant.virtual : null);
-              if (result.s.world || result.s.unsettled || result.s.notModelled) return;
+              if (result.s.world || result.s.unsettled || result.s.notModelled) {
+                probeFailure = result.s.world ? 'probe-asked-world' : result.s.unsettled ? 'probe-pending' : 'probe-not-modelled';
+                return;
+              }
               const outcome = result.outcomes.find(o => o.test === title && o.outcome === 'failed' && o.index === 0);
+              if (!outcome) probeFailure = mutated ? 'plant-assertion-not-observed' : 'original-assertion-not-observed';
               return outcome?.actual;
-            }, expired);
-            if (expected === undefined || expired()) continue;
+            }, expired, why => { probeFailure ??= why; });
+            if (expected === undefined || expired()) { reject(probeFailure ?? 'budget'); continue; }
             if (prepared || proposal.observer) {
               const before = await run(block(expected, false), null);
-              if (before.s.world || !before.outcomes.some(o => o.test === title && o.outcome === 'failed' && o.index === 0 && Object.hasOwn(o, 'actual'))) continue;
+              if (before.s.world || !before.outcomes.some(o => o.test === title && o.outcome === 'failed' && o.index === 0 && Object.hasOwn(o, 'actual'))) { reject('setup-did-not-separate'); continue; }
             }
             const body = block(expected), original = await run(body, null);
-            if (original.s.selected !== record.check.selected + 1 || original.s.passed !== original.s.selected || original.s.world || expired()) continue;
+            if (original.s.selected !== record.check.selected + 1 || original.s.passed !== original.s.selected || original.s.world || expired()) { reject(original.s.world ? 'original-asked-world' : original.s.selected !== record.check.selected + 1 || original.s.passed !== original.s.selected ? 'original-test-did-not-pass' : 'budget'); continue; }
             const passing = original.outcomes.find(o => o.test === title && o.outcome === 'passed');
-            if (proposal.target && !passing?.reached?.includes(proposal.target)) continue;
+            if (proposal.target && !passing?.reached?.includes(proposal.target)) { reject('statement-not-reached'); continue; }
             const changed = await run(body, mutant.virtual);
-            if (!changed.outcomes.some(o => o.test === title && o.outcome === 'failed' && o.index === 0 && Object.hasOwn(o,'actual'))) continue;
+            if (!changed.outcomes.some(o => o.test === title && o.outcome === 'failed' && o.index === 0 && Object.hasOwn(o,'actual'))) { reject('plant-did-not-fail-assertion'); continue; }
+            pending++; active = false;
             record.text += '\n' + body;
             record.check = original.s;
             record.cases++;
@@ -4717,6 +4758,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
                 gaps:final.gaps, unseparated:final.unseparated, survivors:final.survivors};
               if (finalWritten) record.written = finalWritten;
             }
+            audit?.outcome('kept', pending); pending = 0;
             record.mutants = score;
             confirmedBodies = finalBodies;
           } else {
@@ -4729,7 +4771,9 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
         // verified original text and its mutation accounting intact.
         Object.assign(record, originalRecord);
         delete record.examples;
+        if (active) reject('probe-error');
       }
+      audit?.outcome('final-score-not-confirmed', pending);
     }
     if (routed) {
       const passing = await checkOf({...built, text:record.text});
