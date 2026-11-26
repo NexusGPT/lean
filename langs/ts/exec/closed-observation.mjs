@@ -65,11 +65,34 @@ function operation(entry, evidence) {
   return [false, link?.kind==='package' ? 'opaque-dependency' : link?.kind==='input' ? 'opaque-input' : 'unclassified-operation'];
 }
 
+// Answers and requests are kept independently by the draw. Count a matching
+// event once. An answer without a request still has to pass the same gate.
+function callEvents(call, answers) {
+  if (!Array.isArray(call) || !Array.isArray(answers) ||
+      call.length > REQUEST_LIMIT || answers.length > REQUEST_LIMIT) return null;
+  const events = [...call];
+  const pending = new Map();
+  const keyOf = event => JSON.stringify([event?.op, event?.path]);
+  for (const event of call) {
+    const key = keyOf(event);
+    if (!pending.has(key)) pending.set(key, {entries:[], next:0});
+    pending.get(key).entries.push(event);
+  }
+  for (const answer of answers) {
+    const group = pending.get(keyOf(answer));
+    const matched = group?.entries[group.next++];
+    const args = answer?.args ?? answer?.shown?.args;
+    if (!matched || (args && JSON.stringify(args) !== JSON.stringify(matched.args)))
+      events.push(answer && {...answer, args});
+  }
+  return events;
+}
+
 export function assessRequests(evidence) {
   const kinds={load:{},call:{}};
   const denied = {};
   for (const at of ['load','call']) {
-    const entries=evidence?.[at];
+    const entries=at === 'call' ? callEvents(evidence?.call, evidence?.answers ?? []) : evidence?.load;
     if (!Array.isArray(entries) || entries.length>REQUEST_LIMIT) return {allowed:false,reason:'incomplete-trace',phase:at,kinds};
     for (const event of entries) {
       if (!event || typeof event!=='object') return {allowed:false,reason:'incomplete-trace',phase:at,kinds};
@@ -80,6 +103,13 @@ export function assessRequests(evidence) {
     }
   }
   for (const effect of evidence.acts ?? []) denied[effect.at === 'load' ? 'load' : 'call'] ??= 'machine-effect';
+  // The declaration walk also reports bindings seen without a runtime trap.
+  // A missing operation cannot prove which real interface a runner supplies.
+  const graph = evidence.graph ?? [];
+  if (!Array.isArray(graph) || graph.length > REQUEST_LIMIT ||
+      graph.some(note => typeof note !== 'string' || /^names |\bis read without a trap \(|^the reach not read whole/.test(note))) {
+    denied.call ??= 'unobserved-surface';
+  }
   if (evidence.pending) denied.call ??= 'pending-work';
   if (evidence.opaque) denied.load ??= 'unobserved-dependency';
   const phase = denied.load ? 'load' : denied.call ? 'call' : null;

@@ -3717,7 +3717,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
     const page = runnerHasPage(environmentOf(proposedPath, {serverRender:false}));
     for (const c of drawn) {
       const trace = assessRequests({...c.requestsAtLoad, project, page, call:c.world?.trace ?? [],
-        acts:c.acts, pending:c.world?.pending?.length || c.world?.timers?.pending?.length});
+        answers:c.world?.answers, graph:c.world?.graph, acts:c.acts, pending:c.world?.pending?.length || c.world?.timers?.pending?.length});
       const printable = Array.isArray(c.args) && frozenData(c.args);
       let reason = trace.reason;
       if (!reason && (!declared || c.via || c.receiver || c.standIn || !printable ||
