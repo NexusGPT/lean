@@ -1,0 +1,7 @@
+# Static routes of proof units
+
+Each unit in a pull request report has a `unit:route` entry under `rows[].records[]`. The checker retains that array. The reading uses the head source or its existing component emission. A removed unit names the parent side. Reading the route starts no repository code. A missing source, parse failure or unsupported form gives an unestablished route. Ledger-only artifact entries have no unit route.
+
+A public value export names its binding, including aliases. A class member names its exported class, member and receiver form. A private or protected member has no direct public route. An exported object member is separate from a component setup member identified by its compiler. An indirect route names the exported entry from which declaration-resolved calls reach the local body. A same-spelled shadow, a bare reference or an uninvoked callback supplies no such call edge. Nested callbacks name their enclosing unit when available. Module evaluation, deferred code and type-only units are separate shapes. A static route does not establish reach on a concrete input, the availability of a receiver or a passing test.
+
+Each parsed side of a selected file is indexed once in reporting, using only the source text in the change manifest. The isolated type checker sees this source alone. The call scan has a finite node budget and does not infer the absence of other routes. Names are bounded and a budget stop is explicit on unestablished records. `LEAN_BREAK=unit-route-record` omits the diagnostic. The record is added after the verdict.

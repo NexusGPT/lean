@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {ts, topLevelFunctions, MODULE_UNIT, TYPES_UNIT} from '../common.mjs';
 
-const {unitRouteIndex}=await import('../exec/unit-route-record.mjs').catch(()=>({}));
+const {unitRouteIndex,recordUnitRoutes}=await import('../exec/unit-route-record.mjs').catch(()=>({}));
 let failures=0, total=0;
 const text=[
   'function target(n:number){return n+1}',
@@ -36,4 +36,20 @@ check('a callback argument',()=>assert.ok([...index.values()].some(r=>r.shape===
 check('module evaluation',()=>expect(MODULE_UNIT,{shape:'module-level'}));
 check('the type reading has no runtime call',()=>expect(TYPES_UNIT,{shape:'type-only'}));
 check('setup is identified by the component compiler form',()=>assert.equal(setup?.get('default.setup')?.shape,'component-setup'));
+check('a value handed to a module export by name or object alias',()=>{
+  for(const [tail,binding] of [['exports.run=f','run'],['module.exports={go:f}','go'],['module.exports=f','default']]){
+    const file=ts.createSourceFile('entry.cjs','function f(){};'+tail,ts.ScriptTarget.Latest,true);
+    assert.equal(unitRouteIndex(file,topLevelFunctions(file)).get('f').binding,binding);
+  }
+});
+check('a parent-only row and a compared row keep their existing evidence',()=>{
+  const file={id:'one',file:'entry.ts',units:{old:[{name:'removed'}],new:[{name:'visible'}]}};
+  const ledger={files:[file],sources:new Map([['one',{old:'export function removed(){}',new:text}]])};
+  const paired={file:file.file,unit:'visible',verdict:'WITNESS',records:[{kind:'earlier'}]};
+  const removed={file:file.file,unit:'removed',decision:'removed',verdict:'ASK'};
+  recordUnitRoutes([paired,removed],ledger,'(deferred)');
+  assert.deepEqual(paired.records,[{kind:'earlier'},{kind:'unit:route',side:'candidate',shape:'top-level-export',access:'public',binding:'visible'}]);
+  assert.equal(removed.records[0].side,'parent');assert.equal(removed.records[0].binding,'removed');
+  assert.equal(removed.verdict,'ASK');assert.equal(paired.verdict,'WITNESS');
+});
 console.log('unit-route-record: '+total+' checks, '+failures+' failed');process.exitCode=failures?1:0;

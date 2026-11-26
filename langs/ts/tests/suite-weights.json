@@ -4,6 +4,7 @@
  "lean_pairs": "numbers,clock_read",
  "weight": "mean busy cores",
  "keys": {
+  "runtime/unit-route-record": 1,
   "runtime/closed-observation": 1,
   "runtime/search-rejections": 1,
   "runtime/open-units": 1,
@@ -456,6 +457,7 @@
   "witness-lines": 0.99
  },
  "keys_p90": {
+  "runtime/unit-route-record": 1,
   "runtime/closed-observation": 1,
   "runtime/search-rejections": 1,
   "runtime/separating-examples": 1,

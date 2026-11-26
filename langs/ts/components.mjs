@@ -27,7 +27,7 @@ const require = createRequire(import.meta.url);
 const hash = (v) => createHash('sha256').update(v).digest('hex');
 
 export const COMPILERS = [
-  { ext: '.vue', name: 'vue', modules: ['vue/compiler-sfc', '@vue/compiler-sfc'], packageNames: ['vue', '@vue/compiler-sfc'], compile: compileVue, styles: (c, root, rel, text, read) => vueStyles(c, root, rel, text, read) },
+  { ext: '.vue', setupMember: 'setup', name: 'vue', modules: ['vue/compiler-sfc', '@vue/compiler-sfc'], packageNames: ['vue', '@vue/compiler-sfc'], compile: compileVue, styles: (c, root, rel, text, read) => vueStyles(c, root, rel, text, read) },
   // (m-hard-ask, design/component-render.md) render: the compiler's public server entry, (component, { props }) -> the
   // rendered text at `out`, from the major version `min` on; a component is tested through it, never by its compiled function
   { ext: '.svelte', name: 'svelte', modules: ['svelte/compiler'], packageNames: ['svelte'], compile: compileSvelte, render: { module: 'svelte/server', name: 'render', out: 'body', min: 5 }, styles: (c, root, rel, text) => svelteStyles(c, rel, text), browserNodes: ['OnDirective', 'UseDirective', 'TransitionDirective', 'AnimateDirective', 'AttachTag', 'EventHandler', 'Action', 'Transition', 'Animation'], componentTags: ['Component', 'SvelteComponent', 'SvelteSelf', 'InlineComponent'], browserRune: '$effect' }, // (lane m-reach) styles: its stylesheet reading; browserNodes, componentTags, browserRune: its syntax tree's code only the browser runs, its component tags, the rune of an effect
@@ -111,6 +111,7 @@ export function compileComponent(root, rel, text, read) {
   return out;
 }
 export const RENDERED = '__lean_rendered'; // (m-hard-ask, design/component-render.md) the emitted module's rendering of its component
+export const componentSetupMember = file => entryOf(file)?.setupMember;
 export const renderEntryOf = (file) => { const e = entryOf(String(file ?? '').replace(/\.[cm]?[jt]sx?$/, '')); return e?.render ?? null; };
 export const RENDER_MODULES = new Set(COMPILERS.map((c) => c.render?.module).filter(Boolean));
 export const COMPONENT_IMPORTS = /\/lean-component-imports-([A-Za-z0-9_-]*)\//g;

@@ -1222,6 +1222,7 @@ export const MECHANISMS = {
   'guard-record-input': 'omit record-shaped draws read from rejecting field guards',
   'callable-route': 'omit a public call verified at the original and planted statements',
   'written-argument-state': 'omit assertions on observed argument and public binding changes after a void call',
+  'unit-route-record': 'omit the static public route record',
   'load-observed': 'omit closed-area observation screening',
   'search-rejections': 'omit the two example searches rejection counts',
   'written-separating-examples': 'leave the original examples on surviving planted changes',

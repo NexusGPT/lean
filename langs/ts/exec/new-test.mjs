@@ -3695,7 +3695,7 @@ export function observedText({ unit, binding, defaultExport = false, importFrom,
   return { text, cases: texts.size, inputs: [...texts.values()], ...(held.length ? { packages: [...lacking.keys()].sort() } : {}), ...(broken('observed-members') ? {} : { members }) };
 }
 
-async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCall = null, proveRoute = null, sourceName = null, unit, spec, declared = null, handedParams = null, nullable = false, exactOptional = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, heldGlobals = [], reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
+async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCall = null, proveRoute = null, sourceName = null, unit, spec, decl = null, declared = null, handedParams = null, nullable = false, exactOptional = false, cases: drawn = [], script = null, statements = null, lines = null, seed = 1, ms = 2000, options, load, project, specifiers = [], specifierKinds = null, heldGlobals = [], reading = null, drawCaller = null, drawMember = null, searchOwn = null, record: behaviourRecord = null }, pick = { route: null, through: null, other: null, attempt: 0 }) {
   // the unit as the repository's runner imports it: a top-level binding the module exports under its own name, or its default
   let exported = spec?.exported ?? null, binding = unit.includes('.') ? null : unit;
   const routed = pick.publicCall && publicCall;
@@ -3773,8 +3773,13 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   };
   const observedRecord = refusal => {
     const old = legacyObservedRecord(refusal);
-    if (broken('load-observed') || broken('observed-in-runner') || !drawn.some(c => c.world || c.acts?.length))
-      return old;
+    if (broken('load-observed') || broken('observed-in-runner')) return old;
+    const allThrew = drawn.length>0 && drawn.every(c => Object.hasOwn(c.outcome ?? {},'threw'));
+    if (!allThrew && !drawn.some(c => c.world || c.acts?.length)) return old;
+    // The real runner may return where the model threw. It must actually do
+    // so for the checker to confirm an observation; an explicit void/never
+    // contract gives this writer no observable return to request.
+    const runnerMayReturn = allThrew && !decl?.voidLike && decl?.returns !== 'never';
     const inspected = [];
     const project = projectRootOf(candidate);
     const proposedPath = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName).file;
@@ -3786,8 +3791,8 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
       let reason = trace.reason;
       if (!reason && (!declared || c.via || c.receiver || c.standIn || !printable ||
           admitted(declared,c.args.map(arg => fromRendered(arg)),{nullable,exactOptional}) !== 'yes')) reason = 'no-admitted-literal';
-      if (!reason && (!Object.hasOwn(c.outcome ?? {},'returned') || !frozenData(c.outcome.returned) ||
-          c.outcome.returned?.$undefined || c.drives?.length || c.callbacks?.length)) reason = 'no-observable-return';
+      if (!reason && ((!runnerMayReturn && (!Object.hasOwn(c.outcome ?? {},'returned') || !frozenData(c.outcome.returned) || c.outcome.returned?.$undefined)) ||
+          c.drives?.length || c.callbacks?.length)) reason = 'no-observable-return';
       if (!reason && (!runner || !binding || own || through || needsExport || script)) reason = 'no-direct-runner-call';
       inspected.push({c, key:printable ? JSON.stringify(c.args) : null, trace, reason});
     }
@@ -3818,6 +3823,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
     if (!qualified.length) return {...(old ?? refusal), closedArea};
     const proposal = legacyObservedRecord(refusal, qualified);
     if (!proposal?.observed) return {...(proposal ?? refusal), closedArea};
+    if (allThrew) closedArea.modelThrewOnEveryInput = true;
     proposal.observed.closedArea = closedArea;
     return proposal;
   };

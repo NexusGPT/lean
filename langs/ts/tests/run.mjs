@@ -1002,6 +1002,7 @@ async function adviceLabels(add) {
     ['hunk-search-key', scriptRow('runtime', 'hunk-search-key', 'the row says what lean did for a hunk the draws left with no witness: row.hunkSearch', [path.join(here, 'hunk-search-key.mjs')], lastLine)],
     ['revert-marks', scriptRow('runtime', 'revert-marks', 'one emit path for a reversion: a hunk that changes nothing on the walked path gets no witness under either read-parity setting', [path.join(here, 'revert-marks.mjs')], lastLine)],
     ['written-kinds', scriptRow('runtime', 'written-kinds', 'planted changes where nothing was planted: a pass-through, an awaited call, a built collection', [path.join(here, 'written-kinds.mjs')], lastLine)],
+    ['unit-route-record', scriptRow('runtime', 'unit-route-record', 'static callable routes', [path.join(here, 'unit-route-record.mjs')], lastLine)],
     ['closed-observation', scriptRow('runtime', 'closed-observation', 'closed-area observed proposals', [path.join(here, 'closed-observation.mjs')], lastLine)],
     ['search-rejections', scriptRow('runtime', 'search-rejections', 'bounded rejection counts', [path.join(here, 'search-rejections.mjs')], lastLine)],
     ['common-domain', scriptRow('runtime', 'common-domain', 'admitted positional arguments', [path.join(here, 'common-domain.mjs')], lastLine)],

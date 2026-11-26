@@ -138,6 +138,7 @@ import { formatOp } from './patch.mjs';
 import { runPair, setUnitSeconds, setFirstPassSeconds, UNIT_SECONDS, useUnitSlot, unitSecondsValue, hostTasks, takeTaskErrors , memoryFlags } from './exec/run.mjs';
 import { openHunks, revertedHead, hunkWitness, pickWitness, HUNK_PAIRS, HUNK_PAIR_SHARE } from './exec/hunk-pairs.mjs'; // (lane hs-hunk-witness) a decision per hunk of a witnessed unit
 import { loadSandboxList, useSandboxList } from './exec/sandbox-list.mjs';
+import { recordUnitRoutes } from './exec/unit-route-record.mjs';
 import { callersOf, calleesOf, runEqualOf } from './exec/callees.mjs';
 import { siteKey } from './exec/sites.mjs';
 import { findValues, readValues, VALUES_FILE } from './exec/spec.mjs';
@@ -1391,6 +1392,7 @@ async function prReportRun(opts) {
     sameKeys(r); // (design/same-keys.md) every bounded PASS says its clock cuts and its K, or why it has none
   }
   rows.refusalsFile = writeRefusals(rows, dir, { repo: path.resolve(opts.repo) });
+  if (!broken('unit-route-record')) recordUnitRoutes(rows.filter(row => !intakeRow(row)), ledger, DEFERRED_UNIT);
   atomicJSON(path.join(dir, 'report.json'), reportJSON(rows));
   return rows;
 }
