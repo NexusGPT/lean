@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { pullRequestOnly } from '../tests/fixture-mode.mjs';
 import { agreeCore, dafnyName } from '../check.mjs';
 import { ts, topLevelFunctions } from '../common.mjs';
 import { compileSide, compiledSide, loadSide, OpaqueHit, opaqueValue, canon } from './model.mjs';
@@ -43,7 +44,7 @@ const pairFile = (side) => (fs.existsSync(path.join(pairDir, side + '.tsx')) ? p
 const exp = JSON.parse(fs.readFileSync(path.join(pairDir, 'expect.json'), 'utf8'));
 // a pair read only as a pull request (expect.json prOnly, tests/pr-pair.mjs) names no unit scope: the suite runs no
 // check.mjs on it, so there is no pair of models to compare
-if (exp.candidateOnly || exp.laneBOnly || exp.prOnly) { result.skipped = exp.candidateOnly ? 'candidate-only units: no parent model' : exp.laneBOnly ? 'lane A refuses this pair by design (laneBOnly)' : 'read as a pull request only (prOnly): no unit scope'; write(); process.exit(0); }
+if (exp.candidateOnly || exp.laneBOnly || pullRequestOnly(exp)) { result.skipped = exp.candidateOnly ? 'candidate-only units: no parent model' : exp.laneBOnly ? 'lane A refuses this pair by design (laneBOnly)' : 'read as a pull request only (prOnly): no unit scope'; write(); process.exit(0); }
 
 // ----- the translation, exactly as the suite's pair step -----
 // `project` in expect.json: the pair is read with the tsconfig it names, in both lanes (tests/run.mjs projectArgs), so the

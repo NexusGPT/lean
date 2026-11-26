@@ -1,4 +1,3 @@
 [
- {"pair": "tests/fixtures/drawn-apart/removed-param", "why": "a parent parameter the change removed is drawn apart: the parent runs on a draw of its own for it; the row reads ASK by design/drawn-apart.md, its inputs compared and counted drawnApart"},
- {"pair": "tests/fixtures/drawn-apart/renamed-retyped", "why": "a parent parameter the change renamed and retyped is drawn apart: the parent runs on a draw of its own for it; the row reads ASK by design/drawn-apart.md, its inputs compared and counted drawnApart"}
+ {"pair": "tests/fixtures/drawn-apart/removed-param", "why": "a parent parameter the change removed is drawn apart: the parent runs on a draw of its own for it; the row reads ASK by design/drawn-apart.md, its inputs compared and counted drawnApart"}
 ]

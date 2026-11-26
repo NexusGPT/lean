@@ -484,6 +484,47 @@ export function moduleLoadWorld(candidate) {
 // file of the checkout, at most MODULE_WALK files, no installed package; a read under `typeof`, a member name, or a
 // binding a scope of the file declares is none. LEAN_BREAK=global-object-names: no name stated, as before
 export const GLOBAL_OBJECT_NAMES = new Set(['window', 'self']);
+// A page alias may be restated only for the storage write recorded by our
+// finite-map model. An identity check, a different member, an escaped store
+// or an unmodelled page value still follows the ordinary refusal.
+export function pageWriteReference(node) {
+  if (!GLOBAL_OBJECT_NAMES.has(node.text) || broken('page-observations')) return null;
+  const write = ref => {
+    const area = ref.parent, method = area?.parent, call = method?.parent;
+    if (!area || !ts.isPropertyAccessExpression(area) || area.expression !== ref ||
+        !method || !ts.isPropertyAccessExpression(method) || method.expression !== area ||
+        !call || !ts.isCallExpression(call) || call.expression !== method) return null;
+    return HOST_ROWS[area.name.text]?.write === method.name.text ? area.name.text : null;
+  };
+  let fn = node.parent;
+  while (fn && !ts.isFunctionLike(fn)) fn = fn.parent;
+  if (!fn?.body) return null;
+  let area = write(node);
+  if (!area && ts.isTypeOfExpression(node.parent)) {
+    const visit = n => {
+      if (ts.isFunctionLike(n)) return;
+      if (ts.isIdentifier(n) && n.text === node.text) area ??= write(n);
+      ts.forEachChild(n, visit);
+    };
+    visit(fn.body);
+  }
+  return area ? `page storage ${node.text} ${area}` : null;
+}
+
+function pageWriteAnswers(c, world, dialect) {
+  if (broken('page-observations') || !runnerRow(dialect)?.mockApi || c.via || c.receiver ||
+      c.drives?.length || !Object.hasOwn(c.outcome ?? {}, 'returned') || world.pending?.length || world.answers.length || !world.trace.length) return null;
+  const entries = [...new Set(world.graph ?? [])];
+  if (entries.length !== 1) return null;
+  const match = /^page storage (\w+) (\w+)$/.exec(entries[0]);
+  if (!match || !GLOBAL_OBJECT_NAMES.has(match[1])) return null;
+  const [, alias, area] = match, operation = HOST_ROWS[area]?.write;
+  if (!operation) return null;
+  const tracePath = `global:${area}.${operation}`;
+  if (!world.trace.every(t => t.op === 'call' && t.path === tracePath && t.args?.length === 2 && t.args.every(x => typeof x === 'string'))) return null;
+  return world.trace.map(t => ({kind:'page-write', alias, area, member:operation, op:t.op, path:t.path, args:t.args, shown:{returns:{$undefined:true}}}));
+}
+
 const globalObjectSeen = new Map();
 export function globalObjectLoads(candidate, testFile, dialect, environmentOptions) {
   if (broken('global-object-names') || !runnerRow(dialect)?.globalObjectNames) return [];
@@ -1168,7 +1209,9 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   // rest of the reach by the case's own trace (three.js: the built bundle three.core.js, larger than the budget reads).
   // LEAN_BREAK=w9ek-package-free-reach: the bound refuses, as before
   const unbounded = (g) => !broken('w9ek-package-free-reach') && /^the reach not read whole \(/.test(g) && c.world?.graph?.load && !(c.world.graph.load.fakes ?? []).length;
-  for (const g of w.graph ?? []) { const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(g); if (!broken('m-world-load-closed') && g.startsWith('loading asked the world, restated by the stubs at load')) continue; /* (lane m-world-restate) the load's own requests: stubbed at load where the runner can, never a refusal */ if ((!m || !stubbedByName(m[1])) && !loads && !unbounded(g)) return { refused: `the unit's reach: ${g}${loadClosers(c, g)}` }; } // (lane w9do rule 1) the requests that closed the load stubs, named whatever entry is shown // (lane w9cq) `loads`: every entry is one a stub at load answers (loadsOf)
+  const pageWrites = pageWriteAnswers(c, w, dialect);
+  if (!pageWrites && w.graph?.some(g => g.startsWith('page storage '))) return { refused: 'the page storage request is not fully restated' };
+  for (const g of w.graph ?? []) { if (pageWrites) continue; const m = /^names ([A-Za-z_$][\w$]*) \(/.exec(g); if (!broken('m-world-load-closed') && g.startsWith('loading asked the world, restated by the stubs at load')) continue; /* (lane m-world-restate) the load's own requests: stubbed at load where the runner can, never a refusal */ if ((!m || !stubbedByName(m[1])) && !loads && !unbounded(g)) return { refused: `the unit's reach: ${g}${loadClosers(c, g)}` }; } // (lane w9do rule 1) the requests that closed the load stubs, named whatever entry is shown // (lane w9cq) `loads`: every entry is one a stub at load answers (loadsOf)
   const sets = []; // (lane hs-http-server) a member the unit writes on a handle: judged once the handles the stubs make are known
   const timed = timerPlan(c, w, dialect, specifiers); // (lane hs-writer-timers) the timers lean's clock fired, the runner's fake timers' to fire
   if (timed?.refused) return { refused: timed.refused };
@@ -1176,7 +1219,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   for (const t of w.trace) if (!['get', 'call', 'new', 'fault', ...(timed ? ['fire'] : [])].includes(t.op) && !literalAnswers(t, handles) && !(runs && stubCaught(t, w.answers))) { if (t.op === 'set' && !broken('hs-http-server')) { sets.push(t); continue; } if (t.op === 'keys' && !broken('hs-load-closers-2-keys')) { lists.push(t); continue; } return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t }; } // (lane w9eq) `entry`: the request refused, which methodStubs places
   for (const t of w.trace) if (t.op === 'fault' && ofRunner(t.path, c.runner)) return { refused: `fault ${t.path}: lean's world faulted a call of the runner's own surface, which the runner never does`, entry: t }; // (lane w9cs3)
   if (w.pending?.length && !timed) return { refused: `the call armed ${w.pending[0]}, which a stub does not fire` };
-  const answers = [], made = [...driveArgHandles(c.drives)]; // (lane hs-drive-args) a drive's own arguments, restated as the reads made of them
+  const answers = pageWrites ?? [], made = [...driveArgHandles(c.drives)]; // (lane hs-drive-args) a drive's own arguments, restated as the reads made of them
   // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) a handle the load made (a module binding holding what a
   // package member's call or construction answered at load: `const store = new Store()`), the package stubbed at load and
   // the load asking nothing of the handle itself: a request of the case below it is that handle's, restated as the literal
@@ -2046,6 +2089,17 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
       // (lane w9eq) a receiver's own method: spied on the receiver the case builds, each call answered as lean observed it, in
       // call order, past them an error (the spy never runs the method's world); by hand in node:test and mocha, on the
       // instance (the case's own, gone with it)
+      if (a0.kind === 'page-write') {
+        // Only the observed write is exposed. No ambient page or persistent
+        // host store is read, even when one exists in the test runner.
+        const alias = JSON.stringify(a0.alias), area = JSON.stringify(a0.area), operation = JSON.stringify(a0.member);
+        before.push(`const pageBefore = Object.getOwnPropertyDescriptor(globalThis, ${alias});`,
+          `const pageWrite = ${D}.fn();`,
+          `Object.defineProperty(globalThis, ${alias}, { configurable: true, value: { [${area}]: { [${operation}]: pageWrite } } });`);
+        restore.push(`if (pageBefore) Object.defineProperty(globalThis, ${alias}, pageBefore); else Reflect.deleteProperty(globalThis, ${alias});`);
+        targets.push({expr:'pageWrite', answers:as});
+        continue;
+      }
       if (a0.kind === 'method') {
         const v = methodName(a0.name), key = JSON.stringify(a0.name), past = `throw new Error(${JSON.stringify(`this.${a0.name}: called past the answers the test holds`)});`;
         if (plain) { receiver.push(`const ${v} = { calls: []${typed ? ' as unknown[][]' : ''}, answers: [${as.map((a) => thunkOf(a.shown)).join(', ')}] };`, `Object.defineProperty(self, ${key}, { value: (...args${typed ? ': unknown[]' : ''}) => { ${v}.calls.push(args); const next = ${v}.answers.shift(); if (!next) ${past} return next(); }, configurable: true, writable: true });`); targets.push({ plain: v, answers: as }); continue; }
@@ -2902,7 +2956,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
   if (broken('new-test-mutants') || !load) return null;
   const bound = killBound(); if (bound <= 0) return { planted: [], budget: `mutants not scored: budget (the unit's share of ${Math.round(unitShare.ms / 1000)} s CPU was spent before its mutants)` };
   const hard = !broken('hs-hard-new-tests-kinds'); // (lane hs-hard-new-tests) every operator lean has: a bound, a conversion, an order of effects, a dropped cleanup
-  let sites, read; try { read = sitesOf(candidate, unit, { project: project ?? false, hard, callbackBodies: cases.some(c => indexedDrives(c).length) }); sites = read.sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
+  let sites, read; try { read = sitesOf(candidate, unit, { project: project ?? false, hard, instanceFields: cases.some(c => c.receiver?.localZeroBase), callbackBodies: cases.some(c => indexedDrives(c).length) }); sites = read.sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
   const order = [], seenKind = new Set();
   sites.forEach((s, k) => { if (!seenKind.has(s.kind)) { seenKind.add(s.kind); order.push(k); } });
   sites.forEach((s, k) => { if (!order.includes(k) && order.length < MUTANTS) order.push(k); });
@@ -4862,6 +4916,10 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
       record.callbackResult = { confirmed: true, sites: [...confirmedBodies.values()] };
     }
     if (observedInText === record.text && record.mutants?.confirmed > 0 && record.check?.selected === record.check?.passed) record.loadWorld = expectedLoad;
+    if (record.mutants?.confirmed > 0 && record.check?.selected === record.check?.passed) {
+      const writes = kept.flatMap(c => c.worldAnswers ?? []).filter(a => a.kind === 'page-write');
+      if (writes.length) record.pageObservation = {surface:writes[0].area, operation:writes[0].member};
+    }
     return record;
   }
 }

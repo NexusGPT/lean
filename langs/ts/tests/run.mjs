@@ -23,6 +23,7 @@ import { topLevelFunctions as unitsOfFile, loadProgram as loadForUnits } from '.
 import { breakRows } from './break.mjs';
 import { JOINED, EXPECTED_RED } from './suite-files.mjs'; // (lane m-merge-lean, 22 Nov) every test file the rows below do not start, and the files expected red
 const SUITE_TABLE = JSON.parse(fs.readFileSync(new URL('./suite-table.json', import.meta.url), 'utf8')); // their findings (tests/suite-whole.mjs keeps it whole)
+import { pullRequestOnly } from './fixture-mode.mjs';
 import { recordsMatch } from './records-match.mjs'; // (lane r3-observed-two-form) a new unit's records, either form
 import { opaqueGrade } from '../lint/lint.mjs'; import { opaqueCallsForm } from '../lint/opaque-calls.mjs'; // the opaque column: a graded rule's escape is named with its grade // the one --break convention (amendment A6)
 import { opaqueLines } from '../translate/opaque.mjs'; // the opaque steps a translation lists (design/w1a-opaque-mutation.md)
@@ -144,11 +145,11 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   const exp = JSON.parse(fs.readFileSync(path.join(d, 'expect.json'), 'utf8'));
   const tmpd = path.join(tmp, `pair_${name}`); fs.mkdirSync(tmpd, { recursive: true });
   // the pair read as a pull request (tests/pr-pair.mjs): the rows and directive records pr.mjs gives between its two commits
-  if (exp.pr && unlinkedNamed && unsetLinks(exp).length) { if (exp.prOnly) return; } // named once by the suite's `setup` row
+  if (exp.pr && unlinkedNamed && unsetLinks(exp).length) { if (pullRequestOnly(exp)) return; } // named once by the suite's `setup` row
   else if (exp.pr) {
     const { prPair } = await import('./pr-pair.mjs');
     for (const r of await prPair(d, { tmp: tmpd })) add('pair', name, r.check, r.ok, r.detail);
-    if (exp.prOnly) return;
+    if (pullRequestOnly(exp)) return;
   }
   if (exp.candidateOnly) {
     for (const [i, want] of exp.candidateOnly.entries()) {
@@ -1003,7 +1004,13 @@ async function adviceLabels(add) {
     ['written-kinds', scriptRow('runtime', 'written-kinds', 'planted changes where nothing was planted: a pass-through, an awaited call, a built collection', [path.join(here, 'written-kinds.mjs')], lastLine)],
     ['closed-observation', scriptRow('runtime', 'closed-observation', 'closed-area observed proposals', [path.join(here, 'closed-observation.mjs')], lastLine)],
     ['search-rejections', scriptRow('runtime', 'search-rejections', 'bounded rejection counts', [path.join(here, 'search-rejections.mjs')], lastLine)],
+    ['common-domain', scriptRow('runtime', 'common-domain', 'admitted positional arguments', [path.join(here, 'common-domain.mjs')], lastLine)],
     ['separating-examples', scriptRow('runtime', 'separating-examples', 'stable bounded observations', [path.join(here, 'separating-examples.mjs')], lastLine)],
+    ['open-units', scriptRow('runtime', 'open-units', 'the measuring selection runs only its named units', [path.join(here, 'open-units.mjs')], lastLine)],
+    ['declared-object', scriptRow('runtime', 'declared-object', 'only nonprimitive declarations admit the plain object draw', [path.join(here, 'declared-object.mjs')], lastLine)],
+    ['receiver-lineage', scriptRow('runtime', 'receiver-lineage', 'use the declared zero argument constructor of a relative base', [path.join(here, 'receiver-lineage.mjs')], lastLine)],
+    ['page-observations', scriptRow('runtime', 'page-observations', 'restate observations of declared page stand-ins', [path.join(here, 'page-observations.mjs')], lastLine)],
+    ['guard-record-input', scriptRow('runtime', 'guard-record-input', 'combine record requirements from a guard and a directly called reader', [path.join(here, 'guard-record-input.mjs')], lastLine)],
     ['state-after-write', scriptRow('runtime', 'state-after-write', 'a public observer distinguishes the planted write', [path.join(here, 'state-after-write.mjs')], lastLine)],
     ['load-time-world', scriptRow('runtime', 'load-time-world', 'original load references', [path.join(here, 'load-time-world.mjs')], lastLine)],
     ['load-world-retry', scriptRow('runtime', 'load-world-retry', 'admitted load retry', [path.join(here, 'load-world-retry.mjs')], lastLine)],
@@ -1146,6 +1153,7 @@ async function adviceLabels(add) {
     ['step-cache-includes', scriptRow('runtime', 'step-cache-includes', 'a step reading a .dfy reruns when a file it includes changes, transitively', [path.join(here, 'step-cache-includes.mjs')], lastLine)],
     // the pin: tests/run.mjs refuses and pr.mjs warns on a Z3 other than 4.12.1 or an LC_ALL other than en_US.UTF-8 or C.UTF-8 (solve/pin.mjs)
     ['pin', scriptRow('runtime', 'pin', 'tests/run.mjs refuses and pr.mjs warns off the pin: Z3 4.12.1, LC_ALL en_US.UTF-8 or C.UTF-8', [path.join(here, 'pin.mjs')], lastLine)],
+    ['indexed-draw', scriptRow('runtime', 'indexed-draw', 'preserves the existing indexed entries', [path.join(here, 'indexed-draw.mjs')], lastLine)],
     ['z3-pinned', scriptRow('runtime', 'z3-pinned', 'the doubles reading and Dafny run the one Z3 the certificate names (solve/z3.mjs), by default and under LEAN_Z3', [path.join(here, 'z3-pinned.mjs')], lastLine)],
     // one entry point: bin/lean check | lint | pr | census, arguments and exit codes passed through; the README quickstart through it
     ['bin-lean', scriptRow('runtime', 'bin-lean', 'bin/lean check reproduces the README quickstart; lint, pr and census dispatched with their exit codes', [path.join(here, 'bin-lean.mjs')], lastLine)],

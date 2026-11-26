@@ -21,6 +21,7 @@
 //
 // Mechanisms registered here, one line each, by the lane that owns them:
 export const MECHANISMS = {
+  'open-units': 'pr.mjs checks every changed unit in a measuring pass, ignoring its exact list',
   'load-builtin-answers': 'exec/fake.mjs, new-unit.mjs loadAsk, new-test.mjs stubsOf: a builtin value call of the counted table (exec/load-builtins.mjs) at load closes the load stubs, as before; pair new_unit_load_builtin (lane m-merge-lean-builtin-load)',
   'idle-moves-once-unblock': 'exec/search.mjs searchInputs: the idle-once part skips an unblock change a start found idle, from that start\'s deeper entries too, as on 5fbad880d2; pair new_unit_test_unblock_reach (lane m-merge-lean-c34)',
   'parser-coerced': 'exec/fake.mjs coerced, search.mjs parseMeetCoerced, run.mjs parseSeen: a string a handle was coerced to is no parser meet, as before; tests/target-reach.mjs --break (lane m-merge-lean-parser-meet)',
@@ -66,6 +67,7 @@ export const MECHANISMS = {
   // runner's `counterexample` rows, w2d tests/package-rows.test.mjs and tests/lib-break.mjs)
   'platform-gap': 'exec/new-tests.mjs platformGlobal and exec/new-unit.mjs: a ReferenceError for a platform global is not read as the platform\'s gap (lane w1h)',
   'closed-test': 'exec/new-tests.mjs: a test that touched the world is read as closed (lane w1h)',
+  'declared-object': 'retain the opaque draw for a nonprimitive parameter of a new unit',
   'declared-edges': 'exec/declared.mjs edgePlan: the declared type\'s edge inputs are not drawn (lane w1h)',
   'declared-throws': 'exec/declared.mjs declaredThrow: a declared throw is not read as the declaration\'s (lane w1h)',
   'admitted-input': 'exec/new-unit.mjs: every input is taken as admitted by the declared type (lane w1h)',
@@ -1180,6 +1182,10 @@ export const MECHANISMS = {
   'replay-draw-history': 'replay just the target when both ordinary sides ended at the same seeded fault',
   'replay-nonrepeat-detail': 'omit the observations and comparison route when a recorded difference fails to repeat',
   'cpu-cut-inputs': 'omit per-input CPU and argument sizes at a worker processor stop',
+  'declaration-witness': 'compare only the inputs both positional declarations admit',
+  'common-domain': 'keep separately drawn arguments across renamed and retyped positions',
+  'typed-index-member': 'omit examples of the indexed members both units read',
+  'guarded-call-answer': 'leave a handed-in call result independent of the field or argument its guard tests',
   'clock-timeline': 'separate seeded clock reads from the virtual timer cursor',
   'timeout-detail': 'omit the trigger, clock limit, load factor and execution phase of a side timeout',
   'written-score': 'omit the written text run and catch counts and its evaluation words',
@@ -1211,6 +1217,9 @@ export const MECHANISMS = {
   'revert-marks': 'exec/run.mjs: the candidate with a hunk put back (the hunk sequences, the cause stage\'s reversion) is emitted without the call marks the candidate has, as before (lane m-hard-survivors-parity-cost; pair revert_marks)',
   'hunk-search-key': 'exec/run.mjs, pr.mjs: no row.hunkSearch (the hunks with no witness, the sequences or their gate, the share and the fit\'s room), as before (lane m-hard-survivors-parity-cost; test hunk-search-key)',
   'written-kills': 'exec/new-test.mjs: the written text is not run against the planted changes; the record keeps lean\'s count alone (lane m-hard-survivors-written-kills; test written-confirm)',
+  'receiver-lineage': 'refuse a proven local imported zero-argument base',
+  'page-observations': 'omit recorded writes on the declared page storage model',
+  'guard-record-input': 'omit record-shaped draws read from rejecting field guards',
   'callable-route': 'omit a public call verified at the original and planted statements',
   'written-argument-state': 'omit assertions on observed argument and public binding changes after a void call',
   'load-observed': 'omit closed-area observation screening',

@@ -92,3 +92,11 @@ sides. Found by the lead: tests/pairs/lane_b_reach nullPrototype (`a instanceof 
 under the guard of 83a4a02b18). A meet's class and the world menu are still compared first (a handle's prototype is no part
 of its shape); then the shape decides; the instance and fill sources only name the cause of a shape that differs.
 LEAN_BREAK=one-argument-shape-decides: the sources first, as before.
+
+For a positional comparison, shared inputs and inputs admitted by just one declaration have separate accounts.
+The shared comparison runs first. Within the remaining unit budget, lane B can test declared boundary values
+or retry a set-aside recipe on both implementations. A boundary probe must supply identical data and matching
+world recipes, and membership must be yes on one side and no on the other. Unknown membership is insufficient.
+Each retained difference names the admitting declaration, the two observed values and the count of joint
+agreements. The recipe records the declaration edge for exact replay, including signed zero. These calls
+give no credit to the shared completion floor. LEAN_BREAK=declaration-witness omits the extra observations.
