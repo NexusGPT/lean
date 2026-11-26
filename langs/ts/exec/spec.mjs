@@ -298,7 +298,15 @@ export function specOf(file, unitName, opts = {}) {
   // plan draws a list and argsFor spreads it; a listed value that is not a list then fails `fits` like any ill-typed one
   const listShaped = (s, d = 0) => !!s && d < 8 && (s.kind === 'array' || s.kind === 'tuple' || (s.kind === 'ref' && listShaped(defs[s.key], d + 1)) || (s.kind === 'union' && s.options.every((o) => listShaped(o, d + 1))));
   const restSpec = (s) => (listShaped(s) ? s : { kind: 'array', of: s });
-  const params = u.params.map((p) => { const s = spec(checker.getTypeAtLocation(p.name)); return { name: ts.isIdentifier(p.name) ? p.name.text : p.name.getText(sf), optional: !!p.questionToken || !!p.initializer, ...(p.dotDotDotToken ? { rest: true } : {}), spec: p.dotDotDotToken ? restSpec(s) : s }; });
+  // A candidate-only parameter declared as the nonprimitive type accepts a plain
+  // object. Required members, type parameters and unresolved types retain their own checks.
+  const parameterSpec = (parameter) => {
+    const type = checker.getTypeAtLocation(parameter.name);
+    if (type.flags === TF.NonPrimitive && opts.packageValues === 'stand-in' && !broken('declared-object'))
+      return { kind: 'record', fields: {} };
+    return spec(type);
+  };
+  const params = u.params.map((p) => { const s = parameterSpec(p); return { name: ts.isIdentifier(p.name) ? p.name.text : p.name.getText(sf), optional: !!p.questionToken || !!p.initializer, ...(p.dotDotDotToken ? { rest: true } : {}), spec: p.dotDotDotToken ? restSpec(s) : s }; });
   // the declaration as written, before lane B widens the draw (an Error option, a key list, the reads' shapes): what a
   // unit no parent holds is checked against (exec/declared.mjs, design/w1h-new-units.md). `all`: the declared type is
   // any or unknown, every value is one of it (the checker's error type of an unresolved name is not: it names nothing)

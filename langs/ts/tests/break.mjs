@@ -66,6 +66,7 @@ export const MECHANISMS = {
   // runner's `counterexample` rows, w2d tests/package-rows.test.mjs and tests/lib-break.mjs)
   'platform-gap': 'exec/new-tests.mjs platformGlobal and exec/new-unit.mjs: a ReferenceError for a platform global is not read as the platform\'s gap (lane w1h)',
   'closed-test': 'exec/new-tests.mjs: a test that touched the world is read as closed (lane w1h)',
+  'declared-object': 'retain the opaque draw for a nonprimitive parameter of a new unit',
   'declared-edges': 'exec/declared.mjs edgePlan: the declared type\'s edge inputs are not drawn (lane w1h)',
   'declared-throws': 'exec/declared.mjs declaredThrow: a declared throw is not read as the declaration\'s (lane w1h)',
   'admitted-input': 'exec/new-unit.mjs: every input is taken as admitted by the declared type (lane w1h)',
