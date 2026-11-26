@@ -1,4 +1,5 @@
 {
+  "runtime/guard-record-input": 1,
  "measured": "2026-10-29T23:21:09.763Z",
  "cpus": 12,
  "lean_pairs": "numbers,clock_read",
