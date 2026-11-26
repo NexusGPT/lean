@@ -36,7 +36,7 @@ import { classOperands, giveInstances, instanceTestsOf, instanceInput, standIns 
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
 import { takeAfterRunErrors, setProbes, unitSecondsValue, HOLDS_MARK, literalMethodsAt, literalMethodCapture } from './run.mjs'; // (lane r3-outside) literal methods captured as run.mjs captures them
 import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lean's clock readings start from (load-clock)
-import { writeNewTest, stubbedByName, stageClock, setUnitShare, OBSERVED_INPUTS } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
+import { writeNewTest, pageWriteReference, stubbedByName, stageClock, setUnitShare, OBSERVED_INPUTS } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
 import { callbackResultsOn } from './callback-result.mjs';
@@ -3885,6 +3885,8 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
     return { spec, name, leaves };
   };
   const noteGlobal = (n, file) => {
+    const write = !outsideLoad(n.getSourceFile()) && pageWriteReference(n);
+    if (write) { note(write, []); return; }
     if (identityOnly(n)) note(`host identity ${n.text} (${at(n)})`, []);
     else {
       const arg = loadCallArgument(n);

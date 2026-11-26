@@ -52,7 +52,7 @@ export const HOST_ROWS = {
   performance: { model: 'clock', stub: 'member' }, Date: { model: 'clock', stub: 'clock', answers: ['now'] }, Math: { model: 'random', stub: 'random', answers: ['random'] },
   fetch: { model: 'network', stub: 'global' },
   setTimeout: { model: 'timer', stub: null }, setInterval: { model: 'timer', stub: null }, setImmediate: { model: 'timer', stub: null }, requestAnimationFrame: { model: 'timer', stub: null }, requestIdleCallback: { model: 'timer', stub: null }, queueMicrotask: { model: 'timer', stub: null },
-  localStorage: { model: 'storage', stub: null }, sessionStorage: { model: 'storage', stub: null },
+  localStorage: { model: 'storage', stub: null, write: 'setItem' }, sessionStorage: { model: 'storage', stub: null, write: 'setItem' },
   AbortSignal: { model: 'timer', stub: null },
   window: { model: 'object', stub: null }, globalThis: { model: 'object', stub: null }, global: { model: 'object', stub: null }, self: { model: 'object', stub: null },
 };

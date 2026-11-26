@@ -12,3 +12,8 @@ declare const unmodelledPageState: { origin: string };
 export function outside(): string {
   return unmodelledPageState.origin;
 }
+
+export function mixed(value: string): string | null {
+  window.localStorage.setItem('selection', value);
+  return window.localStorage.getItem('other');
+}

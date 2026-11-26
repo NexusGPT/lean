@@ -10,7 +10,7 @@ const entry = fileURLToPath(new URL('../exec/run.mjs', import.meta.url));
 const out = process.argv[2] ?? mkdtempSync(join(tmpdir(), 'page-observations-'));
 let failed = 0;
 try {
-  for (const unit of ['address','remember','outside']) {
+  for (const unit of ['address','remember','outside','mixed']) {
     const dest = join(out, unit+'.json');
     const run = spawnSync(process.execPath,[entry,'--candidate',subject,'--unit',unit,'--n','12','--out',dest],{encoding:'utf8'});
     assert.equal(run.status, 0, run.stderr);
@@ -23,7 +23,7 @@ try {
     console.log(ok ? 'ok' : 'FAIL', unit, 'confirmed', confirmed, 'page observation', test?.pageObservation ?? null);
     if (!ok) failed++;
   }
-  console.log('page-observations: 3 checks, '+failed+' failed');
+  console.log('page-observations: 4 checks, '+failed+' failed');
   assert.equal(failed, 0);
 } finally {
   if (!process.argv[2]) rmSync(out, {recursive:true, force:true});
