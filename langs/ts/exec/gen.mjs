@@ -167,6 +167,7 @@ function reachChanged(args, targets, t, defs = {}) {
       else if (Array.isArray(cur) && v <= 256) { if (v <= cur.length) cur.length = v; else if (cur.length) while (cur.length < v) cur.push(cur[cur.length - 1]); }
     } catch { /* a leaf the draw made read-only stays as drawn */ }
   };
+  for (const tg of targets) if (tg.recordFields) write(tg.at, Object.fromEntries(tg.recordFields));
   for (const tg of targets) if (tg.values && tg.values.length) write(tg.at, tg.values[t % tg.values.length]);
   const admitted = (tg, v) => tg.at.length || !tg.leaf || fits(tg.leaf, v, defs); // a copied value only where the target's declared type admits it
   for (const tg of targets) if (tg.from) { const v = read(tg.from), d = tg.deltas[t % tg.deltas.length]; const x = typeof v === 'number' ? v + d : d === 0 ? v : undefined; if (x !== undefined && admitted(tg, x)) write(tg.at, x); }
