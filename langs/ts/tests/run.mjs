@@ -1003,6 +1003,7 @@ async function adviceLabels(add) {
     ['written-kinds', scriptRow('runtime', 'written-kinds', 'planted changes where nothing was planted: a pass-through, an awaited call, a built collection', [path.join(here, 'written-kinds.mjs')], lastLine)],
     ['common-domain', scriptRow('runtime', 'common-domain', 'admitted positional arguments', [path.join(here, 'common-domain.mjs')], lastLine)],
     ['separating-examples', scriptRow('runtime', 'separating-examples', 'stable bounded observations', [path.join(here, 'separating-examples.mjs')], lastLine)],
+    ['open-units', scriptRow('runtime', 'open-units', 'the measuring selection runs only its named units', [path.join(here, 'open-units.mjs')], lastLine)],
     ['declared-object', scriptRow('runtime', 'declared-object', 'only nonprimitive declarations admit the plain object draw', [path.join(here, 'declared-object.mjs')], lastLine)],
     ['receiver-lineage', scriptRow('runtime', 'receiver-lineage', 'use the declared zero argument constructor of a relative base', [path.join(here, 'receiver-lineage.mjs')], lastLine)],
     ['page-observations', scriptRow('runtime', 'page-observations', 'restate observations of declared page stand-ins', [path.join(here, 'page-observations.mjs')], lastLine)],

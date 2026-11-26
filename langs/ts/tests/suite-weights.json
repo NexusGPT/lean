@@ -4,6 +4,7 @@
  "lean_pairs": "numbers,clock_read",
  "weight": "mean busy cores",
  "keys": {
+  "runtime/open-units": 1,
   "runtime/common-domain": 1,
   "runtime/guard-record-input": 1,
   "runtime/page-observations": 1,
