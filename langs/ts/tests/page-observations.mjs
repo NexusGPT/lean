@@ -17,7 +17,9 @@ try {
     const row = JSON.parse(readFileSync(dest));
     const test = row.records.find(r => r.kind === 'new:proposed-test');
     const confirmed = test?.mutants?.confirmed ?? 0;
-    const ok = unit === 'outside' ? !test?.pageObservation : confirmed > 0 && !!test?.pageObservation;
+    const absent = row.records.some(r => r.kind === 'new:draws' && r.firstThrow?.by === 'world-shape');
+    const ok = unit === 'remember' ? confirmed > 0 && !!test?.pageObservation :
+      !test?.pageObservation && (unit !== 'address' || absent);
     console.log(ok ? 'ok' : 'FAIL', unit, 'confirmed', confirmed, 'page observation', test?.pageObservation ?? null);
     if (!ok) failed++;
   }
