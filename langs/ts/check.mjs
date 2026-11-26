@@ -48,6 +48,7 @@
 // beside the dafny executable, else the `z3` on PATH, else null with the reason). That one Z3 is the one Dafny is given
 // (--solver-path) and the one the doubles reading runs, so the record names the binary that ran.
 import {conflictingWorld} from './exec/world-choices.mjs';
+import { completingFloor, reachOf } from './reach-row.mjs';
 import { startClosed } from './exec/closed-host.mjs'; // (m-hard-ask, design/host-closed.md)
 import { bothCpu, round, phaseSecondsOn } from './exec/phase-cpu.mjs'; // (lane m-hard-survivors-unit-bound) the accounting
 import { RUN_SETTINGS, settingsMark, settingsOn } from './exec/run-settings.mjs'; // (m-hard-ask, design/run-settings.md)
@@ -292,7 +293,7 @@ async function checkUnit(opts, made) {
   if (b.candidateOnly && b.records) cert.newUnit = { declaration: b.declaration ?? null, records: b.records, ...(b.tests ? { tests: b.tests } : {}), ...(b.behaviour ? { behaviour: b.behaviour } : {}) }; // behaviour (lane w9ct): the record's summary, its statements' status and gaps (design/w9ct-behaviour-records.md) // a unit no parent holds, checked against its declaration (exec/new-unit.mjs, design/w1h-new-units.md): the records DA's requester renders
   if (b.verdict === 'NEW' || b.verdict === 'REFUSE' || b.candidateOnly) { cert.lanes.B = b; return finish(b.verdict, cert, b); }
   if (adapter) cert.adapter = adapter;
-  if (b.bound?.signature) cert.signature = { note: b.bound.signature.total ? 'the declarations\' parameter lists differ: lane B ran the parent on arguments derived from the candidate\'s draw by name' : `the declarations' parameter lists differ and no map is total (${b.bound.signature.why}): lane B ran both sides on the candidate's draw by position`, ...b.bound.signature }; // (lane hs-signature-pair) the map lane B's comparison ran on
+  if (b.bound?.signature) cert.signature = { note: b.bound.commonDomain?.comparison ?? (b.bound.signature.total ? 'the declarations\' parameter lists differ: lane B ran the parent on arguments derived from the candidate\'s draw by name' : `the declarations' parameter lists differ and no map is total (${b.bound.signature.why}): lane B ran both sides on the candidate's draw by position`), ...b.bound.signature }; // (lane hs-signature-pair) the map lane B's comparison ran on
   // a WITNESS ends the question, except on a unit whose signature changed with no adapter: the two sides take different
   // inputs, so a raw same-input difference blames behaviour for an interface change. Lane A's translation and theorem
   // (no Dafny) say which; with an adapter lane B is not the adapted claim and lane A answers (lane B does not run the
@@ -441,6 +442,18 @@ async function checkUnit(opts, made) {
   // declare, not a missing argument's: WITNESS, the map in the certificate. A changed return type, receiver or
   // decorator, a map not total, or a type the candidate's value does not carry stays ASK:interface.
   // LEAN_BREAK=hs-signature-pair-verdict: ASK:interface whatever the map
+  const domain = b.bound?.commonDomain;
+  if (domain && withheldLine && !adapter && !broken('hs-signature-pair-verdict') && parameterChangeOnly(withheldLine)) {
+    const reach = reachOf({ unit, certificate: cert });
+    const complete = reach?.targets > 0 && reach.reached === reach.targets &&
+      ['parent', 'candidate'].every(side => reach.completed?.some(x => x.side === side));
+    const floor = completingFloor();
+    if (complete && (witnessed || b.verdict === 'PASS-bounded' && domain.compared >= floor && reach.completing?.min >= floor)) {
+      cert.lanes.A = { verdict: 'ASK:interface', identity: withheldLine, dir: tmp, answeredBy: domain.comparison };
+      cert.lanes.B.consulted = domain.comparison;
+      return witnessed ? witnessOut() : finish('PASS-bounded', cert, { reason: domain.comparison });
+    }
+  }
   if (withheldLine && !adapter && witnessed && mappedParameters(withheldLine, b.bound?.signature) && !broken('hs-signature-pair-verdict')) { cert.lanes.A = { verdict: 'ASK:interface', identity: withheldLine, dir: tmp, answeredBy: 'lane B on the by-name map (certificate.signature)' }; cert.lanes.B.consulted = 'mapped by name: bound.signature'; return witnessOut(); }
   // (lane p-reach-load, design/interface-return-witness.md) an interface difference that is the return type's alone (the
   // TypeScript or the Dafny return type; parameters, receiver and decorators the same): both sides take the same inputs,
@@ -588,7 +601,9 @@ function returnOnly(line) {
 }
 // (lane hs-signature-pair) the interface difference is the parameters' alone and lane B's map covers it (check above)
 function mappedParameters(line, sig) {
-  if (!sig?.total || !sig.typesAgree) return false;
+  return sig?.total && sig.typesAgree && parameterChangeOnly(line);
+}
+function parameterChangeOnly(line) {
   const m = /^interface differs: (.*?); (?:no adapter declared: |an adapter maps the parameters only)/.exec(line);
   if (!m || m[1].length >= 300) return false;
   return m[1].split('; ').every((part) => /^(Dafny )?parameter (count \d+ became \d+$|\d+ )/.test(part)); // a positional type part (`Dafny parameter 2 type int became bool`) is the reorder the map undoes: typesAgree read the written types by name

@@ -1001,6 +1001,7 @@ async function adviceLabels(add) {
     ['hunk-search-key', scriptRow('runtime', 'hunk-search-key', 'the row says what lean did for a hunk the draws left with no witness: row.hunkSearch', [path.join(here, 'hunk-search-key.mjs')], lastLine)],
     ['revert-marks', scriptRow('runtime', 'revert-marks', 'one emit path for a reversion: a hunk that changes nothing on the walked path gets no witness under either read-parity setting', [path.join(here, 'revert-marks.mjs')], lastLine)],
     ['written-kinds', scriptRow('runtime', 'written-kinds', 'planted changes where nothing was planted: a pass-through, an awaited call, a built collection', [path.join(here, 'written-kinds.mjs')], lastLine)],
+    ['common-domain', scriptRow('runtime', 'common-domain', 'admitted positional arguments', [path.join(here, 'common-domain.mjs')], lastLine)],
     ['separating-examples', scriptRow('runtime', 'separating-examples', 'stable bounded observations', [path.join(here, 'separating-examples.mjs')], lastLine)],
     ['state-after-write', scriptRow('runtime', 'state-after-write', 'a public observer distinguishes the planted write', [path.join(here, 'state-after-write.mjs')], lastLine)],
     ['load-time-world', scriptRow('runtime', 'load-time-world', 'original load references', [path.join(here, 'load-time-world.mjs')], lastLine)],
@@ -1144,6 +1145,7 @@ async function adviceLabels(add) {
     ['step-cache-includes', scriptRow('runtime', 'step-cache-includes', 'a step reading a .dfy reruns when a file it includes changes, transitively', [path.join(here, 'step-cache-includes.mjs')], lastLine)],
     // the pin: tests/run.mjs refuses and pr.mjs warns on a Z3 other than 4.12.1 or an LC_ALL other than en_US.UTF-8 or C.UTF-8 (solve/pin.mjs)
     ['pin', scriptRow('runtime', 'pin', 'tests/run.mjs refuses and pr.mjs warns off the pin: Z3 4.12.1, LC_ALL en_US.UTF-8 or C.UTF-8', [path.join(here, 'pin.mjs')], lastLine)],
+    ['indexed-draw', scriptRow('runtime', 'indexed-draw', 'preserves the existing indexed entries', [path.join(here, 'indexed-draw.mjs')], lastLine)],
     ['z3-pinned', scriptRow('runtime', 'z3-pinned', 'the doubles reading and Dafny run the one Z3 the certificate names (solve/z3.mjs), by default and under LEAN_Z3', [path.join(here, 'z3-pinned.mjs')], lastLine)],
     // one entry point: bin/lean check | lint | pr | census, arguments and exit codes passed through; the README quickstart through it
     ['bin-lean', scriptRow('runtime', 'bin-lean', 'bin/lean check reproduces the README quickstart; lint, pr and census dispatched with their exit codes', [path.join(here, 'bin-lean.mjs')], lastLine)],

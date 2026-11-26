@@ -4,6 +4,7 @@
  "lean_pairs": "numbers,clock_read",
  "weight": "mean busy cores",
  "keys": {
+  "runtime/common-domain": 1,
   "runtime/separating-examples": 1,
   "runtime/state-after-write": 1,
   "runtime/load-time-world": 1,
@@ -412,6 +413,7 @@
   "runtime/lowering-cache": 0.05,
   "runtime/withdrawal": 0.79,
   "runtime/translator-crashes": 1.24,
+  "runtime/indexed-draw": 1,
   "runtime/unit-listing": 0.46,
   "runtime/sealed-assumption": 0.69,
   "repo/react-trace": 0.69,

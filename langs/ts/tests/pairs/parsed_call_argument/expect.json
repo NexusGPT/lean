@@ -1,0 +1,34 @@
+{
+  "why": "The consumed response must decode to the current argument. A declaration restricted to the empty object text forbids that response.",
+  "pr": {
+    "rows": [
+      {
+        "file": "index.ts",
+        "unit": "evaluate",
+        "verdict": "WITNESS",
+        "reach": {
+          "targets": 2,
+          "reached": 2
+        }
+      },
+      {
+        "file": "index.ts",
+        "unit": "literalOnly",
+        "verdict": "ASK",
+        "reach": {
+          "targets": 2,
+          "reached": 0
+        }
+      },
+      {
+        "file": "index.ts",
+        "unit": "narrowedPeer",
+        "verdict": "ASK",
+        "reach": {
+          "targets": 2,
+          "reached": 0
+        }
+      }
+    ]
+  }
+}

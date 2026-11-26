@@ -53,6 +53,9 @@ import { ts, loadProgram, onProgramReading, programReadings, topLevelFunctions, 
 import { classAnswer, makeRng, Environment, JSON_TEXTS, render, renderTree, renderDrawn, resetUnreadable, countWeak, renderStepped, noteUnreadable, noteIteratorBound, iteratorBounds, markStepped, unreadableKinds, programConstructor, programBuilt, BudgetError, promiseName, withSite, rememberFunctionSource, setRoots, bindRealm, ownFunction, resetEscapes, openEscapes, closeEscapes, escapeEntry, escapeKey, undecidedDrives, undrivenOf, pauseEscapes, resumeEscapes, canonHandles, sharedFirst, enterWorld, behaviouralGlobals, isTimeout, worldDeadline, FAULT_ENDED, FAULT_RATION } from './fake.mjs';
 import { specOf, findValues, readValues, argsFor, fits, HANDED_OWN, stateMeetsOf } from './spec.mjs';
 import { inputsFor, aliasInputs, knownInput, knownLength, walkLength, applyCallTemplate, signatureMap, parentDraws, mappedArgs } from './gen.mjs';
+import { positionalDomain } from './common-domain.mjs';
+import { pairIndexReads } from './index-member.mjs';
+import { replyChangesForInput } from './parsed-reply.mjs';
 import { standInShape } from './declared.mjs'; // (lane hs-search-depth) a handle change's shape, as gen.mjs draws a service
 import { attachFixtures, guardLiterals, templateInputs, MAX_CALLS as FIXTURE_CALLS } from './fixtures.mjs'; // (lane hs-fixture-inputs) the package's tests' and fixtures' literal values (design/hs-fixture-inputs.md)
 import { enumerateHeaps } from './korat.mjs';
@@ -3504,13 +3507,22 @@ function parsedJsonKeys(file, unit) {
 // `values`: the project's values file (a path; null for none; undefined: the nearest `.lean/values.json` above the candidate)
 export function inputPlan(parent, candidate, unit, { project = true, seed = 1, values = undefined, aliases = [] } = {}) {
   const vfile = values === undefined ? findValues(candidate) : values;
-  const spec = specOf(candidate, unit, { project, usageFrom: parent, values: vfile ? readValues(vfile) : null }); // the inputs are shaped by what both versions read and compare against (usage.mjs), and the values the project lists come first
+  const indexMembers = broken('typed-index-member') ? null : [];
+  const replyUses = broken('guarded-call-answer') ? null : [];
+  const spec = specOf(candidate, unit, { project, usageFrom: parent, indexMembers, replyUses, values: vfile ? readValues(vfile) : null }); // the inputs are shaped by what both versions read and compare against (usage.mjs), and the values the project lists come first
   attachFixtures(spec, [candidate, parent, ...aliases], unit, { project }); // (lane hs-fixture-inputs) the literal values the package's tests and fixture files hold, as draw options (fixtures.mjs)
   if (!broken('hs-state-json-texts')) { const parsedBy = [parent, candidate].map((f) => parsedJsonKeys(f, unit)); if (parsedBy.some(Boolean)) { for (const v of JSON_TEXTS) if (!spec.strings.includes(v)) spec.strings.push(v); Object.defineProperty(spec, 'jsonKeys', { value: [...new Set(parsedBy.flat().filter((k) => k && k !== '*'))], enumerable: false }); } } // (lane hs-state) a unit that parses JSON meets JSON texts (parsedJsonKeys)
+  if (indexMembers?.length) {
+    const previous = [];
+    try {
+      const old = specOf(parent, unit, { project, indexMembers: previous });
+      pairIndexReads(indexMembers, previous, spec.defs, old.defs);
+    } catch { /* An unavailable parent declaration gives no paired index evidence. */ }
+  }
   const heaps = enumerateHeaps(spec, 2, seed); // the small heaps of the unit's record shapes, enumerated once; a builder makes a fresh copy per side
   spec.walkFrom = heaps.builders.length; // the generated inputs walk the compared boundaries from the first one after the enumerated heaps
-  const signature = broken('hs-signature-pair') ? null : sideSignature(parent, candidate, unit, { project }); // (lane hs-signature-pair) the parent's arguments by name when the declarations differ
-  return { spec, heaps, signature, draw: (i, env) => { const inputs = i < heaps.builders.length ? heaps.builders[i](env) : aliasInputs(inputsFor(spec, seed, i, env), spec, seed, i); enterWorld(env, spec, i, inputs); return inputs; } }; // a full-world input after the draw (fake.mjs enterWorld)
+  const signature = broken('hs-signature-pair') ? null : sideSignature(parent, candidate, unit, { project, candidateDeclaration: spec.declared }); // (lane hs-signature-pair) the parent's arguments by name when the declarations differ
+  return { spec, heaps, signature, replyUses: signature ? null : replyUses, draw: (i, env) => { const drawn = i < heaps.builders.length ? heaps.builders[i](env) : aliasInputs(inputsFor(spec, seed, i, env), spec, seed, i); const inputs = signature?.domain ? signature.domain.draw(drawn, i) : drawn; enterWorld(env, spec, i, inputs); return inputs; } }; // a full-world input after the draw (fake.mjs enterWorld)
 }
 // (lane hs-signature-pair, design/hs-signature-pair.md) the two declarations' parameter lists, read as written, and the
 // parent's arguments derived from the candidate's by name (gen.mjs signatureMap); null when the lists agree. A parameter
@@ -3524,16 +3536,23 @@ const paramForms = (file, unit) => {
   const u = unitNamed(sf, unit); if (!u) return null;
   return [...u.params].map((p) => ({ name: ts.isIdentifier(p.name) ? p.name.text : null, keys: ts.isObjectBindingPattern(p.name) ? p.name.elements.map((e) => (e.propertyName ?? e.name).getText(sf)) : null, optional: !!p.questionToken || !!p.initializer, rest: !!p.dotDotDotToken, type: p.type ? p.type.getText(sf) : null, text: p.name.getText(sf) }));
 };
-function sideSignature(parent, candidate, unit, { project }) {
-  let sig; try { const P = paramForms(parent, unit), C = paramForms(candidate, unit); sig = P && C ? signatureMap(P, C) : null; } catch { return null; }
+function sideSignature(parent, candidate, unit, { project, candidateDeclaration }) {
+  let sig, P, C; try { P = paramForms(parent, unit); C = paramForms(candidate, unit); sig = P && C ? signatureMap(P, C) : null; } catch { return null; }
   if (!sig || !sig.total || !sig.map.some((m) => m.drawn || m.keys)) return sig;
   let ps = null; try { ps = specOf(parent, unit, { project }); } catch (e) { return { ...sig, total: false, why: `the parent's declaration could not be read: ${String(e && e.message).slice(0, 120)}` }; }
+  if (!broken('common-domain') && !broken('one-argument') && !broken('drawn-apart') && candidateDeclaration) {
+    const domain = positionalDomain(P, C, sig, ps.declared, candidateDeclaration);
+    if (domain) {
+      const map = sig.map.map((m, i) => ({ param: m.param, optional: m.optional, from: i, by: 'common positional domain' }));
+      return Object.defineProperty({ ...sig, map, dropped: [], typesAgree: false }, 'domain', { value: domain });
+    }
+  }
   const undrawable = sig.map.filter((m, k) => m.drawn && !m.optional && (!ps.params[k] || ps.params[k].spec?.unresolved)).map((m) => m.param);
   if (undrawable.length) return { ...sig, total: false, why: `the parent alone declares ${undrawable.map((x) => `\`${x}\``).join(', ')} with no type lean can draw` };
   return Object.defineProperty(sig, 'spec', { value: ps, enumerable: false }); // the parent's spec stays out of the record
 }
 // the record of the map (bound.signature): per parent parameter where its value comes from
-const signatureRecord = (sig) => ({ total: sig.total, ...(sig.why ? { why: sig.why } : {}), typesAgree: sig.typesAgree, parameters: sig.map.map((m) => ({ parent: m.param, ...(m.from !== null ? { from: m.from, by: m.by } : { drawn: "the parent's declared type" }), ...(m.keys ? { keysDrawn: m.keys } : {}) })), ...(sig.dropped.length ? { candidateOnly: sig.dropped } : {}), comparison: sig.total ? 'the candidate\'s draw on the candidate; the parent\'s arguments derived from it by name' : 'the candidate\'s draw on both sides by position (no total map)' });
+const signatureRecord = (sig) => ({ total: sig.total, ...(sig.why ? { why: sig.why } : {}), typesAgree: sig.typesAgree, parameters: sig.map.map((m) => ({ parent: m.param, ...(m.from !== null ? { from: m.from, by: m.by } : { drawn: "the parent's declared type" }), ...(m.keys ? { keysDrawn: m.keys } : {}) })), ...(sig.dropped.length ? { candidateOnly: sig.dropped } : {}), comparison: sig.domain ? 'same arguments by position under both declarations' : sig.total ? 'the candidate\'s draw on the candidate; the parent\'s arguments derived from it by name' : 'the candidate\'s draw on both sides by position (no total map)' });
 // ----- the module unit (common.mjs MODULE_UNIT, design/module-unit.md) -----
 // Its call is the module's evaluation, as the loader runs it for every unit (the world answers with handles while a module
 // loads); input i is the environment's seed (the clock, random), the same on both sides. The observation: the outcome (the
@@ -4266,7 +4285,9 @@ async function runPairOnce(opts) {
   // that difference is replayed then reads draws only)
   // LEAN_PHASE_KEEPS_TEST=stop-after-difference: past the hold each such difference is told the parent too (crumb.seen), after
   // the withdrawal, and the parent ends the worker there
-  let drawsHeldOut = false, pastDraws = false; const withdrawDraws = () => { if (drawsHeldOut && !broken('phase-keeps-withdraw')) { drawsHeldOut = false; tellHeld(() => ({ withdrawn: 'a later phase saw the two sides differ' })); } if (pastDraws && process.env.LEAN_PHASE_KEEPS_TEST === 'stop-after-difference') { crumb.seen = (crumb.seen ?? 0) + 1; tellCrumb(); } };
+  // Partial results lack the final two-sided completion account for a common-domain comparison.
+  const holdCompared = make => { if (!plan.signature?.domain) tellHeld(make); };
+  let drawsHeldOut = false, pastDraws = false; const withdrawDraws = () => { if (drawsHeldOut && !broken('phase-keeps-withdraw')) { drawsHeldOut = false; holdCompared(() => ({ withdrawn: 'a later phase saw the two sides differ' })); } if (pastDraws && process.env.LEAN_PHASE_KEEPS_TEST === 'stop-after-difference') { crumb.seen = (crumb.seen ?? 0) + 1; tellCrumb(); } };
   const keepSite = (w, sameInput = false) => { withdrawDraws(); const atCap = keepDifference(diffs, w, sameInput, hunksLeft() ? holdSite : null); return atCap && !hunksLeft(); };
   // (lane hs-unit-cost, design/hs-unit-cost.md) what a search past a witness may still buy: a witness for a hunk of the
   // unit that has none. Once every hunk of the unit holds one, the input search and the unreached targets' turns end (the
@@ -4295,7 +4316,7 @@ async function runPairOnce(opts) {
   // LEAN_BREAK=fault-read: the message read through its accessor, uncaught, as before
   const ownMessage = (e) => { if (broken('fault-read')) return String(e.message ?? ''); try { const d = e && (typeof e === 'object' || typeof e === 'function') ? Object.getOwnPropertyDescriptor(e, 'message') : null; return d && Object.hasOwn(d, 'value') && typeof d.value === 'string' ? d.value : ''; } catch { return ''; } };
   const noteFaultEnd = (oP, oC, recipe = null) => { if (broken('fault-once')) return; let site = null; for (const o of [oP, oC]) { const e = o?.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null; const m = e && /^fault: (\S+)$/.exec(ownMessage(e)); if (m) { site = m[1]; break; } } if (!site) return; if (recipe && recipe.changes?.length) faultEnds.search++; else faultEnds.draws++; faultEnds.sites.add(site); FAULT_ENDED.add(site); }; // (lane m-hard-survivors, design/fault-once.md) a run that ended on a seeded fault: that call site faults no more
-  const keepBlock = (recipe, sides, oP, oC) => { noteFaultEnd(oP, oC, recipe); if (!broken('fault-once') && sPlan && !sPlan.error && sPlan.targets?.length) { for (const h of hitsOf(sides) ?? []) faultReached.add(h); if (JSON.stringify(oP) !== JSON.stringify(oC)) faultDiffered = true; FAULT_RATION.active = !faultDiffered || sPlan.targets.some((x) => !faultReached.has(x)); } else FAULT_RATION.active = false; /* (fault-once) rationing only while a target is unreached */ if (!sPlan || sPlan.error || broken('w9bm-unblock')) return null; const now = { threw: threwOf(oP, oC), answered: answeredOf(sides), ran: ranOf(sides), hits: hitsOf(sides), deref: derefOf(oP, oC), shape: shapeErrorOf(oP, oC) }; { const k = derefMember(oP, oC); if (k && !broken('own-deref-unblock')) now.ownNull = ownDerefFields(ownOf(sides.parent), k, sPlan.ownReads, sides.parent.env.cache); } blockBy.set(meetKey(recipe), now); const prev = recipe.changes.length ? blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })) : null; return !!prev && prev.threw && (!now.threw || now.answered.length > prev.answered.length); };
+  const keepBlock = (recipe, sides, oP, oC) => { noteFaultEnd(oP, oC, recipe); if (!broken('fault-once') && sPlan && !sPlan.error && sPlan.targets?.length) { for (const h of hitsOf(sides) ?? []) faultReached.add(h); if (JSON.stringify(oP) !== JSON.stringify(oC)) faultDiffered = true; FAULT_RATION.active = !faultDiffered || sPlan.targets.some((x) => !faultReached.has(x)); } else FAULT_RATION.active = false; /* (fault-once) rationing only while a target is unreached */ if (!sPlan || sPlan.error || broken('w9bm-unblock')) return null; const now = { threw: threwOf(oP, oC), answered: answeredOf(sides), ran: ranOf(sides), hits: hitsOf(sides), deref: derefOf(oP, oC), shape: shapeErrorOf(oP, oC) }; { const k = derefMember(oP, oC); if (k && !broken('own-deref-unblock')) now.ownNull = ownDerefFields(ownOf(sides.parent), k, sPlan.ownReads, sides.parent.env.cache); } if (plan.replyUses?.length && !recipe.changes.length) now.replies = replyChangesForInput(plan.replyUses, sides, MEET_TIER); blockBy.set(meetKey(recipe), now); const prev = recipe.changes.length ? blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })) : null; return !!prev && prev.threw && (!now.threw || now.answered.length > prev.answered.length); };
   // (lane hs-meet-callees) a recipe one change further ran more statements than the recipe it extends (either side)
   // (lane m-reach, design/m-reach-repeat.md) the places a run reached: the probe outcomes it hit and where each function call
   // it made last stood, per side. The search reads a climb's novelty from them (search.mjs REPEAT_CLIMBS)
@@ -4410,6 +4431,7 @@ async function runPairOnce(opts) {
   // (lane m-hard-survivors-one-argument, design/one-argument.md) the row key bound.sameArgument: every distinct input
   // mounted on both sides (the draws and the searches' changes), those compared, those dropped by cause, and those drawn
   // apart (today's ASK, compared); an input is counted once, however often it is mounted again
+  const commonObserved = new Set();
   const sameArg = { drawn: 0, compared: 0, dropped: 0, byCause: {}, drawnApart: 0 }, sameArgSeen = new Set();
   let quiet = false, quietHandles = false; // quietHandles: the pass also gave the world's plain answer (a handle) where a varied answer had ended a run; (lane m-loadfail, design/quiet-pass.md) the quiet pass is running: every environment mounted from now on draws no seeded fault
   const captureChoices = !broken('witness-world-choices');
@@ -4517,10 +4539,21 @@ async function runPairOnce(opts) {
     // world: w9ep rule 6 runs the unit on what the load defined, and the unit's record names each side's load end
     // (record.loadEnded: the error, the count of world operations before it); runPair's reason says so
     if (!harnessAsk && !loadDiffers && files.length > 1 && unitRecord) { const threw = files.map(([nm]) => [nm, mountedEnvs[nm]?.loadThrew ?? null]); if (threw.every(([, t]) => t)) unitRecord.loadEnded ??= Object.fromEntries(threw.map(([nm, t]) => [nm, { error: String(t.error && t.error.message).slice(0, 200), worldOps: t.worldOps ?? null }])); }
+    if (aside && plan.signature?.domain) {
+      const p = sides.parent?.inputs, c = sides.candidate?.inputs;
+      if (!(p || c) || !plan.signature.domain.acceptsPair(p ?? c, c ?? p)) {
+        harnessAsk = 'control input outside the common positional domain';
+        return sides;
+      }
+    }
     if (measuring() && recipesOf.parent && recipesOf.candidate) compareRecipes({ parentFile: parent, unit, i, j, recipe: !!recipe, observed: j < 0 }, recipesOf.parent, recipesOf.candidate);
     // (design/one-argument.md) an input whose two recipes differ is dropped on both sides: never run as two arguments
     if (!broken('one-argument') && !harnessAsk && recipesOf.parent && recipesOf.candidate) {
-      const d = recipeCause(recipesOf.parent, recipesOf.candidate), key = `${i}|${recipe ? JSON.stringify(recipe.changes ?? null) : ''}|${world ? JSON.stringify(world) : ''}`, fresh = !sameArgSeen.has(key);
+      const domain = plan.signature?.domain;
+      const d = domain && !domain.acceptsPair(sides.parent.inputs, sides.candidate.inputs)
+        ? { cause: 'positional arguments differ or one declaration does not admit the input' }
+        : recipeCause(recipesOf.parent, recipesOf.candidate);
+      const key = `${i}|${recipe ? JSON.stringify(recipe.changes ?? null) : ''}|${world ? JSON.stringify(world) : ''}`, fresh = !sameArgSeen.has(key);
       if (fresh) { sameArgSeen.add(key); sameArg.drawn++; }
       if (d && !d.apart) { if (fresh) { sameArg.dropped++; sameArg.byCause[d.cause] = (sameArg.byCause[d.cause] ?? 0) + 1; } Object.defineProperty(sides, 'dropped', { value: d.cause }); harnessAsk = `one argument: input ${i} dropped on both sides: ${d.cause}`; }
       else if (fresh) { sameArg.compared++; if (d) sameArg.drawnApart++; }
@@ -4612,6 +4645,7 @@ async function runPairOnce(opts) {
     }
     const j = drawnIndex(i), family = j < 0 ? (callOf(i)?.template ? 'call template' : 'observed call') : j < heaps.builders.length ? 'enumerated heaps' : knownInput(spec, j) ? 'listed values' : spec.shaped && j - heaps.builders.length - knownLength(spec) < walkLength(spec) ? 'boundary walk' : 'seeded type-directed draw';
     const drawnRecord = witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: i, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } });
+    if (plan.signature?.domain && !harnessAsk && [oP, oC].every(o => !o.harness && !o.impure && o.outcome && Object.hasOwn(o.outcome, 'returned'))) commonObserved.add(i);
     unitRecord.draws.push({ ...drawSummary(drawnRecord), ...(quiet ? { quiet: true } : {}), family, completion: { parent: oP.harness ?? (oP.impure ? 'impure' : 'observed'), candidate: oC.harness ?? (oC.impure ? 'impure' : 'observed') } });
     for (const p of unitRecord.drawDomain.parameters) { p.count++; p.families[family] = (p.families[family] ?? 0) + 1; }
     if (treeDone && (oP.harness || oC.harness || oP.impure || oC.impure)) return STOP; // past the tree layer's witnesses the run only feeds the styles layer: a stop there ends it
@@ -4709,14 +4743,14 @@ async function runPairOnce(opts) {
     // to the parent after each input, so a kill during the draws keeps the count (bound.drawsCut). Not handed: a
     // difference (the WITNESS hold of held-witness covers it), a stop, a load that differs, a rendered unit (as
     // phase-keeps). LEAN_BREAK=draws-cut: nothing handed, a kill during the draws reads as before
-    if (!broken('draws-cut') && !diffs.length && !harnessAsk && !loadDiffers && !sawJsx && states.length > 0) { countHanded = true; tellHeld(() => ({ partial: true, unit, completed: states.length, drawn: n + k, ...(broken('clock-cuts') || broken('same-keys') ? {} : { clockCuts: clockCutsRecord(clockCuts, n + k, states.length) }) })); }
-    else if (countHanded && !broken('draws-cut')) { countHanded = false; tellHeld(() => ({ withdrawn: 'a draw differs, or a stop: the count of the inputs completed is withdrawn' })); }
+    if (!broken('draws-cut') && !diffs.length && !harnessAsk && !loadDiffers && !sawJsx && states.length > 0) { countHanded = true; holdCompared(() => ({ partial: true, unit, completed: states.length, drawn: n + k, ...(broken('clock-cuts') || broken('same-keys') ? {} : { clockCuts: clockCutsRecord(clockCuts, n + k, states.length) }) })); }
+    else if (countHanded && !broken('draws-cut')) { countHanded = false; holdCompared(() => ({ withdrawn: 'a draw differs, or a stop: the count of the inputs completed is withdrawn' })); }
     if (!firstHeld && diffs.length && !sawJsx && typeof diffs[0].input === 'number' && !broken('held-witness-first') && !broken('witness-control') && !broken('held-witness')) { // (design/held-witness-first.md)
       firstHeld = true; const d = diffs[0];
-      tellHeld(() => JSON.parse(JSON.stringify(heldAskOf(d, 'the witness control', 'the run was ended during it'))));
+      holdCompared(() => JSON.parse(JSON.stringify(heldAskOf(d, 'the witness control', 'the run was ended during it'))));
       await controlFirst(d);
-      if (d.control === 'clean') tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'WITNESS', unit, witnesses: [d], bound: { n, seed, ms, held: { before: 'the draws past the first witness', controlled: true } } })));
-      else if (d.control === 'self-differs') tellHeld(() => ({ withdrawn: 'the first witness differs from itself: not a witness' }));
+      if (d.control === 'clean') holdCompared(() => JSON.parse(JSON.stringify({ verdict: 'WITNESS', unit, witnesses: [d], bound: { n, seed, ms, held: { before: 'the draws past the first witness', controlled: true } } })));
+      else if (d.control === 'self-differs') holdCompared(() => ({ withdrawn: 'the first witness differs from itself: not a witness' }));
       else return heldAskOf(d, 'the witness control', d.controlWhy);
     } // never a count over a difference
   } } catch (e) { if (!extra.past) throw e; extra.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; }
@@ -4777,7 +4811,7 @@ async function runPairOnce(opts) {
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', hits }; }
       return { status, hits, ...a };
     };
-    const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...cellWriteChanges(bl?.answered ?? []), ...unblockChanges(bl?.answered ?? [], !!bl?.threw, bl?.deref ?? null), ...ownDerefChanges(bl?.ownNull), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...conversionChanges(bl?.answered ?? [], sPlan.conversions), ...shapeRepairChanges(sides.parent.inputs, bl?.shape ?? null), ...(mt?.absent ?? []), ...(mt?.world ?? []), ...classMeetChanges(mt?.pairs ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true, reads: readsBy.get(meetKey(recipe)) ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
+    const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...(bl?.replies ?? []), ...cellWriteChanges(bl?.answered ?? []), ...unblockChanges(bl?.answered ?? [], !!bl?.threw, bl?.deref ?? null), ...ownDerefChanges(bl?.ownNull), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...conversionChanges(bl?.answered ?? [], sPlan.conversions), ...shapeRepairChanges(sides.parent.inputs, bl?.shape ?? null), ...(mt?.absent ?? []), ...(mt?.world ?? []), ...classMeetChanges(mt?.pairs ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true, reads: readsBy.get(meetKey(recipe)) ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
     const onDiff = reach ? async (r, recipe) => { // a divergence the search found: a site per differing field, as a draw's (keepDifference)
       const base = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(r.sides), parent: r.oP, candidate: r.oC, source: 'search', replayed: true, reached: reachedOf(r.hits) };
       replayOf.set(JSON.stringify(base.input), { recipe, world: null }); if (!broken('witness-recipe-data')) base.recipeData = recipeDataOf(recipe, null);
@@ -4814,7 +4848,7 @@ async function runPairOnce(opts) {
   const searchJsx = !sawJsx || !broken('hs-reach-rest-rendered');
   // LEAN_HELD_TEST=spin-after-hold (tests/held-witness.mjs): past the hand-over the worker spins, so the parent's bound kills it
   const boundSoFar = () => { try { return { ...bound }; } catch { return { n, seed, ms }; } }; // the unit's bound object is declared past the searches: before it, the held result names what it has
-  const holdNow = (stage) => { if (diffs.length && process.env.LEAN_HELD_TEST === 'spin-after-hold' && heldListener) { tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'WITNESS', unit, witnesses: diffs, bound: { ...boundSoFar(), held: { before: stage } } }))); return new Promise(() => setTimeout(() => { for (;;) { /* the test's spin, once the hand-over has left */ } }, 200)); } if (diffs.length) tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'WITNESS', unit, witnesses: diffs.map((d) => ({ ...d, ...(d.control ? {} : { control: 'not run: the unit\'s bound stopped the run first' }) })), ...(boundSoFar().hunks ? { hunks: boundSoFar().hunks } : {}), bound: { ...boundSoFar(), held: { before: stage } }, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }))); };
+  const holdNow = (stage) => { if (diffs.length && process.env.LEAN_HELD_TEST === 'spin-after-hold' && heldListener) { holdCompared(() => JSON.parse(JSON.stringify({ verdict: 'WITNESS', unit, witnesses: diffs, bound: { ...boundSoFar(), held: { before: stage } } }))); return new Promise(() => setTimeout(() => { for (;;) { /* the test's spin, once the hand-over has left */ } }, 200)); } if (diffs.length) holdCompared(() => JSON.parse(JSON.stringify({ verdict: 'WITNESS', unit, witnesses: diffs.map((d) => ({ ...d, ...(d.control ? {} : { control: 'not run: the unit\'s bound stopped the run first' }) })), ...(boundSoFar().hunks ? { hunks: boundSoFar().hunks } : {}), bound: { ...boundSoFar(), held: { before: stage } }, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } }))); };
   // (m-hard-ask, design/phase-keeps.md) a later phase never costs an earlier phase its result: the draws are complete and found
   // no difference, so before any later phase the parent is handed the draws' own verdict, a bounded PASS marked draws only
   // (bound.held.drawsOnly) with the draws' reach record (bound.search, stop 'draws only') and the records compared on the
@@ -4830,7 +4864,7 @@ async function runPairOnce(opts) {
     const search = sPlan && !sPlan.error ? { source: 'search', stop: 'draws only: the phases past the draws did not finish', targets: T.size, reachedByDraws: got.size, reached: got.size, tried: 0, ...(reach && sPlan.statements ? { statements: { targets: sPlan.statements.length, reachedByDraws: sPlan.statements.filter((t) => got.has(t)).length, reached: sPlan.statements.filter((t) => got.has(t)).length, notReached: notReachedOf(sPlan, (t) => got.has(t)), ...completedOf(sPlan, (t) => got.has(t)) } } : {}) } : null;
     const behaviour = behaviourRecords ? compareRecords(behaviourRecords, { searched: false, unreached: null, exit: null, reach:search?.statements }) : null, agreement = behaviour ? agreementReason(behaviour) : null;
     drawsHeldOut = true;
-    tellHeld(() => JSON.parse(JSON.stringify({ verdict: 'PASS-bounded', unit, drawsOnly: true, ...(agreement ? { reason: agreement } : {}), bound: { ...(broken('one-argument') ? {} : { sameArgument: sameArg }), n, seed, ms, reached, ...(search ? { search } : {}), ...(behaviour ? { behaviour } : {}), ...(broken('clock-cuts') || broken('same-keys') ? {} : { clockCuts: clockCutsRecord(clockCuts, drawCount, states.length) }), held: { before: 'the phases past the draws', drawsOnly: true } }, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } })));
+    holdCompared(() => JSON.parse(JSON.stringify({ verdict: 'PASS-bounded', unit, drawsOnly: true, ...(agreement ? { reason: agreement } : {}), bound: { ...(broken('one-argument') ? {} : { sameArgument: sameArg }), n, seed, ms, reached, ...(search ? { search } : {}), ...(behaviour ? { behaviour } : {}), ...(broken('clock-cuts') || broken('same-keys') ? {} : { clockCuts: clockCutsRecord(clockCuts, drawCount, states.length) }), held: { before: 'the phases past the draws', drawsOnly: true } }, spec: { params: spec.params, returns: spec.returns, literals: spec.literals, strings: spec.strings } })));
   };
   holdDraws();
   await holdNow('the input search past the witness');
@@ -5072,6 +5106,8 @@ async function runPairOnce(opts) {
   }
   const bound = { ...(broken('one-argument') ? {} : { sameArgument: sameArg }), n, seed, ms, reached, states, render: renderRow, ...(spec.known ? { values: { ...spec.known, phase: knownLength(spec), inputs: knownRun.inputs, reachedBody: knownRun.body } } : {}), ...(spec.fixtures ? { fixtures: { tests: spec.fixtures.files.tests, files: spec.fixtures.files.fixtures, records: spec.fixtures.records.length, fields: Object.keys(spec.fixtures.fields).length, calls: spec.fixtures.calls.length } } : {}), heaps: { enumerated: heaps.distinct, assignments: heaps.assignments, space: heaps.space, pool: heaps.pool, shapes: heaps.shapes }, fakes: 'demand-driven proxies, seeded primitives, seeded recorded clocks', inputs: additive ? `${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object${lateInputs.ran ? `; past the searches, the ${lateInputs.ran} call(s) the repository's tests give (bound.observed, then bound.fixtures: inputs ${lateBase}..${lateBase + lateInputs.ran - 1})` : ''}` : `${k ? `the ${k} call(s) the repository's tests make first (bound.observed, inputs 0..${k - 1}), then ` : ''}${spec.known ? 'the values the project lists first (bound.values), then ' : ''}from parameter types with boundary values first; positions of one shape sometimes share one object`, observation: 'outcome, the reachable object graph (identity up to a renaming of fresh objects), receiver fields, trace, pending work', schedule: 'after the call: every armed timer once, in due order (ties by arm order), intervals re-armed and left pending, at most 50 fired' };
   // (lane w9cz) the observed calls: how many the tests made, how many were replayed as inputs, from which files
+  if (plan.signature?.domain) bound.commonDomain = { positions: plan.signature.domain.positions, compared: commonObserved.size,
+    comparison: 'equal positional arguments admitted by both declarations, observed returning on both sides' };
   if (plan.signature) bound.signature = signatureRecord(plan.signature); // (lane hs-signature-pair) the declarations differ: where each parent argument came from
   bound.observed = { calls: observed.found.recorded, replayed: additive ? lateRan(replayed) : replayed.length, files: observed.files.map((f) => ({ file: observedFile(f.file), depth: f.depth, pr: f.pr, tests: f.tests, calls: f.calls, ...(f.note ? { note: f.note } : {}) })), found: observed.found, ...(observed.skipped ? { skipped: observed.skipped } : {}), ...(observed.stopped ? { stopped: observed.stopped } : {}), ...(observed.wrapFailures ? { wrapFailures: observed.wrapFailures } : {}), ...(observed.error ? { error: observed.error } : {}), ...(broken('w9cz-observed-replay') && observed.calls.length ? { notReplayed: 'LEAN_BREAK=w9cz-observed-replay' } : {}), ...(additive && !broken('w9cz-observed') ? { late: { ...lateInputs, ...(process.env.LEAN_RECORD_CPU === '1' ? {} : { share: undefined, observedMs: undefined, cpuMs: undefined }), ...(lateInputs.searches ? { searches: lateInputs.searches.map((x) => ({ source: x.source, stop: x.stop, tried: x.tried, targets: x.targets, reached: x.reached })) } : {}) } } : {}), inputs: replayed.slice(0, additive ? lateRan(replayed) : replayed.length).map((c, i) => ({ input: lateBase + lateAt(replayed) + i, ...observedTag(lateBase + lateAt(replayed) + i), admitted: spec.params.every((p, q) => (q >= c.args.length ? !!p.optional : admittedForm(p.spec, c.args[q], spec.defs))) })) };
   if (bound.fixtures) bound.fixtures.inputs = [...templateCalls.map((c, t) => ({ input: additive ? lateBase + lateAt(templateCalls) + t : replayed.length + t, file: c.from, draw: c.draw })), ...moreTemplates.map((c, t) => ({ input: lateBase + lateAt(moreTemplates) + t, file: c.from, draw: c.draw, observedFile: true }))].filter((x) => !additive || x.input < lateBase + lateInputs.ran);
@@ -5233,7 +5269,7 @@ async function runPairOnce(opts) {
     return { ...rt, sandbox: (env, root) => { const b = rt.sandbox(env, root), load = b.load; b.load = function (f) { if (path.resolve(f) === path.resolve(parent)) parents.add(env); return load.call(this, f); }; return b; },
       pickUnit: (x, s, env) => { const u = rt.pickUnit(x, s, env); if (u && parents.has(env)) { const extras = new WeakMap(), c0 = u.call; u.call = (args) => { if (!extras.has(args)) extras.set(args, parentDraws(plan.signature, seed, 2 * n + 1 + made++, env)); return c0(mappedArgs(plan.signature, args, extras.get(args))); }; } return u; } };
   };
-  if (!spec.isMethod && !sawJsx && !harnessAsk && !diffs.length) { // environment programs with retained handles (program.mjs): what the environment may do later with what the unit handed it
+  if (!plan.signature?.domain && !spec.isMethod && !sawJsx && !harnessAsk && !diffs.length) { // environment programs with retained handles (program.mjs): what the environment may do later with what the unit handed it
     const { runEnvironmentPrograms } = await import('./program.mjs'); step('environment programs');
     let r = null;
     try { r = await recording(records, () => runEnvironmentPrograms({ files: { parent, candidate }, roots, spec, seed, ms, rt: sideRt({ sandbox, pickUnit, guardedCall, awaitUnit, runTimers, driveWindow, realmGuard, realmGive, onDiffer: withdrawDraws }) })); } catch (e) { if (e instanceof BudgetError) r = { verdict: 'ASK', reason: `budget: ${e.message}` }; else throw e; }
