@@ -2900,7 +2900,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
   if (broken('new-test-mutants') || !load) return null;
   const bound = killBound(); if (bound <= 0) return { planted: [], budget: `mutants not scored: budget (the unit's share of ${Math.round(unitShare.ms / 1000)} s CPU was spent before its mutants)` };
   const hard = !broken('hs-hard-new-tests-kinds'); // (lane hs-hard-new-tests) every operator lean has: a bound, a conversion, an order of effects, a dropped cleanup
-  let sites, read; try { read = sitesOf(candidate, unit, { project: project ?? false, hard, callbackBodies: cases.some(c => indexedDrives(c).length) }); sites = read.sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
+  let sites, read; try { read = sitesOf(candidate, unit, { project: project ?? false, hard, instanceFields: cases.some(c => c.receiver?.localZeroBase), callbackBodies: cases.some(c => indexedDrives(c).length) }); sites = read.sites; } catch (e) { return { error: `the mutation sites could not be read: ${String(e?.message ?? e).slice(0, 160)}` }; }
   const order = [], seenKind = new Set();
   sites.forEach((s, k) => { if (!seenKind.has(s.kind)) { seenKind.add(s.kind); order.push(k); } });
   sites.forEach((s, k) => { if (!order.includes(k) && order.length < MUTANTS) order.push(k); });

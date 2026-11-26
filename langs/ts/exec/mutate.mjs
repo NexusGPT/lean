@@ -32,7 +32,7 @@
 import { selfPath, isEntry } from './file-url.mjs'; // (lane m-world-restate, design/file-url.md)
 import fs from 'node:fs';
 import path from 'node:path';
-import { ts, loadProgram, topLevelFunctions } from '../common.mjs';
+import { ts, loadProgram, topLevelFunctions, unitNamed } from '../common.mjs';
 import { hardSites } from './mutate-hard.mjs';
 import { broken } from '../break.mjs';
 
@@ -55,7 +55,7 @@ const PRIMITIVE = ts.TypeFlags.BooleanLike | ts.TypeFlags.NumberLike | ts.TypeFl
 
 export function sitesOf(file, unitName, opts = {}) {
   const { sf, checker } = loadProgram(file, { project: opts.project ?? true });
-  const u = topLevelFunctions(sf).get(unitName);
+  const u = opts.instanceFields ? unitNamed(sf, unitName) : topLevelFunctions(sf).get(unitName);
   if (!u) throw new Error(`no unit ${unitName}`);
   const text = sf.text;
   const sites = [];
@@ -157,7 +157,18 @@ export function sitesOf(file, unitName, opts = {}) {
       }
     }
   };
-  walk(u.body);
+  if (u.implicit) {
+    // A default constructor evaluates its instance initializers. A method, a
+    // static field or the body of a function-valued field belongs to another call.
+    for (const field of u.cls.members) {
+      if (!ts.isPropertyDeclaration(field) || !field.initializer || field.modifiers?.some(m =>
+        [K.StaticKeyword, K.DeclareKeyword, K.AbstractKeyword].includes(m.kind))) continue;
+      let value = field.initializer;
+      while (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isSatisfiesExpression(value)) value = value.expression;
+      if (value.kind === K.NullKeyword) put('field-initializer', value.getStart(sf), value.end, 'void 0');
+      else if (ts.isStringLiteral(value) || ts.isNumericLiteral(value) || value.kind === K.TrueKeyword || value.kind === K.FalseKeyword) walk(value);
+    }
+  } else walk(u.body);
   sites.sort((a, b) => a.start - b.start);
   extra.sort((a, b) => a.start - b.start);
   sites.push(...extra);
@@ -166,7 +177,7 @@ export function sitesOf(file, unitName, opts = {}) {
   const lineAt = (pos) => { let lo = 0, hi = nl.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (nl[mid] < pos) lo = mid + 1; else hi = mid; } return lo + 1; };
   for (const s of sites) s.lines = [lineAt(s.start), lineAt(s.end)];
   // the hard kinds last (they carry their own lines), so every site above keeps its index
-  if (opts.hard) sites.push(...hardSites(sf, checker, u));
+  if (opts.hard && !u.implicit) sites.push(...hardSites(sf, checker, u));
   if (opts.callbackBodies) {
     const bodies = [];
     const visit = node => {
