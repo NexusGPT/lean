@@ -1,10 +1,10 @@
 {
-  "runtime/page-observations": 1,
  "measured": "2026-10-29T23:21:09.763Z",
  "cpus": 12,
  "lean_pairs": "numbers,clock_read",
  "weight": "mean busy cores",
  "keys": {
+  "runtime/page-observations": 1,
   "runtime/separating-examples": 1,
   "runtime/state-after-write": 1,
   "runtime/load-time-world": 1,
