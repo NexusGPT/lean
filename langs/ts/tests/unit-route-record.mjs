@@ -42,6 +42,11 @@ check('a value handed to a module export by name or object alias',()=>{
     assert.equal(unitRouteIndex(file,topLevelFunctions(file)).get('f').binding,binding);
   }
 });
+check('a compiled entry and the synthetic renderer require the component runner',()=>{
+  const file=ts.createSourceFile('built.js','export default function Root(){};export function __lean_rendered(){}',ts.ScriptTarget.Latest,true);
+  const routes=unitRouteIndex(file,topLevelFunctions(file),{rendered:{component:'Root'}});
+  assert.equal(routes.get('Root').access,'component');assert.equal(routes.get('__lean_rendered').shape,'component-render');
+});
 check('a parent-only row and a compared row keep their existing evidence',()=>{
   const file={id:'one',file:'entry.ts',units:{old:[{name:'removed'}],new:[{name:'visible'}]}};
   const ledger={files:[file],sources:new Map([['one',{old:'export function removed(){}',new:text}]])};
