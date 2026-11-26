@@ -21,6 +21,7 @@
 //
 // Mechanisms registered here, one line each, by the lane that owns them:
 export const MECHANISMS = {
+  'open-units': 'pr.mjs checks every changed unit in a measuring pass, ignoring its exact list',
   'load-builtin-answers': 'exec/fake.mjs, new-unit.mjs loadAsk, new-test.mjs stubsOf: a builtin value call of the counted table (exec/load-builtins.mjs) at load closes the load stubs, as before; pair new_unit_load_builtin (lane m-merge-lean-builtin-load)',
   'idle-moves-once-unblock': 'exec/search.mjs searchInputs: the idle-once part skips an unblock change a start found idle, from that start\'s deeper entries too, as on 5fbad880d2; pair new_unit_test_unblock_reach (lane m-merge-lean-c34)',
   'parser-coerced': 'exec/fake.mjs coerced, search.mjs parseMeetCoerced, run.mjs parseSeen: a string a handle was coerced to is no parser meet, as before; tests/target-reach.mjs --break (lane m-merge-lean-parser-meet)',

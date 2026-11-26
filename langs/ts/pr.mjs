@@ -9,6 +9,7 @@
 //               [--kill-at seconds] (lane m-built-output: the second, on the budget's clock from pr.mjs's start, at which the caller kills the run)
 //               [--n 100] [--dafny-seconds 30] [--project <tsconfig>|--no-project] [--adapters scope.json] [--units path::unit,unit]
 //
+// `--open-units` takes a JSON array of [file, unit] pairs for an explicit measuring pass.
 // `--units` checks only the listed changed units (and their callers), each `path::unit` or a bare name; the others get no row.
 //
 // A changed signature proves only through an adapter the developer declares: the scope door (`--adapters`, a scope
@@ -346,6 +347,12 @@ export function secretPath(file) {
 // bare unit name; null checks every changed unit. A unit not listed gets no task and no row: the run answers a narrower
 // question, and the ledger still lists every edit. LEAN_BREAK=w7a-units ignores the list.
 export function unitFilter(list) {
+  if (list && !Array.isArray(list)) {
+    if (!Array.isArray(list.only) || !list.only.every(pair => Array.isArray(pair) && pair.length === 2 &&
+        pair.every(name => typeof name === 'string' && name.length))) throw new Error('invalid open-unit selection');
+    const keys = new Set(list.only.map(pair => JSON.stringify(pair)));
+    return (file,unit) => keys.has(JSON.stringify([file,unit]));
+  }
   if (!list?.length || process.env.LEAN_BREAK === 'w7a-units') return null;
   const names = new Set(list.map((t) => String(t).replace(/^\.\//, '')));
   // (the lead) `path::*` names every unit of that file: the incremental coverage run (d3 bench: delta) asks lean again about
@@ -1293,7 +1300,7 @@ async function prReportRun(opts) {
     taskMap.set(id, t);
   }
   for (const row of artifactRows) { const id = taskId(row.file, row.unit); taskMap.set(id, { id, file: row.file, unit: row.unit, lines: row.lines, lanes: [], editIds: row.editIds }); }
-  if (!taskMap.size) {
+  if (!taskMap.size && !opts.units?.only) {
     const row = { file: '(change)', unit: '(change)', lines: [1, 1], verdict: 'ASK', coverage: 'unassigned:empty-diff', reason: 'empty diff: no changed records', advice: [] };
     artifactRows.push(row); const id = taskId(row.file, row.unit); taskMap.set(id, { id, file: row.file, unit: row.unit, lines: row.lines, lanes: [], editIds: [] });
   }
@@ -1611,7 +1618,7 @@ async function prWorker(opts) {
         const index = rows.length;
         rows.push({ editIds: unitRoutes.filter(e => e.file === rel && e.links.some(link => link.unit === u.name)).map(e => e.id), file: rel, unit: u.name, lines: [u.start, u.end], coverage: item.decision === 'check' ? 'pending' : item.decision === 'removed' ? 'removed' : `${item.decision}:${item.reason}`, decision: item.decision, ...(u.enclosingUnit ? { 'covered-by': u.enclosingUnit } : {}), verdict: null, reason: item.decision === 'removed' ? item.reason : entry.error ?? u.error ?? item.reason, advice: [] });
         if (!opts.preview && !u.enclosingUnit && (item.decision === 'check' || item.decision === 'refused')) changed.push({ entry, u, index });      }
-      if (opts.preview || !units.length || !entry.baseFile || entry.deleted) continue;
+      if (opts.preview || opts.units?.only || !units.length || !entry.baseFile || entry.deleted) continue;
       // the module unit and the types unit have no caller; a file whose emit is byte-equal changes no caller's run
       if (typed.get(rel)?.equal) continue;
       const changedNames = new Set(units.map((u) => u.name).filter((n) => n !== MODULE_UNIT && n !== TYPES_UNIT && n !== DEFERRED_UNIT));
@@ -2373,9 +2380,11 @@ if (isEntry(import.meta.url) && await startClosed({ runsCode: !process.argv.slic
   { const i = a.indexOf('--recorded'); if (i >= 0 && a[i + 1]) { process.env.LEAN_RECORDED_CALLS = a[i + 1]; a.splice(i, 2); } } // (design/real-recorder.md) --recorded <file>: the same as LEAN_RECORDED_CALLS
   const opt = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   const repo = path.resolve(opt('--repo', '.')); const base = opt('--base'); const head = opt('--head', 'WORKTREE');
-  if (!base) { console.error('usage: pr.mjs --repo <checkout> --base <ref> [--head <ref|WORKTREE>] [--scope f,Class.m,file.ts:f] [--units path::unit,unit] [--preview] [--out report.md] [--json report.json]'); process.exit(2); }
+  if (!base) { console.error('usage: pr.mjs --repo <checkout> --base <ref> [--head <ref|WORKTREE>] [--scope f,Class.m,file.ts:f] [--units path::unit,unit | --open-units pairs.json] [--preview] [--out report.md] [--json report.json]'); process.exit(2); }
   const scope = new Set(parseUnitList(opt('--scope', '') || ''));
-  const units = a.includes('--units') ? parseUnitList(opt('--units', '') || '') : null;
+  const units = a.includes('--open-units') && !broken('open-units')
+    ? { only: JSON.parse(fs.readFileSync(opt('--open-units'), 'utf8')) }
+    : a.includes('--units') ? parseUnitList(opt('--units', '') || '') : null;
   const rows = await prReport({ trustSandboxList: a.includes('--trust-sandbox-list'), ...(opt('--built-parent', null) ? { builtParent: path.resolve(opt('--built-parent')) } : {}), ...(opt('--built-candidate', null) ? { builtCandidate: path.resolve(opt('--built-candidate')) } : {}), repo, base, head, units, killAt: budgetValue(opt('--kill-at', null), '--kill-at'), n: Number(opt('--n', 100)), dafnySeconds: Number(opt('--dafny-seconds', 30)), project: a.includes('--no-project') ? false : opt('--project', true), scope, timeBudget: budgetValue(opt('--time-budget', null), '--time-budget'), timeBudgetMax: budgetValue(opt('--time-budget-max', null), '--time-budget-max'), unitBudget: budgetValue(opt('--unit-budget', null), '--unit-budget', true), unitJobs: opt('--unit-jobs', null) ?? undefined, unitSeconds: opt('--unit-seconds', null) ?? undefined, reuse: !a.includes('--fresh'), fresh: a.includes('--fresh'), cacheDir: opt('--cache-dir', null) ?? undefined, runsDir: opt('--runs-dir', null) ?? undefined, filesRoot: opt('--files-root', null), preview: a.includes('--preview'), adapters: opt('--adapters') ? JSON.parse(fs.readFileSync(opt('--adapters'), 'utf8')).adapters ?? null : null });
   if (opt('--json')) atomicJSON(opt('--json'), a.includes('--preview') ? rows : reportJSON(rows));
   const md = a.includes('--preview') ? intakeMarkdown(rows) : reportMarkdown(rows, base, head);
