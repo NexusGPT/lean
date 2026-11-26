@@ -1943,6 +1943,7 @@ async function runNewInner(opts) {
   stageClock.leave(); stageClock.enter('writer');
   if (!broken('new-test')) {
     let proposed;
+    const writerNotes = [];
     // (lane w9be) an exported caller of an unexported unit drawn as the unit is, the unit's own probes counting what it completes
     const budget = { until: null }; const receiverBudget = () => { budget.until ??= receiverUntil(); return budget; }; // (lane w9bj) one bound for all of the unit's receiver draws
     const drawCaller = (caller, recipe = null) => callerCases({ candidate, caller, reading, project, options, ms, sources, seed, n, nullable, exactOptional, fakes, budget: receiverBudget, recipe }); // (lane hs-survivor-search) `recipe`: one draw again with its changes
@@ -1957,7 +1958,7 @@ async function runNewInner(opts) {
       // (lane hs-writer-reach) a top-level unit no export names is searched too: its own draws are a test's cases under the
       // export the proposal adds (new-test.mjs needsExport), and its run picks it as they do (run.mjs pickUnit __lean_units)
       const searchOwn = broken('new-test-search') ? null : (exported || (exported === false && !script && !broken('hs-writer-reach-unexported'))) && !spec.isMethod ? ownSearch({ abs, spec, decl, declared, edgeSteps: plan.slice(0, edges), seed, n, ms, options, sources, nullable, exactOptional, graph: reach.graphWorld ?? [], unitSeconds: opts.unitSeconds }) : spec.isMethod && declared && drawMember ? memberSearch({ candidate, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, unitSeconds: opts.unitSeconds }) : null;
-      proposed = await writeNewTest({ candidate: abs, publicCall: route, proveRoute, loadWorld: freshLoads === n && n > 1 && loadWorld?.length ? loadWorld : null, sourceName: opts.sourceName ?? null, unit, spec: Object.defineProperty({ ...spec, exported }, 'fixtures', { value: spec.fixtures, enumerable: false }), script, decl, declared, handedParams: spec.handedParams ?? null, nullable, exactOptional, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, heldGlobals: [...heldGlobals].sort(), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, { ...extra, noDraw: true }), reading, project, drawCaller, drawMember, searchOwn }); }
+      proposed = await writeNewTest({ candidate: abs, note: value => writerNotes.push(value), publicCall: route, proveRoute, loadWorld: freshLoads === n && n > 1 && loadWorld?.length ? loadWorld : null, sourceName: opts.sourceName ?? null, unit, spec: Object.defineProperty({ ...spec, exported }, 'fixtures', { value: spec.fixtures, enumerable: false }), script, decl, declared, handedParams: spec.handedParams ?? null, nullable, exactOptional, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, heldGlobals: [...heldGlobals].sort(), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, { ...extra, noDraw: true }), reading, project, drawCaller, drawMember, searchOwn }); }
     catch (e) { proposed = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
     // (m-hard-ask, design/real-or-fake.md) a run that read the runtime's identity: an expected value may state the runner's
     // Node release, which the checker pins per repository, so no test is written and the row names the reads
@@ -1970,7 +1971,12 @@ async function runNewInner(opts) {
       const bindings = requestedBindings(reading, unit, fakes, FREE_PASSES);
       if (bindings.length) book.add({kind:'new:load-request', bindings}, 'load bindings');
     }
-    if (proposed) book.add(proposed, `${proposed.kind} proposed`);
+    if (proposed) {
+      book.add(proposed, `${proposed.kind} proposed`);
+      if (proposed.kind === 'new:proposed-test') {
+        for (const note of writerNotes) book.add(note, note.kind);
+      }
+    }
     if (provisionalReads().length) book.add({ kind: 'new:provisional', members: provisionalReads(), claim: 'members a copy of a core object read at load, answered by a stand-in of their real kind: a written test counts only if a second value of each moves nothing and the repository\'s runner passes it' }, 'new:provisional'); // (the lead's quiet by confirmation)
     if (quietCoreReads().length) book.add({ kind: 'new:quiet', members: quietCoreKinds(), claim: 'core-object members the load read as lean\'s handle and never used: the test does not exercise them' }, 'new:quiet'); // (m-hard-ask, the lead's (iii))
   }

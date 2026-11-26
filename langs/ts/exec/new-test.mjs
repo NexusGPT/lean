@@ -3397,6 +3397,15 @@ function killsMore(first, second) {
   return b.size > a.size && [...a].every((k) => b.has(k));
 }
 export async function writeNewTest(args) {
+  const selected = await chooseWrittenRoute(args);
+  if (!selected?.exampleSearch && !selected?.loadObservation) return selected;
+  const {exampleSearch, loadObservation, ...proposal} = selected;
+  if (exampleSearch) args.note?.({kind:'new:example-search', unit:args.unit, ...exampleSearch});
+  if (loadObservation) args.note?.({kind:'new:load-observation', unit:args.unit, closedArea:loadObservation});
+  return proposal;
+}
+
+async function chooseWrittenRoute(args) {
   const pick = { route: null, through: null, other: null, attempt: 0, firstReason: null };
   const first = await writeRoute(args, pick);
   if (first?.kind === 'new:coverage' && args.publicCall && !broken('callable-route') &&
@@ -3709,8 +3718,9 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
       observed: { inputs: got.cases, drawn: cases.length, ...(independent ? {inputIndices:got.inputs} : {}), ...clockNote, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}), ...(got.members ? { members: got.members } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(observedForm, at.file, dialect === 'jest' && tsJestAt(candidate)) }); // (lane p-runner-fail) untypedText
   };
   const observedRecord = refusal => {
+    const old = legacyObservedRecord(refusal);
     if (broken('load-observed') || broken('observed-in-runner') || !drawn.some(c => c.world || c.acts?.length))
-      return legacyObservedRecord(refusal);
+      return old;
     const inspected = [];
     const project = projectRootOf(candidate);
     const proposedPath = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName).file;
@@ -3743,9 +3753,10 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
       if (samples.length < OBSERVED_INPUTS) samples.push({input:r.c.i,...r.trace,decision});
     }
     const closedArea = {drawn:drawn.length, answerableInputs, eligible:qualified.length, requestKinds, decisions, samples};
-    const old = legacyObservedRecord(refusal);
-    if (old?.observed?.members?.asserted > 0) { old.observed.closedArea = closedArea; return old; }
-    if (!qualified.length) return {...(old && !old.observed ? old : refusal), closedArea};
+    // The earlier writer already chose this proposal. Its runner remains its
+    // judge. Report the new assessment beside it without changing its bytes.
+    if (old?.observed) return {...old, loadObservation:closedArea};
+    if (!qualified.length) return {...(old ?? refusal), closedArea};
     const proposal = legacyObservedRecord(refusal, qualified);
     if (!proposal?.observed) return {...(proposal ?? refusal), closedArea};
     proposal.observed.closedArea = closedArea;
