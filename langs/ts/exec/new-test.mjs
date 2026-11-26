@@ -516,11 +516,11 @@ function pageWriteAnswers(c, world, dialect) {
   if (entries.length !== 1) return null;
   const match = /^page storage (\w+) (\w+)$/.exec(entries[0]);
   if (!match || !GLOBAL_OBJECT_NAMES.has(match[1])) return null;
-  const [, alias, area] = match, member = HOST_ROWS[area]?.write;
-  if (!member) return null;
-  const path = `global:${area}.${member}`;
-  if (!world.trace.every(t => t.op === 'call' && t.path === path && t.args?.length === 2 && t.args.every(x => typeof x === 'string'))) return null;
-  return world.trace.map(t => ({kind:'page-write', alias, area, member, op:t.op, path:t.path, args:t.args, shown:{returns:{$undefined:true}}}));
+  const [, alias, area] = match, operation = HOST_ROWS[area]?.write;
+  if (!operation) return null;
+  const tracePath = `global:${area}.${operation}`;
+  if (!world.trace.every(t => t.op === 'call' && t.path === tracePath && t.args?.length === 2 && t.args.every(x => typeof x === 'string'))) return null;
+  return world.trace.map(t => ({kind:'page-write', alias, area, member:operation, op:t.op, path:t.path, args:t.args, shown:{returns:{$undefined:true}}}));
 }
 
 const globalObjectSeen = new Map();
@@ -2090,10 +2090,10 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
       if (a0.kind === 'page-write') {
         // Only the observed write is exposed. No ambient page or persistent
         // host store is read, even when one exists in the test runner.
-        const alias = JSON.stringify(a0.alias), area = JSON.stringify(a0.area), member = JSON.stringify(a0.member);
+        const alias = JSON.stringify(a0.alias), area = JSON.stringify(a0.area), operation = JSON.stringify(a0.member);
         before.push(`const pageBefore = Object.getOwnPropertyDescriptor(globalThis, ${alias});`,
           `const pageWrite = ${D}.fn();`,
-          `Object.defineProperty(globalThis, ${alias}, { configurable: true, value: { [${area}]: { [${member}]: pageWrite } } });`);
+          `Object.defineProperty(globalThis, ${alias}, { configurable: true, value: { [${area}]: { [${operation}]: pageWrite } } });`);
         restore.push(`if (pageBefore) Object.defineProperty(globalThis, ${alias}, pageBefore); else Reflect.deleteProperty(globalThis, ${alias});`);
         targets.push({expr:'pageWrite', answers:as});
         continue;
