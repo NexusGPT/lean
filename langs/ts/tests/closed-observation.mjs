@@ -30,6 +30,12 @@ try {
     'an observed service connection stays open');
   check(assessRequests?.({load:[],call:[{op:'call',path:'module:local-adapter.convert'}],real:['local-adapter']})?.allowed,
     'a dependency loaded through the real instrumented graph can compute');
+  check(assessRequests?.({load:[],call:[],answers:[request]})?.reason==='network',
+    'an answered request omitted from the call trace still refuses a network');
+  check(assessRequests?.({load:[],call:[],graph:['names document (entry:1)']})?.reason==='unobserved-surface',
+    'a global read without an observed operation cannot assume a page');
+  check(assessRequests?.({load:[],call:[read],answers:[read],project:dir})?.kinds.call['checkout-read']===1,
+    'the trace and its matching answer count one request');
   const file=path.join(dir,'entry.mjs');
   fs.writeFileSync(path.join(dir,'package.json'), JSON.stringify({private:true,type:'module',scripts:{test:'node --test'}}));
   fs.writeFileSync(path.join(dir,'tsconfig.json'),JSON.stringify({compilerOptions:{target:'ES2022',module:'ESNext',allowJs:true,checkJs:true,strict:true}}));
