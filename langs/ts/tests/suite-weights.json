@@ -2,6 +2,7 @@
   "runtime/declared-object": 1,
   "runtime/receiver-lineage": 1,
   "runtime/page-observations": 1,
+  "runtime/guard-record-input": 1,
  "measured": "2026-10-29T23:21:09.763Z",
  "cpus": 12,
  "lean_pairs": "numbers,clock_read",
