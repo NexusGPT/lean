@@ -18,7 +18,9 @@ try {
     const proposal = row.records.find(r => r.kind === 'new:proposed-test');
     const certified = !!proposal && proposal.mutants?.confirmed > 0 && proposal.check?.passed > 0;
     const refusal = row.records.some(r => r.receiver?.tried?.constructed?.refused);
-    const ok = accepts ? certified : refusal && !certified;
+    const ownSites = proposal?.mutants?.sites ?? [];
+    const ownOnly = name !== 'Concrete' || (ownSites.length > 0 && ownSites.every(site => site.lines[0] === 8));
+    const ok = accepts ? certified && ownOnly : refusal && !certified;
     console.log(ok ? 'ok' : 'FAIL', name, 'confirmed',proposal?.mutants?.confirmed ?? 0,'refused',refusal);
     if (!ok) failed++;
   }

@@ -5,7 +5,8 @@ export class Child extends Parent {
 }
 
 export class Concrete extends Contract {
-  active = false;
+  active: number | null = null;
+  static unused = true;
   inspect() { return Number(this.active); }
 }
 
