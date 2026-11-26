@@ -2,6 +2,7 @@
 // Symbols distinguish the unit's arguments from locals with the same spelling.
 import { ts } from '../common.mjs';
 import { member } from './declared.mjs';
+import { guardedFields, guardedFieldChange } from './guarded-field.mjs';
 
 function bare(n) {
   while (n && (ts.isParenthesizedExpression(n) || ts.isAwaitExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n))) n = n.expression;
@@ -47,7 +48,7 @@ export function replyUses(unit, checker) {
     ts.forEachChild(node, visit);
   };
   visit(unit.body);
-  const uses = [];
+  const uses = guardedFields(unit, checker);
   function read(e) {
     e = bare(e);
     if (!ts.isBinaryExpression(e)) return;
@@ -70,7 +71,13 @@ export function replyUses(unit, checker) {
 export function replyChangesForInput(uses, sides, tier) {
   if (!uses?.length || !sides.parent || !sides.candidate || sides.parent.observed || sides.candidate.observed) return [];
   const out = [];
-  for (const { call, arg, keys, returns } of uses) {
+  for (const use of uses) {
+    if (use.method !== undefined) {
+      const change = guardedFieldChange(use, sides, tier);
+      if (change) out.push(change);
+      continue;
+    }
+    const { call, arg, keys, returns } = use;
     const p = sides.parent, c = sides.candidate, v = p.inputs[arg];
     if (!(typeof v === 'string' || typeof v === 'boolean' || Number.isFinite(v)) || !Object.is(v, c.inputs[arg])) continue;
     const f = p.inputs[call], g = c.inputs[call];

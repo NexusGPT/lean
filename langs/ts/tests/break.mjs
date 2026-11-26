@@ -1178,7 +1178,7 @@ export const MECHANISMS = {
   'cpu-cut-inputs': 'omit per-input CPU and argument sizes at a worker processor stop',
   'common-domain': 'keep separately drawn arguments across renamed and retyped positions',
   'typed-index-member': 'omit examples of the indexed members both units read',
-  'parsed-call-answer': 'leave a parsed handed-in call result independent of its consuming argument guard',
+  'guarded-call-answer': 'leave a handed-in call result independent of the field or argument its guard tests',
   'clock-timeline': 'separate seeded clock reads from the virtual timer cursor',
   'timeout-detail': 'omit the trigger, clock limit, load factor and execution phase of a side timeout',
   'written-score': 'omit the written text run and catch counts and its evaluation words',
