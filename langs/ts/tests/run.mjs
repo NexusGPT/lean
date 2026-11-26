@@ -1003,6 +1003,7 @@ async function adviceLabels(add) {
     ['written-kinds', scriptRow('runtime', 'written-kinds', 'planted changes where nothing was planted: a pass-through, an awaited call, a built collection', [path.join(here, 'written-kinds.mjs')], lastLine)],
     ['separating-examples', scriptRow('runtime', 'separating-examples', 'stable bounded observations', [path.join(here, 'separating-examples.mjs')], lastLine)],
     ['declared-object', scriptRow('runtime', 'declared-object', 'only nonprimitive declarations admit the plain object draw', [path.join(here, 'declared-object.mjs')], lastLine)],
+    ['receiver-lineage', scriptRow('runtime', 'receiver-lineage', 'use the declared zero argument constructor of a relative base', [path.join(here, 'receiver-lineage.mjs')], lastLine)],
     ['state-after-write', scriptRow('runtime', 'state-after-write', 'a public observer distinguishes the planted write', [path.join(here, 'state-after-write.mjs')], lastLine)],
     ['load-time-world', scriptRow('runtime', 'load-time-world', 'original load references', [path.join(here, 'load-time-world.mjs')], lastLine)],
     ['load-world-retry', scriptRow('runtime', 'load-world-retry', 'admitted load retry', [path.join(here, 'load-world-retry.mjs')], lastLine)],
