@@ -31,3 +31,5 @@ Written example selection uses `EXTRA_EXAMPLES` and `EXAMPLE_SHARE` from `exec/w
 The reach statement record uses TARGET_LIMIT (256 per unit, both sides together) in exec/target-facts.mjs. The count and reason for omitted locations are retained.
 
 Closed-area observation classifies at most `REQUEST_LIMIT` recorded operations per phase and draw. A longer trace is refused in full. Decision samples reuse the observed test’s `OBSERVED_INPUTS` bound.
+
+A recorded request uses at most `FIELD_CHARS` characters for each name. A draw keeps the first `TRACE_PREFIX` operations per phase and an omission count. Its first refused request is saved even past that prefix.

@@ -3806,7 +3806,12 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
       decisions[decision] = (decisions[decision] ?? 0) + 1;
       if (samples.length < OBSERVED_INPUTS) samples.push({input:r.c.i,...r.trace,decision});
     }
-    const closedArea = {drawn:drawn.length, answerableInputs, eligible:qualified.length, requestKinds, decisions, samples};
+    // A refused load applies to all inputs. Keep its evidence even if the
+    // first draw which encountered it fell outside the sample prefix.
+    const first = inspected.find(r => r.trace.phase==='load') ?? inspected.find(r => !r.trace.allowed);
+    const firstRefusal = first && {input:first.c.i, ...first.trace.firstRefused, trace:first.trace.trace, omitted:first.trace.omitted};
+    const closedArea = {drawn:drawn.length, answerableInputs, eligible:qualified.length, requestKinds, decisions, samples,
+      ...(firstRefusal && {firstRefusal})};
     // The earlier writer already chose this proposal. Its runner remains its
     // judge. Report the new assessment beside it without changing its bytes.
     if (old?.observed) return {...old, loadObservation:closedArea};

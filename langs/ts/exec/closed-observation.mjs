@@ -88,30 +88,69 @@ function callEvents(call, answers) {
   return events;
 }
 
+// Keep operation names and resource identifiers. Argument values, headers, URL
+// credentials and query strings are not part of the evidence the reader needs.
+const TRACE_PREFIX = 8;
+const FIELD_CHARS = 120;
+function field(value) {
+  if (typeof value !== 'string') return undefined;
+  return value.slice(0, FIELD_CHARS).replace(/[\u0000-\u001f\u007f]/g,' ');
+}
+function requestWord(kind, event, project) {
+  const name=field(event?.path), op=field(event?.op);
+  const word={kind, ...(op && {op}), ...(name && {path:name})};
+  const arg=event?.args?.[0];
+  if (typeof arg !== 'string') return word;
+  if (kind==='checkout-read' || kind==='unverified-file') {
+    if (project && path.isAbsolute(arg)) {
+      const rel=path.relative(project,arg);
+      word.resource=field(rel==='..' || rel.startsWith('..'+path.sep) ? '<outside checkout>/'+path.basename(arg) : rel || '.');
+    } else word.resource=field(arg);
+  } else if ((kind==='network' || kind==='service') && /^https?:\/\//i.test(arg)) {
+    try { word.resource=field(new URL(arg).origin); } catch { /* The operation still names the refused request. */ }
+  }
+  return word;
+}
+
 export function assessRequests(evidence) {
-  const kinds={load:{},call:{}};
+  const kinds={load:{},call:{}}, trace={load:[],call:[]}, omitted={load:0,call:0};
   const denied = {};
+  const refuse=(phase,kind,event) => {
+    denied[phase] ??= {phase,...requestWord(kind,event,evidence?.project)};
+  };
+  const finish=(phase) => phase
+    ? {allowed:false,reason:denied[phase].kind,phase,kinds,trace,omitted,firstRefused:denied[phase]}
+    : {allowed:true,kinds,trace,omitted};
   for (const at of ['load','call']) {
     const entries=at === 'call' ? callEvents(evidence?.call, evidence?.answers ?? []) : evidence?.load;
-    if (!Array.isArray(entries) || entries.length>REQUEST_LIMIT) return {allowed:false,reason:'incomplete-trace',phase:at,kinds};
+    if (!Array.isArray(entries) || entries.length>REQUEST_LIMIT) {
+      // A missing/over-budget trace cannot identify the first unavailable operation.
+      denied[at]={phase:at,kind:'incomplete-trace'};
+      omitted[at]=null;
+      return finish(at);
+    }
     for (const event of entries) {
-      if (!event || typeof event!=='object') return {allowed:false,reason:'incomplete-trace',phase:at,kinds};
+      if (!event || typeof event!=='object') {
+        denied[at]={phase:at,kind:'incomplete-trace'};
+        omitted[at]=null;
+        return finish(at);
+      }
       if (event.link) continue;
-      const [ok,word]=operation(event,evidence);
-      kinds[at][word]=(kinds[at][word] ?? 0)+1;
-      if (!ok) denied[at] ??= word;
+      const [ok,kind]=operation(event,evidence);
+      kinds[at][kind]=(kinds[at][kind] ?? 0)+1;
+      if (trace[at].length<TRACE_PREFIX) trace[at].push(requestWord(kind,event,evidence.project));
+      else omitted[at]++;
+      if (!ok) refuse(at,kind,event);
     }
   }
-  for (const effect of evidence.acts ?? []) denied[effect.at === 'load' ? 'load' : 'call'] ??= 'machine-effect';
-  // The declaration walk also reports bindings seen without a runtime trap.
-  // A missing operation cannot prove which real interface a runner supplies.
-  const graph = evidence.graph ?? [];
-  if (!Array.isArray(graph) || graph.length > REQUEST_LIMIT ||
-      graph.some(note => typeof note !== 'string' || /^names |\bis read without a trap \(|^the reach not read whole/.test(note))) {
-    denied.call ??= 'unobserved-surface';
+  for (const effect of evidence.acts ?? []) refuse(effect.at==='load'?'load':'call','machine-effect',effect);
+  const graph=evidence.graph ?? [];
+  if (!Array.isArray(graph) || graph.length>REQUEST_LIMIT) refuse('call','unobserved-surface');
+  else {
+    const index=graph.findIndex(note => typeof note !== 'string' || /^names |\bis read without a trap \(|^the reach not read whole/.test(note));
+    if (index!==-1) refuse('call','unobserved-surface',{op:'read',path:graph[index]});
   }
-  if (evidence.pending) denied.call ??= 'pending-work';
-  if (evidence.opaque) denied.load ??= 'unobserved-dependency';
-  const phase = denied.load ? 'load' : denied.call ? 'call' : null;
-  return {allowed:!phase, ...(phase ? {reason:denied[phase],phase} : {}), kinds};
+  if (evidence.pending) refuse('call','pending-work');
+  if (evidence.opaque) refuse('load','unobserved-dependency',{op:'load',path:evidence.opaqueModule});
+  return finish(denied.load?'load':denied.call?'call':null);
 }

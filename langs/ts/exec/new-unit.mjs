@@ -2105,7 +2105,8 @@ function withDriveReach(env, newProbes, c) {
   const h = env.siteState?.hits;
   if (!broken('load-observed') && env.lastLoad) {
     const {loadTrace, real, fakes, kinds} = env.lastLoad;
-    const load = {load:loadTrace, real, opaque:fakes?.some(name => kinds?.get(name) !== 'builtin' && !isBuiltin(name))};
+    const opaqueModule = fakes?.find(name => kinds?.get(name) !== 'builtin' && !isBuiltin(name));
+    const load = {load:loadTrace, real, opaque:opaqueModule !== undefined, opaqueModule};
     Object.defineProperty(c, 'requestsAtLoad', {value:load});
   }
   // (lane m-tail-proof, design/run-held-standins.md) the specifiers this input's load answered with lean's handle (the
