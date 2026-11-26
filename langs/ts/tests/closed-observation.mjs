@@ -37,15 +37,15 @@ try {
     fs.writeFileSync(file,source);
     const env={...process.env};
     if(off) env.LEAN_BREAK=[env.LEAN_BREAK,'load-observed'].filter(Boolean).join(',');
-    const run=spawnSync(process.execPath,[path.join(root,'check.mjs'),'--candidate',file,'--unit','probe','--n','6','--project',path.join(dir,'tsconfig.json'),'--json'],{env,encoding:'utf8'});
+    const run=spawnSync(process.execPath,[path.join(root,'check.mjs'),'--candidate',file,'--unit','probe','--n','30','--seed','1','--project',path.join(dir,'tsconfig.json'),'--json'],{env,encoding:'utf8'});
     const rows=JSON.parse(run.stdout).certificate.newUnit.records;
     return rows.find(r=>r.kind==='new:proposed-test') ?? rows.find(r=>r.phase==='test');
   }
-  const source='import {readFileSync,writeFileSync} from "node:fs";\n/** @param {number} n */\nexport function probe(n){\n if(n===0){writeFileSync("./scratch","x");}\n return n+Number(readFileSync("./sample","utf8"));\n}\n';
+  const source='import {readFileSync,writeFileSync} from "node:fs";\n/** @param {number} n */\nexport function probe(n){\n if(n===0){writeFileSync("./scratch","x");}\n return n+readFileSync("./sample","utf8").length;\n}\n';
   const rec=collect(source), off=collect(source,true);
   check(rec?.observed?.closedArea?.eligible>0 && rec.observed.members.asserted===0 && !rec.observed.packages,
     'the named function receives admitted inputs with observed checkout reads');
-  check(rec?.observed?.inputIndices?.length===rec?.observed?.inputs && rec.observed.closedArea.eligible<rec.observed.closedArea.drawn &&
+  check(Array.isArray(rec?.observed?.inputIndices) && rec.observed.inputIndices.length===rec.observed.inputs && rec.observed.closedArea.eligible<rec.observed.closedArea.drawn &&
     !rec.text.includes('() => [0],') && off?.kind==='new:coverage', 'unsafe draws are omitted and the old refusal returns with the switch off');
   const pid=collect('const stamp=process.pid;\n/** @param {number} n */\nexport function probe(n){\n return stamp+n;\n}\n');
   check(pid?.kind==='new:coverage' && pid.closedArea?.decisions?.['unstable-source']>0,'a process-specific result remains open');
