@@ -35,7 +35,15 @@ try {
   assert.ok(positive.commonDomain.positions.some(p => p.parent === 'string' && p.candidate.includes("'left'")));
   assert.equal(positive.reach.reached, positive.reach.targets);
   for (const side of ['parent', 'candidate']) assert.ok(positive.reach.completed.some(x => x.side === side));
-  for (const name of ['disjoint', 'unknownType', 'widened']) assert.equal(row(name).verdict, 'ASK', name);
+  const widened = row('widened');
+  assert.equal(widened.verdict, 'WITNESS');
+  assert.deepEqual(widened.witness.args, ['right']);
+  assert.equal(widened.witness.where.admittedBy, 'candidate');
+  assert.deepEqual([widened.witness.where.parent.returned, widened.witness.where.candidate.returned], [5, 27]);
+  assert.equal(widened.declarationInputs.jointAgreed, 100);
+  assert.equal(widened.witness.where.statement,
+    'On an input that only the new declaration admits, old gives 5 and new gives 27. The two agreed on 100 inputs admitted by both declarations.');
+  for (const name of ['disjoint', 'unknownType']) assert.equal(row(name).verdict, 'ASK', name);
   assert.equal(row('reorder').verdict, 'WITNESS');
   assert.equal(row('reorder').commonDomain, undefined);
   const fixture = path.join(here, 'fixtures/drawn-apart/renamed-retyped');
@@ -45,5 +53,5 @@ try {
   const actual = JSON.parse(fs.readFileSync(path.join(tmp, 'pr_renamed-retyped', 'report.json'))).rows.find(r => r.unit === expected.unit);
   assert.deepEqual(actual.commonDomain, expected.commonDomain);
   assert.deepEqual(actual.sameArgument, expected.sameArgument);
-  console.log('common-domain: admitted positional comparisons, completion and four refusal controls pass');
+  console.log('common-domain: admitted positional comparisons, completion, labelled one-sided witnesses and refusal controls pass');
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

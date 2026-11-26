@@ -1386,6 +1386,8 @@ async function prReportRun(opts) {
     else if (!intakeRow(r) && r.verdict === 'PASS-bounded') reachRule(r, { component: !!c }); // (lane m-reach-reach-agree) a bounded PASS with no reach record: lean asks (reach-row.mjs reachRule)
     const common = r.certificate?.lanes?.B?.bound?.commonDomain;
     if (common) r.commonDomain = common;
+    const declarationInputs = r.certificate?.lanes?.B?.bound?.declarationInputs;
+    if (declarationInputs) r.declarationInputs = declarationInputs;
     sameKeys(r); // (design/same-keys.md) every bounded PASS says its clock cuts and its K, or why it has none
   }
   rows.refusalsFile = writeRefusals(rows, dir, { repo: path.resolve(opts.repo) });
@@ -2311,7 +2313,7 @@ export function markdown(allRows, base, head) {
   const lines = [`# lean report: ${base} → ${head}${stopNote(rows.stop) ? '; ' + stopNote(rows.stop) : ''}`, ...(rows.identity ? ['', `Identity: ${rows.identity}${rows.leanVersion ? `; lean ${rows.leanVersion}` : ''}`] : []), '', valuesLine(listedValues(rows), rows.valuesNearest), '', `${rows.filter((r) => !r.caller).length} changed function(s)${covered ? ` (${covered} nested in another, carrying its verdict)` : ''}${rows.callersChecked ? `; ${rows.callersChecked} unchanged caller(s) checked through lane B, ${rows.filter((r) => r.caller && r.verdict === 'WITNESS').length} with a WITNESS through a changed callee` : ''}: **${count('IN-SCOPE')} in scope · ${count('WITNESS')} WITNESS · ${count('PASS-proved')} PASS-proved · ${count('PASS-typed') ? `${count('PASS-typed')} PASS-typed · ` : ''}${count('PASS-decided')} PASS-decided · ${count('PASS-bounded')} PASS-bounded · ${count('ASK')} ASK · ${count('REFUSE')} REFUSE · ${count('NEW')} NEW**`, '',
     '| file | function | verdict | coverage | lane B | lane A | note |', '|---|---|---|---|---|---|---|'];
   for (const r of rows) {
-    let note = r.coverage === 'reused' ? r.note : r.verdict === 'WITNESS' && r.witness?.where?.cause === 'callee' ? `input ${r.witness?.input}: ${calleeNote(r, rows)}`.replace(/\|/g, '/') : r.verdict === 'WITNESS' ? `input ${r.witness?.input}: ${r.witness?.where ? r.witness.where.field + (r.witness.where.path ? ' ' + r.witness.where.path : '') : ''}${r.witness?.patchSummary ? '; patch: ' + String(r.witness.patchSummary).replace(/\|/g, '/') : ''}` : (r.reason ? String(r.reason).replace(/\n/g, ' ').slice(0, 90) : '');
+    let note = r.witness?.where?.statement ? r.witness.where.statement.replace(/[|\n]/g, ' ') : r.coverage === 'reused' ? r.note : r.verdict === 'WITNESS' && r.witness?.where?.cause === 'callee' ? `input ${r.witness?.input}: ${calleeNote(r, rows)}`.replace(/\|/g, '/') : r.verdict === 'WITNESS' ? `input ${r.witness?.input}: ${r.witness?.where ? r.witness.where.field + (r.witness.where.path ? ' ' + r.witness.where.path : '') : ''}${r.witness?.patchSummary ? '; patch: ' + String(r.witness.patchSummary).replace(/\|/g, '/') : ''}` : (r.reason ? String(r.reason).replace(/\n/g, ' ').slice(0, 90) : '');
     if (r['covered-by']) note = `covered-by: ${unitCell(r['covered-by'], false)}`;
     if (!r['covered-by'] && r.verdict === 'WITNESS' && r.coverage !== 'reused') { // a reused row keeps its reuse note; the site rides on a fresh witness
       const site = r.witness?.where?.lines?.candidate;

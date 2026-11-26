@@ -12,7 +12,7 @@ export function siteKey(where) {
   // (lane w9ez) a difference whose candidate record is absent (a call the candidate drops) is a site of its own, at its
   // parent statement; under LEAN_BREAK=w9ez-aligned-trace such sites share one key, as before
   const line = site?.start ?? site?.line ?? ((par?.start ?? par?.line) !== undefined && (par?.start ?? par?.line) !== null && !(process.env.LEAN_BREAK ?? '').split(',').includes('w9ez-aligned-trace') ? `parent ${par.start ?? par.line}` : null);
-  return JSON.stringify([w.field ?? null, w.parent?.op ?? null, w.candidate?.op ?? null, line, ...(w.reach ? [w.reach] : [])]);
+  return JSON.stringify([w.field ?? null, w.parent?.op ?? null, w.candidate?.op ?? null, line, ...(w.admittedBy ? [w.admittedBy] : []), ...(w.reach ? [w.reach] : [])]);
 }
 
 // a difference lane B found: kept when its site is new; true when the run holds enough and should stop drawing.

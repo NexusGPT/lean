@@ -1182,6 +1182,7 @@ export const MECHANISMS = {
   'replay-draw-history': 'replay just the target when both ordinary sides ended at the same seeded fault',
   'replay-nonrepeat-detail': 'omit the observations and comparison route when a recorded difference fails to repeat',
   'cpu-cut-inputs': 'omit per-input CPU and argument sizes at a worker processor stop',
+  'declaration-witness': 'compare only the inputs both positional declarations admit',
   'common-domain': 'keep separately drawn arguments across renamed and retyped positions',
   'typed-index-member': 'omit examples of the indexed members both units read',
   'guarded-call-answer': 'leave a handed-in call result independent of the field or argument its guard tests',

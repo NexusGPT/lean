@@ -3163,7 +3163,7 @@ export {RECIPE_BYTES};
 export function recipeDataOf(recipe, world) {
   let why = null;
   const plain = (v, depth = 0) => { if (why) return; if (depth > 40) { why = 'nested deeper than 40'; return; } if (v === undefined) { why = 'an undefined value'; return; } if (v === null || ['string', 'boolean'].includes(typeof v)) return; if (typeof v === 'number') { if (!Number.isFinite(v)) why = 'a number JSON cannot hold'; return; } if (typeof v !== 'object') { why = `a ${typeof v} value`; return; } if (v.__isFake) { why = 'a fake of the world'; return; } if (Object.getPrototypeOf(v) !== Object.prototype && !Array.isArray(v)) { why = 'an object that is not plain'; return; } for (const x of Object.values(v)) plain(x, depth + 1); };
-  const data = { recipe: { from: recipe?.from, changes: recipe?.changes ?? [] }, world: world ?? null };
+  const data = { recipe: { from: recipe?.from, changes: recipe?.changes ?? [], ...(recipe?.declarationProbe ? { declarationProbe: recipe.declarationProbe } : {}) }, world: world ?? null };
   plain(data);
   if (why) return { omitted: `the recipe holds ${why}` };
   const bytes = JSON.stringify(data).length;
@@ -3448,7 +3448,21 @@ async function runPairInFlight(opts) {
       witness.where.lines = firstDifference({ trace: a.trace }, { trace: b.trace }).lines;
     }
   }
-  for (const witness of res.witnesses ?? []) observedSides(witness);
+  for (const witness of res.witnesses ?? []) {
+    observedSides(witness);
+    if (witness.where?.admittedBy) {
+      const where = witness.where, domain = where.admittedBy === 'parent' ? 'old' : 'new';
+      const value = side => {
+        const v = where[side];
+        if (where.field !== 'outcome' || !v || !Object.hasOwn(v, 'returned')) return sideText(v);
+        if (v.returned?.$negativeZero === true) return '-0';
+        if (v.returned?.$nan === true) return 'NaN';
+        return sideText(v.returned);
+      };
+      const count = res.bound.declarationInputs.jointAgreed;
+      where.statement = `On an input that only the ${domain} declaration admits, old gives ${value('parent')} and new gives ${value('candidate')}. The two agreed on ${count} inputs admitted by both declarations.`;
+    }
+  }
   const fe = res?.bound?.frontEnd; if (fe && fe.layers) fe.layers = { ...fe.layers, tree: { verdict: res.verdict, ...fe.layers.tree } }; // the tree layer's verdict is lane B's; the styles layer keeps its own
   if (unitRecord.envDrawn) { // (lane m-envload) after the witnesses carry their records
     // the input search may set a drawn variable to another value of its own (a literal of the program): a witness says the value its input loaded under when that is not the drawn one, from the witness record's own load events
@@ -4432,6 +4446,9 @@ async function runPairOnce(opts) {
   // mounted on both sides (the draws and the searches' changes), those compared, those dropped by cause, and those drawn
   // apart (today's ASK, compared); an input is counted once, however often it is mounted again
   const commonObserved = new Set();
+  const boundaryDomain = !broken('declaration-witness') && plan.signature?.domain;
+  const jointAgreed = new Set(), setAside = { parent: new Set(), candidate: new Set() };
+  const excludedRecipes = new Map();
   const sameArg = { drawn: 0, compared: 0, dropped: 0, byCause: {}, drawnApart: 0 }, sameArgSeen = new Set();
   let quiet = false, quietHandles = false; // quietHandles: the pass also gave the world's plain answer (a handle) where a varied answer had ended a run; (lane m-loadfail, design/quiet-pass.md) the quiet pass is running: every environment mounted from now on draws no seeded fault
   const captureChoices = !broken('witness-world-choices');
@@ -4478,7 +4495,11 @@ async function runPairOnce(opts) {
       let inputs;
       captureActive(env, false);
       try {
-        if (j >= 0) inputs = plan.draw(j, env);
+        if (recipe?.declarationProbe?.edge !== undefined) {
+          inputs = boundaryDomain && boundaryDomain.edge(recipe.declarationProbe.edge);
+          if (!inputs) { harnessAsk = 'the recorded declaration edge is unavailable'; break; }
+          enterWorld(env, spec, j, inputs);
+        } else if (j >= 0) inputs = plan.draw(j, env);
         else { // (lane w9cz) an observed call: its values revived on this side, its receiver's fields set on the side's receiver, the world entered as for a draw
           const call = callOf(i), classes = classesOf(env);
           if (call.template) inputs = applyCallTemplate(plan.draw(call.draw, env), spec, call.template, makeRng(seed * 7919 + n + seedOf(i))); // (lane hs-fixture-inputs) a test's call written in its file: a draw with its literal arguments
@@ -4511,7 +4532,7 @@ async function runPairOnce(opts) {
       if (!admittedAim()) { harnessAsk = `search: draw ${i} is outside its declared type`; break; }
       if (recipe && !applyRecipe(inputs, recipe, Object.assign((at, sp) => { const p = at.map((k, q) => (q === 0 ? `arg${k}` : typeof k === 'number' ? `[${k}]` : `.${k}`)).join(''); return env.fake(p, sp, standInShape(sp)); }, { instance: (cls) => classAnswer(env, cls) }))) { harnessAsk = `search: a change of input ${i} did not apply`; break; } // (lane hs-search-depth) a `handle` change: a fresh handle at the leaf's path, as gen.mjs draws a service; (lane hs-planted-reach) an `instance` change: an instance of the class in this side's realm (fake.mjs classAnswer)
       if (!admittedAim()) { harnessAsk = `search: draw ${i} is outside its declared type`; break; }
-      if (typed && !spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true))) { harnessAsk = `search: a change of input ${i} leaves its declared type`; break; } // the first inputs are the enumerated small heaps (stage 2: every sharing and cycle of the record shapes over a pool of two objects per shape, one input per non-isomorphic graph), then the i-th seeded input set, which may share objects between positions of one shape (stage 1)
+      if (typed && !recipe?.declarationProbe && !spec.params.every((p, k) => k >= inputs.length || fits(p.spec, inputs[k], spec.defs, 0, true))) { harnessAsk = `search: a change of input ${i} leaves its declared type`; break; } // the first inputs are the enumerated small heaps (stage 2: every sharing and cycle of the record shapes over a pool of two objects per shape, one input per non-isomorphic graph), then the i-th seeded input set, which may share objects between positions of one shape (stage 1)
       let parentDrawn = null; // (design/drawn-apart.md) the parent's own arguments where it ran on a draw of its own for a parameter: kept beside the candidate's
       if (name === 'parent' && plan.signature?.total) { const extra = parentDraws(plan.signature, seed, j >= 0 ? j : n + seedOf(i), env), call0 = u.call; u.call = (args) => call0(mappedArgs(plan.signature, args, extra)); if (!broken('drawn-apart') && plan.signature.map.some((m) => m.from === null)) parentDrawn = renderDrawn(mappedArgs(plan.signature, inputs, extra)); } // (lane hs-signature-pair) the parent's call takes its own arguments, derived by name from the input (gen.mjs signatureMap); the input both sides are observed on stays the candidate's
       if (plan.signature?.total) env.signatureMapped = true; // (the lead, 24 Nov, design/drive-boundaries.md) the two sides take their arguments by a map: the handed-in objects after a drive would differ by their order alone
@@ -4541,7 +4562,8 @@ async function runPairOnce(opts) {
     if (!harnessAsk && !loadDiffers && files.length > 1 && unitRecord) { const threw = files.map(([nm]) => [nm, mountedEnvs[nm]?.loadThrew ?? null]); if (threw.every(([, t]) => t)) unitRecord.loadEnded ??= Object.fromEntries(threw.map(([nm, t]) => [nm, { error: String(t.error && t.error.message).slice(0, 200), worldOps: t.worldOps ?? null }])); }
     if (aside && plan.signature?.domain) {
       const p = sides.parent?.inputs, c = sides.candidate?.inputs;
-      if (!(p || c) || !plan.signature.domain.acceptsPair(p ?? c, c ?? p)) {
+      const member = (p || c) && plan.signature.domain.membership(p ?? c, c ?? p);
+      if (member !== 'both' && !(recipe?.declarationProbe && boundaryDomain && member)) {
         harnessAsk = 'control input outside the common positional domain';
         return sides;
       }
@@ -4550,10 +4572,26 @@ async function runPairOnce(opts) {
     // (design/one-argument.md) an input whose two recipes differ is dropped on both sides: never run as two arguments
     if (!broken('one-argument') && !harnessAsk && recipesOf.parent && recipesOf.candidate) {
       const domain = plan.signature?.domain;
-      const d = domain && !domain.acceptsPair(sides.parent.inputs, sides.candidate.inputs)
+      const member = domain?.membership(sides.parent.inputs, sides.candidate.inputs);
+      const oneSide = boundaryDomain && (member === 'parent' || member === 'candidate');
+      const mismatch = (!domain || member === 'both' || oneSide) ? recipeCause(recipesOf.parent, recipesOf.candidate) : null;
+      if (recipe?.declarationProbe) {
+        if (!oneSide || mismatch) harnessAsk = 'the declaration probe did not give the same input admitted by exactly one side';
+        else Object.defineProperty(sides, 'admittedBy', { value: member });
+        return sides;
+      }
+      const d = domain && member !== 'both'
         ? { cause: 'positional arguments differ or one declaration does not admit the input' }
-        : recipeCause(recipesOf.parent, recipesOf.candidate);
+        : mismatch;
       const key = `${i}|${recipe ? JSON.stringify(recipe.changes ?? null) : ''}|${world ? JSON.stringify(world) : ''}`, fresh = !sameArgSeen.has(key);
+      if (boundaryDomain) {
+        if (member === 'both' && !mismatch) Object.defineProperty(sides, 'jointKey', { value: key });
+        if (oneSide && !mismatch) {
+          setAside[member].add(key);
+          if (fresh && excludedRecipes.size < n)
+            excludedRecipes.set(key, { recipe: { from: i, changes: [], ...recipe, declarationProbe: { drawn: true } }, world });
+        }
+      }
       if (fresh) { sameArgSeen.add(key); sameArg.drawn++; }
       if (d && !d.apart) { if (fresh) { sameArg.dropped++; sameArg.byCause[d.cause] = (sameArg.byCause[d.cause] ?? 0) + 1; } Object.defineProperty(sides, 'dropped', { value: d.cause }); harnessAsk = `one argument: input ${i} dropped on both sides: ${d.cause}`; }
       else if (fresh) { sameArg.compared++; if (d) sameArg.drawnApart++; }
@@ -4568,7 +4606,12 @@ async function runPairOnce(opts) {
     const inj = crumb.phase === 'lane B' ? injectedCut(name, crumb.input) : null; if (inj) return inj; realmGive(sides[name].realmHeld); sides[name].realmHeld = null; return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); realmGuard(name, `input ${crumb.input}`, crumb.input, true); } }; // the side being observed joins the breadcrumb
   const observePair = (sides, record) => (record ? recording(records, async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')]) : (async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')])());
   const observeBoth = (sides, record) => {
-    const pair = observePair(sides, record);
+    let pair = observePair(sides, record);
+    if (sides.jointKey !== undefined) pair = pair.then(observations => {
+      if (observations.every(o => !o.harness && !o.impure) && JSON.stringify(observations[0]) === JSON.stringify(observations[1]))
+        jointAgreed.add(sides.jointKey);
+      return observations;
+    });
     if (!cutInputs?.current || !['search', 'world'].includes(crumb.phase)) return pair;
     return pair.then(observations => {
       if (observations.every(o => !o.harness && !o.impure)) completeCutInput();
@@ -5096,6 +5139,43 @@ async function runPairOnce(opts) {
     } catch (e) { hunkSequences.error = `${crumb.phase} input ${crumb.input}: ${String(e && e.message).slice(0, 160)}`; } // past a witness an error ends the hunk sequences, never the WITNESS
     finally { for (const v of variants) { virtualFiles.delete(path.resolve(v.file)); unmarkReverted(path.resolve(v.file), v.marked); } }
   }
+  // The comparison on shared inputs finishes first. A separately labelled call can
+  // show a runtime difference, but contributes nothing to the common completion floor.
+  if (boundaryDomain && !harnessAsk && !loadDiffers && !sawJsx) {
+    const witnessedSide = new Map();
+    function* boundaryProbes() {
+      for (let edge = 0; edge < Math.min(n, boundaryDomain.edgeCount); edge++)
+        yield { recipe: { from: 0, changes: [], declarationProbe: { edge } }, world: null };
+      yield* excludedRecipes.values();
+    }
+    for (const { recipe, world } of boundaryProbes()) {
+      if (witnessedSide.size === 2 || lateLeft() <= 3 * drawMax || unitMsAll - boundNow() <= 3 * drawMax) break;
+      const recipeData = recipeDataOf(recipe, world);
+      if (recipeData.omitted || opts.retired?.recipes.includes(recipeSelector(recipeData))) continue;
+      step('search', recipe.from);
+      const sides = await mountSides(recipe.from, recipe, world);
+      if (harnessAsk) { harnessAsk = null; continue; }
+      const side = sides.admittedBy;
+      if (!side) continue;
+      const key = recipeSelector(recipeData);
+      if (recipe.declarationProbe.edge !== undefined) setAside[side].add(key);
+      if (witnessedSide.has(side)) continue;
+      const [p, c] = await observeBoth(sides, false);
+      if ([p, c].some(o => o.harness || o.impure) || JSON.stringify(p) === JSON.stringify(c) ||
+          undecidedDrives(p, c) || unloadableOnly(p, c, sides)) continue;
+      const where = fieldDifferences(p, c)[0];
+      if (!where) continue;
+      const input = { source: 'declaration', ...recipeText(recipe), admittedBy: side, probe: recipe.declarationProbe };
+      const attribute = await attributionFor(sides, { i: recipe.from, recipe, world, oC: c }, [where]);
+      const witness = attribute({ input, ...drawnOf(sides), parent: p, candidate: c, where: { ...where, admittedBy: side }, recipeData });
+      replayOf.set(JSON.stringify(input), { recipe, world });
+      witnessedSide.set(side, witness);
+    }
+    for (const side of ['candidate', 'parent']) {
+      const witness = witnessedSide.get(side);
+      if (witness) keepSite(witness);
+    }
+  }
   if (sawJsx) { const r = await latePhase(); if (r) return r; } // (lane hs-inputs-additive) a rendered unit: past the hunk sequences
   // (lane hs-inputs-additive) the changed statements a late input or a late search completed are completed: the record of
   // the search (bound.search.statements, the reach row's) counts them beside what the draws and the search completed
@@ -5108,6 +5188,8 @@ async function runPairOnce(opts) {
   // (lane w9cz) the observed calls: how many the tests made, how many were replayed as inputs, from which files
   if (plan.signature?.domain) bound.commonDomain = { positions: plan.signature.domain.positions, compared: commonObserved.size,
     comparison: 'equal positional arguments admitted by both declarations, observed returning on both sides' };
+  if (boundaryDomain) bound.declarationInputs = { jointAgreed: jointAgreed.size,
+    setAside: { parent: setAside.parent.size, candidate: setAside.candidate.size } };
   if (plan.signature) bound.signature = signatureRecord(plan.signature); // (lane hs-signature-pair) the declarations differ: where each parent argument came from
   bound.observed = { calls: observed.found.recorded, replayed: additive ? lateRan(replayed) : replayed.length, files: observed.files.map((f) => ({ file: observedFile(f.file), depth: f.depth, pr: f.pr, tests: f.tests, calls: f.calls, ...(f.note ? { note: f.note } : {}) })), found: observed.found, ...(observed.skipped ? { skipped: observed.skipped } : {}), ...(observed.stopped ? { stopped: observed.stopped } : {}), ...(observed.wrapFailures ? { wrapFailures: observed.wrapFailures } : {}), ...(observed.error ? { error: observed.error } : {}), ...(broken('w9cz-observed-replay') && observed.calls.length ? { notReplayed: 'LEAN_BREAK=w9cz-observed-replay' } : {}), ...(additive && !broken('w9cz-observed') ? { late: { ...lateInputs, ...(process.env.LEAN_RECORD_CPU === '1' ? {} : { share: undefined, observedMs: undefined, cpuMs: undefined }), ...(lateInputs.searches ? { searches: lateInputs.searches.map((x) => ({ source: x.source, stop: x.stop, tried: x.tried, targets: x.targets, reached: x.reached })) } : {}) } } : {}), inputs: replayed.slice(0, additive ? lateRan(replayed) : replayed.length).map((c, i) => ({ input: lateBase + lateAt(replayed) + i, ...observedTag(lateBase + lateAt(replayed) + i), admitted: spec.params.every((p, q) => (q >= c.args.length ? !!p.optional : admittedForm(p.spec, c.args[q], spec.defs))) })) };
   if (bound.fixtures) bound.fixtures.inputs = [...templateCalls.map((c, t) => ({ input: additive ? lateBase + lateAt(templateCalls) + t : replayed.length + t, file: c.from, draw: c.draw })), ...moreTemplates.map((c, t) => ({ input: lateBase + lateAt(moreTemplates) + t, file: c.from, draw: c.draw, observedFile: true }))].filter((x) => !additive || x.input < lateBase + lateInputs.ran);

@@ -303,7 +303,7 @@ async function checkUnit(opts, made) {
     const witness = b.witnesses[0];
     const conflict = conflictingWorld(witness);
     return conflict ? finish('ASK', cert, {reason:conflict.why,worldChoices:conflict.worldChoices}) :
-      finish('WITNESS', cert, {witness});
+      finish('WITNESS', cert, {witness, ...(witness.where?.statement ? {reason:witness.where.statement} : {})});
   };
   if (b.bound?.library) cert.library = { records: b.bound.library.records, ops: b.bound.library.ops, outOfModel: b.bound.library.outOfModel, callbackEffects: b.bound.library.callbackEffects, defects: b.bound.library.defects.length }; // the library table validated by this run
   const bounded = b.verdict === 'PASS-decided' ? 'PASS-decided' : 'PASS-bounded'; // the rung lane B reached: decided (a finite component over every click order) outranks bounded
@@ -448,9 +448,10 @@ async function checkUnit(opts, made) {
     const complete = reach?.targets > 0 && reach.reached === reach.targets &&
       ['parent', 'candidate'].every(side => reach.completed?.some(x => x.side === side));
     const floor = completingFloor();
-    if (complete && (witnessed || b.verdict === 'PASS-bounded' && domain.compared >= floor && reach.completing?.min >= floor)) {
-      cert.lanes.A = { verdict: 'ASK:interface', identity: withheldLine, dir: tmp, answeredBy: domain.comparison };
-      cert.lanes.B.consulted = domain.comparison;
+    const boundary = witnessed && b.witnesses[0]?.where?.statement;
+    if (boundary || complete && (witnessed || b.verdict === 'PASS-bounded' && domain.compared >= floor && reach.completing?.min >= floor)) {
+      cert.lanes.A = { verdict: 'ASK:interface', identity: withheldLine, dir: tmp, answeredBy: boundary || domain.comparison };
+      cert.lanes.B.consulted = boundary || domain.comparison;
       return witnessed ? witnessOut() : finish('PASS-bounded', cert, { reason: domain.comparison });
     }
   }
