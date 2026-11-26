@@ -23,13 +23,31 @@ try {
   check(!assess([],[{...read,args:[path.dirname(dir)]}])?.allowed,'an outside path is refused');
   check(!assess([],[{op:'call',path:'module:unopened.execute'}])?.allowed,'an opaque installed boundary cannot stand for a service');
   check(!assess([],Array(300).fill(read).concat(request))?.allowed,'a dropped tail cannot hide the first forbidden request');
-  const file=path.join(dir,'entry.ts');
-  fs.copyFileSync(new URL('./pairs/separating_examples/package.json',import.meta.url),path.join(dir,'package.json'));
-  fs.writeFileSync(path.join(dir,'tsconfig.json'),JSON.stringify({compilerOptions:{target:'ES2022',module:'ESNext',strict:true}}));
-  const source='import {readFileSync} from "node:fs";\nexport function probe(n:number):number {\n return n + Number(readFileSync('+JSON.stringify(path.join(dir,'sample'))+',"utf8"));\n}\n';
-  fs.writeFileSync(file,source);
-  const run=spawnSync(process.execPath,[path.join(root,'check.mjs'),'--candidate',file,'--unit','probe','--n','8','--project',path.join(dir,'tsconfig.json'),'--json'],{encoding:'utf8'});
-  const row=JSON.parse(run.stdout);const rec=row.certificate.newUnit.records.find(r=>r.closedArea || r.observed?.closedArea);
-  check(!!rec,'normal entry records the closed-area assessment when the writer cannot restate the file read');
+  const pageRead={op:'get',path:'global:document.title'};
+  check(!assess([],[pageRead])?.allowed && assessRequests?.({load:[],call:[pageRead],page:true})?.allowed,
+    'a page read requires the emitted test runner to provide a page');
+  check(assess([],[{op:'call',path:'module:node:net.connect'}])?.reason==='service',
+    'an observed service connection stays open');
+  check(assessRequests?.({load:[],call:[{op:'call',path:'module:local-adapter.convert'}],real:['local-adapter']})?.allowed,
+    'a dependency loaded through the real instrumented graph can compute');
+  const file=path.join(dir,'entry.mjs');
+  fs.writeFileSync(path.join(dir,'package.json'), JSON.stringify({private:true,type:'module',scripts:{test:'node --test'}}));
+  fs.writeFileSync(path.join(dir,'tsconfig.json'),JSON.stringify({compilerOptions:{target:'ES2022',module:'ESNext',allowJs:true,checkJs:true,strict:true}}));
+  function collect(source, off=false) {
+    fs.writeFileSync(file,source);
+    const env={...process.env};
+    if(off) env.LEAN_BREAK=[env.LEAN_BREAK,'load-observed'].filter(Boolean).join(',');
+    const run=spawnSync(process.execPath,[path.join(root,'check.mjs'),'--candidate',file,'--unit','probe','--n','6','--project',path.join(dir,'tsconfig.json'),'--json'],{env,encoding:'utf8'});
+    const rows=JSON.parse(run.stdout).certificate.newUnit.records;
+    return rows.find(r=>r.kind==='new:proposed-test') ?? rows.find(r=>r.phase==='test');
+  }
+  const source='import {readFileSync,writeFileSync} from "node:fs";\n/** @param {number} n */\nexport function probe(n){\n if(n===0){writeFileSync("./scratch","x");}\n return n+Number(readFileSync("./sample","utf8"));\n}\n';
+  const rec=collect(source), off=collect(source,true);
+  check(rec?.observed?.closedArea?.eligible>0 && rec.observed.members.asserted===0 && !rec.observed.packages,
+    'the named function receives admitted inputs with observed checkout reads');
+  check(rec?.observed?.inputIndices?.length===rec?.observed?.inputs && rec.observed.closedArea.eligible<rec.observed.closedArea.drawn &&
+    !rec.text.includes('() => [0],') && off?.kind==='new:coverage', 'unsafe draws are omitted and the old refusal returns with the switch off');
+  const pid=collect('const stamp=process.pid;\n/** @param {number} n */\nexport function probe(n){\n return stamp+n;\n}\n');
+  check(pid?.kind==='new:coverage' && pid.closedArea?.decisions?.['unstable-source']>0,'a process-specific result remains open');
 } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 console.log('closed-observation: '+failed+' failed');process.exitCode=failed?1:0;

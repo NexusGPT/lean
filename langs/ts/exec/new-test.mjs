@@ -10,6 +10,8 @@ import { isBuiltin } from 'node:module';
 import { importsTarget } from './repo-map.mjs'; // (lane r3-hash-imports) a package.json imports specifier, as Node resolves it
 import path from 'node:path';
 import { broken } from '../break.mjs';
+import {assessRequests, frozenData} from './closed-observation.mjs';
+import {projectRootOf} from './fakes/fs.mjs';
 import { HOST_GLOBAL_SPECS } from './load-builtins.mjs'; // (m-merge-lean, design/load-builtin-answers.md)
 import { kidsOf } from '../patch.mjs'; // (m-hard-ask) an element's children read one way (tests/children-shapes.mjs)
 import { isComponent, RENDERED, renderEntryOf } from '../components.mjs'; import { RENDER_RUNTIMES, HOOK_MODULES, hookNamed } from './render-runtimes.mjs'; // (m-hard-ask, design/component-source.md); (lane m-reach) the render-runtime table
@@ -17,7 +19,7 @@ import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the 
 import { memberStub, HOST_ROWS, freeNameAnswered } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
 import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-globals) a platform object's member typed a primitive
 import { runTests, ofRunner, TEST_MODULES } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the loader's readers
-import { environmentOf, ownRun, namingRun, siblingRun, readsAs, aliasTarget } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration; (lane hs-runner-manifest) the repository's run of a file
+import { environmentOf, runnerHasPage, ownRun, namingRun, siblingRun, readsAs, aliasTarget } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration; (lane hs-runner-manifest) the repository's run of a file
 import { ownMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-class) a builtin's member lean linked as Node's own
 import { inputsFor, WORLD, changedTurn } from './gen.mjs';
 import { admitted, edgeInput, member } from './declared.mjs';
@@ -3575,7 +3577,7 @@ export function observedMembers(c) {
   visit(c.outcome.returned, w0, []);
   return out;
 }
-export function observedText({ unit, binding, defaultExport = false, importFrom, dialect, cases, inRender = false, lacking = null, typed = false, globals = [] }) { // `inRender` (lane p-runner-fail): each call made inside a render (hookCaller)
+export function observedText({ unit, binding, defaultExport = false, importFrom, dialect, cases, inRender = false, lacking = null, typed = false, globals = [], agreementOnly = false }) { // `inRender` (lane p-runner-fail): each call made inside a render (hookCaller)
   const d = DIALECT[dialect] ?? null;
   if (!d || !binding || broken('observed-in-runner')) return null;
   const texts = new Map(), caseAt = new Map();
@@ -3593,7 +3595,7 @@ export function observedText({ unit, binding, defaultExport = false, importFrom,
   const vias = [{ binding, defaultExport }], head = held.length ? d.head.replace(SPY[dialect].from, SPY[dialect].to) : d.head;
   // (design/observed-members.md) the members no world value shaped, asserted on the runner's first observation of each input
   const members = { asserted: 0, left: [] }, memberLines = [];
-  if (!broken('observed-members')) [...texts.keys()].forEach((key, k) => {
+  if (!agreementOnly && !broken('observed-members')) [...texts.keys()].forEach((key, k) => {
     const m = observedMembers(caseAt.get(key));
     for (const x of m.left) if (members.left.length < 40) members.left.push({ input: k, path: x.path, why: x.why });
     for (const x of m.asserted) {
@@ -3666,7 +3668,8 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   // runner on its drawn plain inputs. A function the module exports by name, called directly (a member, a script, a
   // unit reached through its callers or needing an export keep the refusal: observed/no-stated-input).
   // LEAN_BREAK=observed-in-runner: the refusal, as before
-  const observedRecord = (refusal) => {
+  const legacyObservedRecord = (refusal, independent) => {
+    const inputs = independent ?? drawn;
     if (broken('observed-in-runner') || !binding || own || through || needsExport || (!!script && !broken('new-test-script'))) return null;
     if (!broken('hooks-stated') && hookCaller(candidate, unit) && !rendersAt(placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName).file)) return null; // (lane r3-react-reader) a hook's caller called plainly throws in the runner: no observation stands without a render
     // (lane r3-observed-stable, design/observed-stable.md) a drawn call that read a clock no runner fakes (performance.now,
@@ -3675,35 +3678,78 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
     // the refusal says why. LEAN_BREAK=observed-stable: every drawn case is observed, as before
     const reads = (c) => [...(c.world?.trace ?? []), ...(c.world?.answers ?? [])];
     const unstable = (c) => reads(c).some((a) => a && typeof a.path === 'string' && surfaceOf(a, specifiers).clock);
-    const steady = broken('observed-stable') ? drawn : drawn.filter((c) => !unstable(c));
+    const steady = broken('observed-stable') ? inputs : inputs.filter((c) => !unstable(c));
     // (lane r3-no-real-kill) a test never runs an act that signals or ends a process for real: the observed form calls the
     // unit with no stub, so a drawn case that asked the world to kill a process (process.kill, a child's kill), to end
     // this one (process.exit, process.reallyExit, process.abort) would do it in the repository's runner, on a drawn number
     // (`process.kill(0)` signals the whole process group). Such a unit gets no observed test; the refusal says which act.
     // The stated form keeps its stub of the act. LEAN_BREAK=no-real-kill: observed as before
     if (!broken('no-real-kill')) {
-      const noted = broken('no-real-act') ? null : drawn.flatMap((c) => c.acts ?? [])[0]; // (lane r3-no-real-act) what the world noted, first
-      const act = (noted ? { op: noted.at === 'load' ? 'at load' : 'call', path: `${noted.path}: ${noted.act}` } : null) ?? drawn.flatMap(reads).find((a) => a && typeof a.path === 'string' && (a.op === 'call' || a.op === 'get') && PROCESS_ACT.test(a.path))
-        ?? (() => { const m = [...drawn.map((c) => JSON.stringify(c.load ?? null)), String(refusal?.reason ?? '')].map((t) => t.match(PROCESS_ACT_TEXT)).find(Boolean); return m ? { op: 'at load', path: m[0] } : null; })(); // the module's load too (its record, or the refusal naming what loading asked): the observed test imports it
+      const noted = broken('no-real-act') ? null : inputs.flatMap((c) => c.acts ?? [])[0]; // (lane r3-no-real-act) what the world noted, first
+      const act = (noted ? { op: noted.at === 'load' ? 'at load' : 'call', path: `${noted.path}: ${noted.act}` } : null) ?? inputs.flatMap(reads).find((a) => a && typeof a.path === 'string' && (a.op === 'call' || a.op === 'get') && PROCESS_ACT.test(a.path))
+        ?? (() => { const m = [...inputs.map((c) => JSON.stringify(c.load ?? null)), String(refusal?.reason ?? '')].map((t) => t.match(PROCESS_ACT_TEXT)).find(Boolean); return m ? { op: 'at load', path: m[0] } : null; })(); // the module's load too (its record, or the refusal naming what loading asked): the observed test imports it
       if (act) return { ...refusal, reason: `${refusal.reason}; no observed test: a drawn call asked the world to change the machine outside the test's own folder (start, signal or end a process, change a file, open a connection) (${act.op} ${act.path}), which a written test never does for real`, processAct: act.path };
     }
-    if (!steady.length && drawn.length) return { ...refusal, reason: `${refusal.reason}; no observation stands: each of the ${drawn.length} drawn call(s) read a clock no runner fakes, so the same version would differ from itself between two calls (or agree by luck)`, observedDropped: drawn.length };
+    if (!steady.length && inputs.length) return { ...refusal, reason: `${refusal.reason}; no observation stands: each of the ${inputs.length} drawn call(s) read a clock no runner fakes, so the same version would differ from itself between two calls (or agree by luck)`, observedDropped: inputs.length };
     // the record says it in a field, not only in words (the checker reads the field first): `clockDropped` the drawn cases
     // dropped for such a read (0: none read one); under LEAN_BREAK=observed-stable `clockRead`, whether any case read one
-    const clockNote = broken('observed-stable') ? { clockRead: drawn.some(unstable) } : { clockDropped: drawn.length - steady.length };
-    drawn = steady;
+    const clockNote = broken('observed-stable') ? { clockRead: inputs.some(unstable) } : { clockDropped: inputs.length - steady.length };
+    const cases = steady;
     const typeRefused = nodeTypeRefusal(candidate, dialect); // (lane m-hard-survivors-writer-faults, design/node-module-type.md)
     if (typeRefused) return { ...refusal, reason: `${refusal.reason}; no observed test: ${typeRefused}` };
     const at = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName);
     if (!broken('w9dn-js-import') && /^\.[cm]?js$/.test(path.extname(candidate))) at.importFrom += path.extname(candidate);
     if (/^\.[cm]?tsx?$/.test(path.extname(candidate)) && !broken('node-import-form') && wholeNames(at.file, dialect)) at.importFrom += path.extname(candidate); // (m-reach, node-import-form) as writeNewTest's
-    const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases: drawn, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: lackingOrHeld(candidate), typed: /\.[cm]?tsx?$/.test(at.file), globals: globalObjectLoads(candidate, at.file, dialect) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
+    const got = observedText({ unit, binding, defaultExport: exported === 'default', importFrom: at.importFrom, dialect, cases, agreementOnly: !!independent, inRender: hookCaller(candidate, unit) && rendersAt(at.file), lacking: independent ? null : lackingOrHeld(candidate), typed: /\.[cm]?tsx?$/.test(at.file), globals: independent ? [] : globalObjectLoads(candidate, at.file, dialect) }); // (lane p-runner-fail) a hook's caller is called inside a render; the packages the runner cannot resolve mocked
     if (!got) return null;
     if (runnerRow(dialect)?.defaultCompiler && !broken('jest-module-kind') && jestTestForm(at.file).unread) return { ...refusal, reason: `${refusal.reason}; no observed test: ${jestTestForm(at.file).why}` }; // (m-hard-ask, design/command-wrappers.md)
     const observedForm = runnerRow(dialect)?.defaultCompiler && !broken('jest-module-kind') && jestTestForm(at.file).cjs ? cjsJestText(got.text) : got.text; // (lane m-hard-survivors-writer-faults, design/jest-test-form.md)
     if (observedForm === null) return { ...refusal, reason: `${refusal.reason}; no observed test: ${jestTestForm(at.file).why}, and its text keeps an import or export statement` };
     return withAbsent(candidate, { kind: 'new:proposed-test', unit, file: path.relative(dir, at.file), runner: runner ?? 'unknown (vitest dialect)', dialect, cases: 1 /* the runner's count: one case holds every input */, closed: 0, usable: 0,
-      observed: { inputs: got.cases, drawn: drawn.length, ...clockNote, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}), ...(got.members ? { members: got.members } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(observedForm, at.file, dialect === 'jest' && tsJestAt(candidate)) }); // (lane p-runner-fail) untypedText
+      observed: { inputs: got.cases, drawn: cases.length, ...(independent ? {inputIndices:got.inputs} : {}), ...clockNote, instead: String(refusal?.reason ?? '').slice(0, 400), ...(got.packages ? { packages: got.packages } : {}), ...(got.members ? { members: got.members } : {}) }, ...noteOf(), world: { asked: 0, stubs: 0, calls: 0, surfaces: [] }, text: untypedText(observedForm, at.file, dialect === 'jest' && tsJestAt(candidate)) }); // (lane p-runner-fail) untypedText
+  };
+  const observedRecord = refusal => {
+    if (broken('load-observed') || broken('observed-in-runner') || !drawn.some(c => c.world || c.acts?.length))
+      return legacyObservedRecord(refusal);
+    const inspected = [];
+    const project = projectRootOf(candidate);
+    const proposedPath = placeOf(candidate, unit, runner, broken('new-test-source-name') ? null : sourceName).file;
+    const page = runnerHasPage(environmentOf(proposedPath, {serverRender:false}));
+    for (const c of drawn) {
+      const trace = assessRequests({...c.requestsAtLoad, project, page, call:c.world?.trace ?? [],
+        acts:c.acts, pending:c.world?.pending?.length || c.world?.timers?.pending?.length});
+      const printable = Array.isArray(c.args) && frozenData(c.args);
+      let reason = trace.reason;
+      if (!reason && (!declared || c.via || c.receiver || c.standIn || !printable ||
+          admitted(declared,c.args.map(arg => fromRendered(arg)),{nullable,exactOptional}) !== 'yes')) reason = 'no-admitted-literal';
+      if (!reason && (!Object.hasOwn(c.outcome ?? {},'returned') || !frozenData(c.outcome.returned) ||
+          c.outcome.returned?.$undefined || c.drives?.length || c.callbacks?.length)) reason = 'no-observable-return';
+      if (!reason && (!runner || !binding || own || through || needsExport || script)) reason = 'no-direct-runner-call';
+      inspected.push({c, key:printable ? JSON.stringify(c.args) : null, trace, reason});
+    }
+    // A load precedes every call. The runner cannot choose a different load.
+    // Likewise two equal input literals cannot select different world histories.
+    const failedLoad = inspected.some(r => !r.trace.allowed && r.trace.phase === 'load');
+    const unsafeInputs = new Set(inspected.filter(r => !r.trace.allowed).map(r => r.key));
+    const qualified = [], samples = [], decisions = {}, requestKinds = {load:{},call:{}};
+    let answerableInputs = 0;
+    for (const r of inspected) {
+      const decision = r.reason ?? (failedLoad ? 'other-load-refused' : unsafeInputs.has(r.key) ? 'same-input-refused' : 'eligible');
+      for (const phase of ['load','call']) for (const [kind,n] of Object.entries(r.trace.kinds[phase]))
+        requestKinds[phase][kind] = (requestKinds[phase][kind] ?? 0) + n;
+      if (r.trace.allowed && !failedLoad && !unsafeInputs.has(r.key)) answerableInputs++;
+      if (decision === 'eligible') qualified.push(r.c);
+      decisions[decision] = (decisions[decision] ?? 0) + 1;
+      if (samples.length < OBSERVED_INPUTS) samples.push({input:r.c.i,...r.trace,decision});
+    }
+    const closedArea = {drawn:drawn.length, answerableInputs, eligible:qualified.length, requestKinds, decisions, samples};
+    const old = legacyObservedRecord(refusal);
+    if (old?.observed?.members?.asserted > 0) { old.observed.closedArea = closedArea; return old; }
+    if (!qualified.length) return {...(old && !old.observed ? old : refusal), closedArea};
+    const proposal = legacyObservedRecord(refusal, qualified);
+    if (!proposal?.observed) return {...(proposal ?? refusal), closedArea};
+    proposal.observed.closedArea = closedArea;
+    return proposal;
   };
   const at = (t) => lines?.[t] ?? t;
   // (lane w9bg, design/w9bg-scripts.md) a unit of a script (a module that exports nothing, new-unit.mjs isScript): its

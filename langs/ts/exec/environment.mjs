@@ -120,6 +120,7 @@ const DOM_KINDS = new Set(['jsdom', 'happy-dom', 'browser']); // 'browser': vite
 // platform set, exec/fakes/web/index.mjs): under a browser kind the configuration states, never under node, a kind lean
 // cannot read (a custom environment that names no browser base) or no configuration. LEAN_BREAK=w9co2-platform-by-kind:
 // every environment holds them, as lane w9co had it
+export const runnerHasPage = reading => !!reading && DOM_KINDS.has(reading.kind);
 export const hostObjects = (reading) => broken('w9co2-platform-by-kind') || (!!reading && !broken('w9cy-environment-kind') && DOM_KINDS.has(reading.kind));
 
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };

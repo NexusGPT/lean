@@ -29,3 +29,5 @@ gets a row here, naming the design note that argues for it.
 Written example selection uses `EXTRA_EXAMPLES` and `EXAMPLE_SHARE` from `exec/written-examples.mjs` for the maximum additions per unit and the fraction of its remaining mutation budget.
 
 The reach statement record uses TARGET_LIMIT (256 per unit, both sides together) in exec/target-facts.mjs. The count and reason for omitted locations are retained.
+
+Closed-area observation classifies at most `REQUEST_LIMIT` recorded operations per phase and draw. A longer trace is refused in full. Decision samples reuse the observed test’s `OBSERVED_INPUTS` bound.

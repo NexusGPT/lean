@@ -1,0 +1,7 @@
+# Independent observations of a call the writer cannot restate
+
+At the writer’s final refusal, a direct exported call may have an admitted literal input and a concrete return even though the writer cannot print a double for its dependencies. With `load-observed` on, inspect that input’s load and call operations. Bound the trace before accepting it. A checkout read has to resolve inside the checkout. An opaque dependency, an unclassified operation, an unresolved task or an unstable source supplies no new input. A refused load applies to the whole set; a refused run with the same literal prevents selecting a more favourable draw of it. Earlier stated tests and member assertions retain their own evidence.
+
+Write the existing observed test with the real imports, without a double or a pinned member. The row records input indices, request counts by phase and kind, and bounded decision samples in `observed.closedArea`. A refusal carries the same assessment in `closedArea`. Eligibility is a request to the checker, never a verdict. The checker observes the return in two isolated runner processes, then requires the planted statement to run in the call chain and fail the frozen assertion. It cannot certify a separate public reader after a void return. An independently observed call that returns the public state can qualify.
+
+`LEAN_BREAK=load-observed` selects the previous writer. The two switches on this branch are independent.

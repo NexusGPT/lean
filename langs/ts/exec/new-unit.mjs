@@ -2089,7 +2089,7 @@ function callHits(env) { env.answerDrive = undefined; env.dynamicCalls = 0; retu
 // (lane m-speed, design/load-binding-readers.md) the case's run record above is not enumerable (no record holds it), so a
 // copy of the case (`{ ...c, standIn: true }`, a searched case's own record) dropped it, and new-test.mjs neverRan had no
 // record to answer an entry with: each copy takes it from the case it copies. LEAN_BREAK=case-run-record: dropped, as before
-export const RUN_RECORD = ['reachedIn', 'ranFunctions', 'dynamicImports', 'unreadBindings', 'heldAtLoad', 'exportersAtLoad'];
+export const RUN_RECORD = ['reachedIn', 'ranFunctions', 'dynamicImports', 'unreadBindings', 'heldAtLoad', 'exportersAtLoad', 'requestsAtLoad'];
 export function withRunRecord(to, from) {
   if (!to || !from || to === from || broken('case-run-record') || broken('reach-steps-once')) return to;
   for (const k of RUN_RECORD) if (from[k] !== undefined && !Object.hasOwn(to, k)) Object.defineProperty(to, k, { value: from[k], enumerable: false });
@@ -2097,6 +2097,11 @@ export function withRunRecord(to, from) {
 }
 function withDriveReach(env, newProbes, c) {
   const h = env.siteState?.hits;
+  if (!broken('load-observed') && env.lastLoad) {
+    const {loadTrace, real, fakes, kinds} = env.lastLoad;
+    const load = {load:loadTrace, real, opaque:fakes?.some(name => kinds?.get(name) !== 'builtin' && !isBuiltin(name))};
+    Object.defineProperty(c, 'requestsAtLoad', {value:load});
+  }
   // (lane m-tail-proof, design/run-held-standins.md) the specifiers this input's load answered with lean's handle (the
   // loader's fakes: every module of the unit's graph that imported one), for the test's stand-ins
   if (!broken('value-kind-form') && typeof env.lastLoad?.exporters === 'function' && !Object.hasOwn(c, 'exportersAtLoad')) Object.defineProperty(c, 'exportersAtLoad', { value: env.lastLoad.exporters, enumerable: false }); // (lane m-tail-proof, design/value-kind-form.md) where each class the load's modules export comes from

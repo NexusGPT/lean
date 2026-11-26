@@ -1213,6 +1213,7 @@ export const MECHANISMS = {
   'written-kills': 'exec/new-test.mjs: the written text is not run against the planted changes; the record keeps lean\'s count alone (lane m-hard-survivors-written-kills; test written-confirm)',
   'callable-route': 'omit a public call verified at the original and planted statements',
   'written-argument-state': 'omit assertions on observed argument and public binding changes after a void call',
+  'load-observed': 'omit closed-area observation screening',
   'search-rejections': 'omit the two example searches rejection counts',
   'written-separating-examples': 'leave the original examples on surviving planted changes',
   'state-after-write': 'omit observations through a public reader after the command under test',
