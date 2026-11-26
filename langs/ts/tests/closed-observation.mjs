@@ -66,6 +66,12 @@ try {
   check(rec?.observed?.closedArea?.samples?.some(s=>s.trace?.call?.length && Array.isArray(s.trace?.load)) &&
     Number.isInteger(rec?.observed?.closedArea?.firstRefusal?.input) && rec.observed.closedArea.firstRefusal.path,
     'the emitted row pairs the request with its input and retains the first refusal');
+  const throwing=source.replace('return n+readFileSync("./sample","utf8").length;',
+    'readFileSync("./sample","utf8"); throw new Error("model draw stopped");');
+  const modeled=collect(throwing);
+  check(modeled?.kind==='new:proposed-test' && modeled.observed?.closedArea?.eligible>0 &&
+    modeled.text.includes('no observation') && !collect(throwing,true)?.observed,
+    'model throws on every draw still permit an independent runner observation on admitted safe calls');
   const changing='const stamp=process.pid;\n/** @param {number} n */\nexport function probe(n){\n return stamp+n;\n}\n';
   const legacy=collect(changing,false,true), prior=collect(changing,true);
   const current=legacy.find(r=>r.kind==='new:proposed-test');
