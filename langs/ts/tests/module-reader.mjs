@@ -30,7 +30,10 @@ const run = (name, unit, src, extraBreak = null) => {
 };
 const said = (x) => `killed ${x.mu?.killed} of ${x.mu?.planted}, check ${x.t?.check?.passed}/${x.t?.check?.selected}, throughReader ${JSON.stringify(x.tr)}, ${x.ms} ms`;
 const SETTER = 'let availability = "unknown";\nexport function getAvailability(): string { return availability; }\nexport function publish(next: string): void {\n  if (availability === next) return;\n  availability = next;\n}\n';
-{ const a = run('setter', 'publish', SETTER), b = run('setter-off', 'publish', SETTER, OFF);
+// (candidate 52) with module-reader off, the state read after a write (LEAN_BREAK=state-after-write) reaches the same
+// state through the same public reader and kills the same plants: the off control breaks both, so that the difference
+// this check shows is this mechanism's own
+{ const a = run('setter', 'publish', SETTER), b = run('setter-off', 'publish', SETTER, OFF + ',state-after-write');
   check(!!a.t && a.tr?.reader === 'getAvailability' && a.tr.cases > 0 && a.mu?.killed > (b.mu?.killed ?? 0) && a.t.check?.passed === a.t.check?.selected && !a.t.check?.world && /vi\.resetModules\(\);\n\s*const m = await import\(/.test(a.t.text) && /through getAvailability/.test(a.tr.claim ?? ''), `1. through the reader: ${said(a)} | off: ${said(b)}`); }
 const NOREADER = 'let count = 0;\nexport function bump(n: number): void {\n  count += n;\n}\nexport function countOf(scale: number): number { return count * scale; }\n';
 { const a = run('noreader', 'bump', NOREADER), b = run('noreader-off', 'bump', NOREADER, OFF); check(!!a.t && !!b.t && a.t.text === b.t.text && a.tr === null, `2. no reader: as before, byte for byte (${said(a)} | off: ${said(b)})`); }
