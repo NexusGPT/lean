@@ -3454,7 +3454,9 @@ export async function writeNewTest(args) {
   const selected = await chooseWrittenRoute(args);
   if (!selected?.exampleSearch && !selected?.loadObservation) return selected;
   const {exampleSearch, loadObservation, ...proposal} = selected;
-  if (exampleSearch) args.note?.({kind:'new:example-search', unit:args.unit, ...exampleSearch});
+  // (the lead, 26 Nov) the counts of the written-example search depend on the time the search got (it stops on a
+  // budget): run statistics, kept under `timing` so that two runs of one tree give equal records
+  if (exampleSearch) { const {written, ...stable} = exampleSearch; args.note?.({kind:'new:example-search', unit:args.unit, ...stable, ...(written ? {timing:{written}} : {})}); }
   if (loadObservation) args.note?.({kind:'new:load-observation', unit:args.unit, closedArea:loadObservation});
   return proposal;
 }

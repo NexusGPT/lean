@@ -31,7 +31,7 @@ try {
     const exampleSearch=records.find(r=>r.kind==='new:example-search');
     check(!!exampleSearch && !baseline.some(r=>r.kind==='new:example-search'), name+' exposes the enabled sibling diagnostic only');
     check(JSON.stringify(row)===JSON.stringify(control), name+' preserves the entire proposal and score');
-    const early=exampleSearch?.survivor, later=exampleSearch?.written;
+    const early=exampleSearch?.survivor, later=exampleSearch?.timing?.written;   // (the lead, 26 Nov) time-dependent counts sit under `timing`
     check(!!early && Object.values(early.outcomes).reduce((a,b)=>a+b,0) === row.mutants.searched.tried, name+' accounts for each survivor move once');
     check(!!later && Object.values(later.outcomes).every(x=>Number.isSafeInteger(x) && x>0), name+' has finite counts for written proposals');
     if (name==='no move') check(early?.skips?.['no-move']>0 && later?.outcomes?.['same-observation']>0, 'a singleton has no move and the written observations agree');

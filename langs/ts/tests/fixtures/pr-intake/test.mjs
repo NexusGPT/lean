@@ -66,7 +66,9 @@ export function testIntake() {
     // (be61f999c4, design/removed-references.md) a removed unit no comparison holds carries what names it on either side:
     // here nothing does (no file of either side holds the word, no first place, no other file)
     assert.deepEqual([goneRefs?.word, goneRefs?.counts, goneRefs?.first, goneRefs?.otherFiles], ['gone', { base: 0, head: 0 }, { base: null, head: null }, { base: [], head: [] }], `the removed unit's references: ${JSON.stringify(goneRefs).slice(0, 300)}`);
-    assert.deepEqual(goneRow, { file: 'gone.ts', unit: 'gone', lines: [1, 1], coverage: 'removed', decision: 'removed', verdict: null, reason: 'present at the parent, absent at the head', advice: [] });
+    // (the lead, 26 Nov) since the static route record is on every row (09e83c7cd9), the removed unit carries the route it had at the parent
+    assert.deepEqual(goneRow, { file: 'gone.ts', unit: 'gone', lines: [1, 1], coverage: 'removed', decision: 'removed', verdict: null, reason: 'present at the parent, absent at the head', advice: [],
+      records: [{ kind: 'unit:route', side: 'parent', shape: 'top-level-export', access: 'public', binding: 'gone' }] });
     assert.equal(fs.readFileSync(audit, 'utf8'), '', 'no lane process, sandbox, or secret read');
     assert.ok(!preview.stdout.includes('## Verdicts') && preview.stdout.includes('| coverage | decision | reason |'));
     console.log('Preview: 8 matching rows; 3 skipped:preview; 0 lane processes; 0 sandbox executions; 0 secret reads');
