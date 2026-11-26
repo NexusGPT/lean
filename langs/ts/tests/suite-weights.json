@@ -5,6 +5,11 @@
  "weight": "mean busy cores",
  "keys": {
   "runtime/separating-examples": 1,
+  "runtime/state-after-write": 1,
+  "runtime/load-time-world": 1,
+  "runtime/load-world-retry": 1,
+  "runtime/callable-route": 1,
+  "runtime/installed-load-inputs": 1,
   "runtime/written-score": 1,
   "runtime/timeout-detail": 1,
   "runtime/replay-world-choices": 1,
@@ -443,6 +448,11 @@
  },
  "keys_p90": {
   "runtime/separating-examples": 1,
+  "runtime/state-after-write": 1,
+  "runtime/load-time-world": 1,
+  "runtime/load-world-retry": 1,
+  "runtime/callable-route": 1,
+  "runtime/installed-load-inputs": 1,
   "conformance/model numbers,clock_read": 1.86,
   "runtime/self-pair numbers,clock_read": 2.67,
   "shared/filter_then_sum": 0.96,

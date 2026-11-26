@@ -15,6 +15,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom, fileClassFieldsDefine } from '../common.mjs';
 import { realOfSide, sandbox, pickUnit, unitFunctionOf, observe as observeRun, injectedCut, clockCutsRecord, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf, askedAtLoad, runnerProfile } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
+import { loadSites, readLoadWorld, requestedBindings } from './load-time-world.mjs';
+import { publicCall, observedCall } from './public-call.mjs';
 import { Environment, BudgetError, render, ownLook, programBuilt, escapeEntry, BEHAVIOURAL, enterWorld, worldDeadline, quietCoreReads, quietCoreKinds, resetQuietCoreReads, quietCoreUsed, provisionalReads } from './fake.mjs';
 import { platformAnswered, platformMember } from './fakes/web/platform.mjs';
 import { memberStub, isWorldGlobal, trapAnswered, freeNameAnswered, globalKind, lackingKind, lackingAnswered, installedAt, moduleKind, quietModule, LOADER_NAMES, BUILTIN_MODELLED, wrapperPrelude, noteWorld, worldRows, mergeWorldRows, registerSandbox, pathKind, assetModule, ignoredOutput, generatedOutput, installedPath, realmMember } from './world.mjs'; // (lane w9cs) one model of a value from the outside world (design/w9cs-world-model.md)
@@ -575,9 +577,9 @@ function prTestsRecord(outcomes, root) {
   const files = [...by.values()].filter((e) => !e.file.startsWith('../'));
   return files.length ? { kind: 'new:pr-tests', files, claim: 'the PR\'s test files lean ran for the unit: per file, its tests that name the unit, those whose run completed a statement of the unit, those that passed under lean\'s runner model' } : null;
 }
-function newUnitProbes(abs, unit) {
+function newUnitProbes(abs, unit, text = null) {
   if (broken('new-reach')) return null;
-  const src = fs.readFileSync(abs, 'utf8');
+  const src = text ?? fs.readFileSync(abs, 'utf8');
   const sf = ts.createSourceFile(abs, src, ts.ScriptTarget.Latest, true, abs.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const u = topLevelFunctions(sf).get(unit); const node = u && (u.node ?? u.fn);
   if (!node) return null;
@@ -820,7 +822,9 @@ function compileText(abs, src, options, lookup = null) {
   const probed = !plainEmit && !!newProbes && (newProbes.abs === abs || !!newProbes.aliases?.has(abs));
   let stateName = probed ? newProbes.stateName : '__lean_site'; while (!probed && src.includes(stateName)) stateName += '_';
   // (lane m-speed, design/compiled-graph.md) the parent's compile of this file, when every input of the compile is the child's own
-  const graphKey = !probed ? compileKey(abs, src, marked, stateName) : null;
+  const witnessLoad = realGraph() && !broken('load-time-world') && !plainEmit && !commonjs;
+  const loadPlan = witnessLoad ? loadSites(sf, src, FREE_PASSES) : null;
+  const graphKey = !probed && !loadPlan ? compileKey(abs, src, marked, stateName) : null;
   const stored = graphKey && lookup ? lookup(graphKey, abs) : null;
   if (stored) return stored;
   const tKey = graphKey && lookup && !broken('test-graph') ? testKey(graphKey, options) : null; // (lane m-merge-lean) the pair runs share the tests' graph
@@ -829,7 +833,7 @@ function compileText(abs, src, options, lookup = null) {
   const names = [...new Set([...topLevelFunctions(sf).values()].map(u => u.className ?? u.name))].filter((name) => /^[A-Za-z_$][\w$]*$/.test(name)); // the module's own bindings: a callback or a literal member (`describe()#1`, `ops.add`) is reached through its holder, never by name
   const sites = [];
   const cb = plainEmit ? null : callbackCapture(sf, src); // (lane p-reach-load) the callback units' instances, captured as they are made
-  const before = [...(cb ? [cb.marks] : []), ...(marked ? [statementMarks(ts, abs, sites, stateName, probed && callbackResultsOn())] : []), ...(probed ? [branchMarks(newProbes.entry.table, newProbes.abs, newProbes.stateName, newProbes.entry.reach), ...(newProbes.entry.meets?.length && !broken('hs-member-search-meet-marks') ? [meetMarks(newProbes.entry.meets, newProbes.abs, newProbes.stateName)] : [])] : [])]; // the unit's marks in lane B's order (run.mjs compileWithSites): the statements, its branches, then (lane hs-member-search) its meet sites, so its draws and the search record the pairs its gates did not meet (searchMeets); LEAN_BREAK=hs-member-search-meet-marks: no meet ever recorded on the writer's path, as before
+  const before = [...(loadPlan ? [loadPlan.marks] : []), ...(cb ? [cb.marks] : []), ...(marked ? [statementMarks(ts, abs, sites, stateName, probed && callbackResultsOn())] : []), ...(probed ? [branchMarks(newProbes.entry.table, newProbes.abs, newProbes.stateName, newProbes.entry.reach), ...(newProbes.entry.meets?.length && !broken('hs-member-search-meet-marks') ? [meetMarks(newProbes.entry.meets, newProbes.abs, newProbes.stateName)] : [])] : [])]; // the unit's marks in lane B's order (run.mjs compileWithSites): the statements, its branches, then (lane hs-member-search) its meet sites, so its draws and the search record the pairs its gates did not meet (searchMeets); LEAN_BREAK=hs-member-search-meet-marks: no meet ever recorded on the writer's path, as before
   const ranKeys = []; if (marked && !broken('hs-newunit-world3-ran-functions')) before.push(ranMarks(ranKeys, stateName, path.resolve(abs))); // (lane hs-newunit-world3 rule 7) the functions the run enters, marked last (on the original nodes)
   const fieldsDefine = broken('js-class-fields') ? undefined : fileClassFieldsDefine(abs); // (lane m-tail-proof, design/js-class-fields.md) the file's own class-field mode, as lane B's loader reads it (run.mjs compileWithSites)
   const emit = (module, fileName = abs) => { sites.length = 0; ranKeys.length = 0; return ts.transpileModule(src, { compilerOptions: { ...compile, module, ...(fieldsDefine === undefined ? {} : { useDefineForClassFields: fieldsDefine }) }, fileName, ...(before.length ? { transformers: { before } } : {}) }).outputText; };
@@ -854,6 +858,7 @@ function compileText(abs, src, options, lookup = null) {
   // global when the module evaluates, as lane B's wrapper hands it in as a parameter: a mark is a write of a local's
   // member, not a write through the context's global object (a loop of 1e8 turns: 0.6 s, against 11.6 s that way)
   if (marked) js = `const ${stateName} = globalThis.${stateName};\n${js}`;
+  if (loadPlan?.locals.length) js = 'let ' + loadPlan.locals.join(', ') + ';\n' + js;
   if (cb) js = `const ${cb.name} = globalThis.${cb.name}[${JSON.stringify(path.resolve(abs))}];\n${js}`; // (lane p-reach-load) this module's own registry (callbackCapture)
   let unitSlot = '__lean_units'; while (src.includes(unitSlot)) unitSlot += '_';
   // a module whose top level awaits (a script that asks a server, then polls it): the harness reads its units while
@@ -866,7 +871,7 @@ function compileText(abs, src, options, lookup = null) {
   let awaitFlag = null;
   if (firstAwait) { awaitFlag = `${unitSlot}_awaited`; js = `${js.slice(0, firstAwait)}${awaitFlag} = true; ${js.slice(firstAwait)}\nvar ${awaitFlag};\nexport function ${awaitFlag}_at() { return ${awaitFlag} === true; }\n`; }
   if (broken('await-units')) js += `\nexport const ${unitSlot} = {${names.map(name => `${JSON.stringify(name)}: typeof ${name} === 'undefined' ? undefined : ${name}`).join(',')}};\n`;
-  else js += `\nexport function ${unitSlot}() { const u = {}; ${names.map(name => `Object.defineProperty(u, ${JSON.stringify(name)}, { enumerable: true, configurable: true, get: () => { try { return typeof ${name} === 'undefined' ? undefined : ${name}; } catch (e) { return undefined; } } });`).join(' ')} return u; }\n`;
+  else js += `\nexport function ${unitSlot}() { ${loadPlan ? 'if (arguments[0] === "load-world") return [' + loadPlan.sites.map(s => s.operation === 'named-import' ? '[]' : '[' + [s.binding, ...s.slots].join(',') + ']').join(',') + '];' : ''} const u = {}; ${names.map(name => `Object.defineProperty(u, ${JSON.stringify(name)}, { enumerable: true, configurable: true, get: () => { try { return typeof ${name} === 'undefined' ? undefined : ${name}; } catch (e) { return undefined; } } });`).join(' ')} return u; }\n`;
   // decorators are observed but cannot replace the code being checked
   js = js.replace(/var __decorate = \(this && this\.__decorate\) \|\| function \(decorators, target, key, desc\) \{[\s\S]*?\n\};/,
     'var __decorate = function (decorators, target, key, desc) { var c = arguments.length, r = c < 3 ? target : desc === null ? Object.getOwnPropertyDescriptor(target, key) : desc; for (var i = decorators.length - 1; i >= 0; i--) { var d = decorators[i]; if (d) { if (d.__isFake === true && typeof __lean_decorated === "function") __lean_decorated(d.__fakePath); try { c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key); } catch (e) { if (!(e && e.__isFake)) throw e; } } } return r; };');
@@ -875,7 +880,7 @@ function compileText(abs, src, options, lookup = null) {
   const classSlot = `${unitSlot}_classes`, operands = broken('guard-instances') ? [] : classOperands(src);
   if (operands.length) js += commonjs ? `\nexports.${classSlot} = function () { const o = {}; ${operands.map((n) => `try { o[${JSON.stringify(n)}] = ${n}; } catch (e) {}`).join(' ')} return o; };\n`
     : `\nexport function ${classSlot}() { const o = {}; ${operands.map((n) => `try { o[${JSON.stringify(n)}] = ${n}; } catch (e) {}`).join(' ')} return o; }\n`;
-  const compiled = { js, unitSlot, awaitFlag, commonjs, wrapper: !!wrapper, ...(operands.length ? { classSlot } : {}), ...(cb ? { callbacks: { name: cb.name, units: cb.units } } : {}), sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName, ranKeys } } : {}) };
+  const compiled = { js, unitSlot, ...(loadPlan && !broken('await-units') ? { loadSites: loadPlan.sites } : {}), awaitFlag, commonjs, wrapper: !!wrapper, ...(operands.length ? { classSlot } : {}), ...(cb ? { callbacks: { name: cb.name, units: cb.units } } : {}), sf: ts.createSourceFile(abs, js, ts.ScriptTarget.Latest, true), ...(marked ? { marks: { src, sites, stateName, ranKeys } } : {}) };
   Object.defineProperty(compiled, 'graph', { value: { key: graphKey, facade, sf }, enumerable: false }); // (lane m-speed) the parent's walk reads the key, the format and the parse
   if (tKey && !facade && testFresh.length < TEST_GRAPH) testFresh.push([tKey, graphEntry(compiled)]); // (lane m-merge-lean) handed back to the parent
   return compiled;
@@ -982,6 +987,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
   if (!broken('hs-newunit-world4-decorators')) { const decorated = (env.decorated ??= new Set()); Object.defineProperty(ctxGlobal, '__lean_decorated', { value: (p) => { if (typeof p === 'string') decorated.add(p); }, enumerable: false, configurable: true, writable: true }); } // (lane hs-newunit-world4) the fakes lean's __decorate applied (loadReads)
   if (extra.globals) { const g = vm.runInContext('globalThis', host.ctx); for (const [k, v] of Object.entries(extra.globals)) g[k] = v; }
   extra.onContext?.(vm.runInContext('globalThis', host.ctx)); // (lane w9al) a proposed test's stubs set the unit's globals (new-tests.mjs makeMocks)
+  const installedEdges = new WeakMap();
   const cache = new Map(), fakeNames = new Set(), edges = [], absentExports = new Map(); // absentExports: absentExport
   const syntheticBindings = new Map();
   const links = new Map(); // (lane w9cq) each package lean linked: the names its importers bind from it (a module stub exports them)
@@ -1015,6 +1021,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     let own = []; try { own = value && (typeof value === 'object' || typeof value === 'function') ? Object.keys(value).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k)) : []; } catch { own = []; }
     const keys = [...new Set(['default', ...names, ...own])];
     const syn = new vm.SyntheticModule(keys, function () { for (const key of keys) this.setExport(key, key === 'default' ? def : value?.[key]); }, { context: host.ctx, identifier: specifier });
+    if (env.installedState?.trackLoadWorld) syn.leanInstallEntry = env.installedState.lastEntry;
     syn.leanValue = value; // what a require of it answers (modelledModule)
     return syn;
   }
@@ -1199,6 +1206,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
         return dep;
       },
     });
+    mod.leanLoadSites = compiled.loadSites;
     mod.leanCallbacks = callbacks; Object.defineProperty(mod, 'leanSource', { get: () => compiled.sf, configurable: true, enumerable: true }); mod.leanUnitSlot = compiled.unitSlot; mod.leanAwaitFlag = compiled.awaitFlag; mod.leanCommonJs = compiled.commonjs; if (!absent) keepCodeCache(compiled, mod);
     mod.leanJs = leanJs; // (m-hard-ask) the module's text, as Function.prototype.toString reads its functions (caseRecord)
     cache.set(abs, mod); return mod;
@@ -1268,7 +1276,13 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     { const set = links.get(specifier) ?? new Set(); links.set(specifier, set); for (const n of whole ? names : names.slice(0, bound)) if (/^[A-Za-z_$][\w$]*$/.test(n) && n !== 'default') set.add(n); }
     if (dynamic?.open) names.push(...memberNames(referencing.leanSource));
     if (resolved.external && !resolved.kind && builtinItself(specifier)) return itself(specifier, names);
-    if (!resolved.kind) { const runtime = compilerOnly(specifier, referencing.leanSource?.text ?? null); const real = installedReal(specifier, names, referencing.identifier, runtime) ?? installedEsmEntry(specifier, referencing.identifier, runtime); if (real) return real; } // (m-hard-ask, design/component-source.md) runtime: the compiler's runtime, real in every attempt // (design/new-unit-installed.md)
+    if (!resolved.kind) { const runtime = compilerOnly(specifier, referencing.leanSource?.text ?? null); const real = installedReal(specifier, names, referencing.identifier, runtime) ?? installedEsmEntry(specifier, referencing.identifier, runtime); if (real) {
+      if (referencing.leanLoadSites && real instanceof vm.SyntheticModule) {
+        if (!installedEdges.has(referencing)) installedEdges.set(referencing, new Map());
+        installedEdges.get(referencing).set(specifier, real);
+      }
+      return real;
+    } } // (m-hard-ask, design/component-source.md) runtime: the compiler's runtime, real in every attempt // (design/new-unit-installed.md)
     return fake(specifier, names, resolved.kind ?? null);
   }
   // (lane hs-builtin-class, design/hs-builtin-class.md) a builtin of Node whose members touch no world (fakes/pure.mjs) is
@@ -1380,6 +1394,11 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
     let exporters = null; Object.defineProperty(out, 'exporters', { value: () => (exporters ??= exportersOf(cache)), enumerable: false }); // (lane m-tail-proof, design/value-kind-form.md)
     // (lane w9do) the load's requests read once, by whoever asks first (unitWorld, the case's record: caseRecord)
     let ask = null; Object.defineProperty(out, 'ask', { get: () => (ask ??= loadAsk(out, new Set(out.fakes))), enumerable: false });
+    if (realGraph() && !broken('load-time-world') && !body && !env.machineActs?.length &&
+        !out.fakes.length && !env.installedState?.outsideInstall && !env.worldOpCount && !env.envReads?.size &&
+        !env.pending.length && !loadTrace.length && !quietCoreUsed().length && !identityReads().length) {
+      out.loadWorld = target => readLoadWorld(cache.get(path.resolve(target)), installedEdges.get(cache.get(path.resolve(target))));
+    }
     env.lastLoad = out;
     return out;
     }
@@ -1648,6 +1667,7 @@ async function runNewInner(opts) {
   const madeInputs = new Set(), instancesSeen = new Map(), drawnRendered = new Set(); let madeReturned = 0, twinInputs = 0; // (design/guard-targets.md) the inputs made from the unit's guards, and those that returned
   const shapes = new Map(), fakes = new Set(), faultExamples = [];
   const throwsSeen = []; // (lane m-hard-ask-first-throw) each draw's throw, read for new:draws firstThrow
+  let loadWorld, freshLoads = 0;
   const book = recordBook();
   if (envDrawn) book.add({ kind: 'new:env-drawn', ...envDrawn, claim: drawnWords({ draws: new Map(Object.entries(envDrawn.draws)), sources: new Map(Object.entries(envDrawn.sources)) }) }); // (lane m-envload)
   resetIdentityReads(); // (m-hard-ask) the runtime's identity this unit's run reads (fakes/process.mjs)
@@ -1666,6 +1686,18 @@ async function runNewInner(opts) {
   // reads it beside the cases and names the statements no input completes (design/w9ct-behaviour-records.md)
   const record = beginRecord({ unit, file: abs, side: 'candidate', leanHead: opts.recordHead ?? 'unknown', seed, tag: 'C', statements: newProbes ? newProbes.entry.reach.filter((r) => newProbes.statements.includes(`C:s${r.id}`)) : [], branches: newProbes?.entry.table ?? [] });
   const stop = (extra) => { addStop(record, 'draw', extra.reason); return { ...base, verdict: 'ASK', loaded: true, faults, bound, ...extra, records: [...book.list(), coverage('draw', extra.reason)], declaration: declarationRecord(decl, reach, nullable, edges), ...(record ? { behaviour: record.summary ?? null } : {}) }; };
+  const callPlan = !broken('callable-route') && (unit.includes('.') || unit.includes('#')) ? publicCall(reading,unit,FREE_PASSES) : null;
+  let route;
+  const proveRoute = async (virtual, check) => {
+    const old = newProbes;
+    try {
+      newProbes = newUnitProbes(virtual, unit, sourceText(virtual));
+      if (!newProbes) return null;
+      setProbes(new Map([[virtual, newProbes.entry]]));
+      const fresh = new Map();
+      return await check(newProbes, (file, env, extra) => loadCandidate(file, env, options, ms, fresh, {...extra, noDraw:true}));
+    } finally { newProbes = old; setProbes(old ? new Map([[old.abs,old.entry]]) : null); }
+  };
   const mutableExports = broken('written-argument-state') ? [] : (reading?.sf?.statements ?? [])
     .filter((st) => ts.isVariableStatement(st) && st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
       (st.declarationList.flags & ts.NodeFlags.Let))
@@ -1681,6 +1713,17 @@ async function runNewInner(opts) {
       // and counted, never the unit's verdict; every input refused is the load's ASK, as before (lane w9ab)
       if (e instanceof LoadFailure && e.phase === 'evaluation' && !(e.original instanceof BudgetError) && !broken('await-units')) { refused.push(i); refusedReason ??= loadFailure(base, e, i, bound).reason; if (refused.length < n) continue; }
       const r = loadFailure(base, e, i, bound); return { ...r, records: [...book.list(), coverage('load', r.reason)] };
+    }
+    if (loaded.loadWorld) {
+      const observed = loaded.loadWorld(abs);
+      if (loadWorld === undefined) loadWorld = observed;
+      else if (JSON.stringify(loadWorld) !== JSON.stringify(observed)) loadWorld = [];
+      freshLoads++;
+    } else loadWorld = [];
+    if (callPlan) {
+      const current = observedCall(callPlan, loaded, env, unit);
+      if (route === undefined) route = current;
+      else if (route?.member !== current?.member || route?.binding !== current?.binding) route = null;
     }
     for (const f of loaded.fakes) fakes.add(f);
     if (loaded.kinds) lastKinds = loaded.kinds; // (lane w9cs) the kind of each faked module, for the writer's stubs
@@ -1914,7 +1957,7 @@ async function runNewInner(opts) {
       // (lane hs-writer-reach) a top-level unit no export names is searched too: its own draws are a test's cases under the
       // export the proposal adds (new-test.mjs needsExport), and its run picks it as they do (run.mjs pickUnit __lean_units)
       const searchOwn = broken('new-test-search') ? null : (exported || (exported === false && !script && !broken('hs-writer-reach-unexported'))) && !spec.isMethod ? ownSearch({ abs, spec, decl, declared, edgeSteps: plan.slice(0, edges), seed, n, ms, options, sources, nullable, exactOptional, graph: reach.graphWorld ?? [], unitSeconds: opts.unitSeconds }) : spec.isMethod && declared && drawMember ? memberSearch({ candidate, spec, decl, declared, reading, project, options, ms, sources, seed, n, nullable, exactOptional, unitSeconds: opts.unitSeconds }) : null;
-      proposed = await writeNewTest({ candidate: abs, sourceName: opts.sourceName ?? null, unit, spec: Object.defineProperty({ ...spec, exported }, 'fixtures', { value: spec.fixtures, enumerable: false }), script, decl, declared, handedParams: spec.handedParams ?? null, nullable, exactOptional, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, heldGlobals: [...heldGlobals].sort(), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, { ...extra, noDraw: true }), reading, project, drawCaller, drawMember, searchOwn }); }
+      proposed = await writeNewTest({ candidate: abs, publicCall: route, proveRoute, loadWorld: freshLoads === n && n > 1 && loadWorld?.length ? loadWorld : null, sourceName: opts.sourceName ?? null, unit, spec: Object.defineProperty({ ...spec, exported }, 'fixtures', { value: spec.fixtures, enumerable: false }), script, decl, declared, handedParams: spec.handedParams ?? null, nullable, exactOptional, cases, record, specifiers: [...fakes].filter((f) => !/^(?:module|global):/.test(f)), specifierKinds: lastKinds, heldGlobals: [...heldGlobals].sort(), statements: newProbes?.statements ?? null, lines: newProbes?.lines ?? null, seed, n, ms, options, sources, load: (file, env, extra) => loadCandidate(file, env, options, ms, sources, { ...extra, noDraw: true }), reading, project, drawCaller, drawMember, searchOwn }); }
     catch (e) { proposed = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
     // (m-hard-ask, design/real-or-fake.md) a run that read the runtime's identity: an expected value may state the runner's
     // Node release, which the checker pins per repository, so no test is written and the row names the reads
@@ -1923,6 +1966,10 @@ async function runNewInner(opts) {
     // handle, not the runner's value, so no test is written and the row names the members used
     { const seen = JSON.stringify([book.list(), worldAll]), used = [...new Set([...quietCoreUsed(), ...quietCoreReads().filter((m) => new RegExp(`(?:module:(?:node:)?|\b)${m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[.(\\[#]`).test(seen))])].sort(); // the uses the cases' requests name (they run in the runner's child)
       if (proposed?.kind === 'new:proposed-test' && used.length) proposed = { kind: 'new:coverage', phase: 'test', reason: `the run used ${used.join(', ')}, which its load read as lean's handle: a test would state that handle's answer, not the runner's value` }; }
+    if (!realGraph() && !broken('load-time-world') && (proposed?.kind === 'new:coverage' || proposed?.observed)) {
+      const bindings = requestedBindings(reading, unit, fakes, FREE_PASSES);
+      if (bindings.length) book.add({kind:'new:load-request', bindings}, 'load bindings');
+    }
     if (proposed) book.add(proposed, `${proposed.kind} proposed`);
     if (provisionalReads().length) book.add({ kind: 'new:provisional', members: provisionalReads(), claim: 'members a copy of a core object read at load, answered by a stand-in of their real kind: a written test counts only if a second value of each moves nothing and the repository\'s runner passes it' }, 'new:provisional'); // (the lead's quiet by confirmation)
     if (quietCoreReads().length) book.add({ kind: 'new:quiet', members: quietCoreKinds(), claim: 'core-object members the load read as lean\'s handle and never used: the test does not exercise them' }, 'new:quiet'); // (m-hard-ask, the lead's (iii))

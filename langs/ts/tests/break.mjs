@@ -462,6 +462,7 @@ export const MECHANISMS = {
   // lane w9dn (tests/new-unit-test.mjs: a .mjs function unit's test imports it with its extension)
   // m-reach (tests/new-unit-test.mjs node-esm, node-esm-moved, node-bare)
   'callback-result': 'leave indexed handles inside a driven callback argument unrestated',
+  'load-time-world': 'omit fresh installed initializers and their observed import identities',
   'import-value-replay': 'withhold a call depending on a linked package identity and a host reference used only for comparison',
   'component-load-context': 'a component module export test inherits the server renderer environment even though it never renders',
   'native-runtime-imports': 'exec/environment.mjs wholeNames counts erased type-only imports as runner resolution evidence',
@@ -1210,8 +1211,10 @@ export const MECHANISMS = {
   'revert-marks': 'exec/run.mjs: the candidate with a hunk put back (the hunk sequences, the cause stage\'s reversion) is emitted without the call marks the candidate has, as before (lane m-hard-survivors-parity-cost; pair revert_marks)',
   'hunk-search-key': 'exec/run.mjs, pr.mjs: no row.hunkSearch (the hunks with no witness, the sequences or their gate, the share and the fit\'s room), as before (lane m-hard-survivors-parity-cost; test hunk-search-key)',
   'written-kills': 'exec/new-test.mjs: the written text is not run against the planted changes; the record keeps lean\'s count alone (lane m-hard-survivors-written-kills; test written-confirm)',
+  'callable-route': 'omit a public call verified at the original and planted statements',
   'written-argument-state': 'omit assertions on observed argument and public binding changes after a void call',
   'written-separating-examples': 'leave the original examples on surviving planted changes',
+  'state-after-write': 'omit observations through a public reader after the command under test',
   'written-public-preparation': 'omit setup through a public operation on the state being read',
   'written-mutant-export': 'check planted changes without the export the original written test requires',
   'written-none': 'exec/new-test.mjs mutantsOf: no mutants.none on the record (why nothing was killed: no site, budget, survived), as before (lane m-hard-survivors-written-kills; test written-none)',

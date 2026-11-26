@@ -604,7 +604,7 @@ function makeMocks(state, pr = false) {
     setSystemTime: (t) => { if (!timers) { if (pr) throw new Gap('vi.setSystemTime with no fake timers the file installs'); throw new Failure('setSystemTime without fake timers'); } timers.now.t = t instanceof RealDate ? t.getTime() : Number(t); return vi; },
     useRealTimers: () => { if (clock) { clock.uninstall(); clock = null; } if (timers) { const g = global(); if (timers.saved) Object.defineProperty(g, 'Date', timers.saved); timers = null; } return vi; },
     // (lane w9bg) the module registry emptied: the next import of a module evaluates it afresh (a script's case)
-    resetModules: () => { if (!state.resetModules || broken('new-test-script')) throw new Gap('vi.resetModules'); state.resetModules(); return vi; },
+    resetModules: () => { if (!state.resetModules || broken('new-test-script')) throw new Gap('vi.resetModules'); state.resetModules(); state.resetDuringTest = true; return vi; },
   };
   // (lane hs-pr-test-mocks, design/hs-pr-test-mocks.md) the members a PR's own test reads besides those lean's tests write:
   // `vi.hoisted(cb)`, whose value the file's module mocks were made with (prMocks ran each callback once, before the
@@ -1209,6 +1209,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
   const ran = []; // (lane hs-eval-units) the block's tests, each with its outcome, in the order the runner ran them
   // (lane hs-writer-route-fallback) every selected test with its outcome, in run order: the writer's self-check drops the
   // case whose test did not pass, not the text (new-test.mjs writeNewTest)
+  let loadWorld;
   const outcomes = [];
   const cover = (file, reason, tests) => records.push({ kind: 'new:coverage', phase: 'test', file: path.basename(file), reason, ...(tests ? { tests } : {}) });
   for (const file of testFiles) {
@@ -1252,6 +1253,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       loaded = await load(file, env, { allow: new Set([file]), globals: { ...runner.api, ...dialectGlobals(file, runner), ...(observe ? { [observe.slot]: observe.api } : {}) }, modules: runner.modules, unstated: runner.unstated, ...(pm?.reads ? { beforeLink: ({ original }) => runPrFactories(pm, state, runner.modules, env, Math.max(ms * 5, 5000), original), originalMember: (spec) => state.originalMembers?.get(spec) ?? null } : {}), onContext: (g) => { state.global = g; if (mocks || pr) settableStatics(g, 'AbortSignal'); if (state.mocked?.preamble?.length) runPreamble(state.mocked.preamble, env, state, Math.max(ms * 5, 5000)); if (pm && (pm.specs.length || pm.hoisted)) installPrMocks(pm, g, runner.api.vi, state, runner.modules, env, Math.max(ms * 5, 5000)); }, onReset: (reset) => { state.resetModules = reset; } });
     }
     catch (e) { if (e instanceof Gap) { cover(file, `not modelled: ${e.gap}`); summary.notModelled++; continue; } cover(file, `the test file did not load: ${String(e?.message ?? e).slice(0, 200)}`); continue; }
+    if (testFiles.length === 1 && !pr && loaded.loadWorld && !state.mocked?.size) loadWorld = loaded.loadWorld(candidate);
     const replaced = !pr ? [] : [...new Set([...text.matchAll(new RegExp(MOCKS.source, 'g'))].map((m) => m[0].replace(/\s+/g, '')).concat(/['"]((?:vitest|jest)-mock-extended)['"]/.exec(text)?.[1] ?? []))]; // (lane hs-pr-test-mocks) the runner API the file replaced through, the mock objects' package too
     if (pm) { const missed = [...pm.targets].find(([, t]) => t.file && loaded.graph?.includes(t.file) && (!loaded.originals?.includes(t.file) || loaded.metUnmocked?.includes(t.file))); if (missed) { cover(file, `not modelled: a module mock of ${missed[0]} that an importer of the graph does not meet (the module loaded as itself)`); summary.notModelled++; continue; } }
     // (lane hs-pr-test-mocks) the trace read as the runner's process holds it: a variable of `process.env` the run wrote
@@ -1342,7 +1344,8 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     const gaps = selected.filter((x) => x.gap), worlds = selected.filter((x) => x.world), unsettled = selected.filter((x) => x.unsettled);
     if (gaps.length) cover(file, `not modelled: ${[...new Set(gaps.map((x) => x.gap))].slice(0, 3).join(', ')}`, gaps.length);
     if (worlds.length) cover(file, `the test reached the world${worlds[0].failed ? ` and failed (${worlds[0].failed})` : ''}: ${worlds[0].world}`, worlds.length);
+    if (state.resetDuringTest) loadWorld = undefined;
     if (unsettled.length) cover(file, 'the test did not settle within its bound', unsettled.length);
   }
-  return { records, summary, outcomes, ...(block ? { block: ran } : {}) };
+  return { records, summary, outcomes, ...(loadWorld?.length ? { loadWorld } : {}), ...(block ? { block: ran } : {}) };
 }

@@ -67,6 +67,7 @@ function packageGlobal(env) {
   return view;
 }
 function load(env, state, file, fresh) {
+  if (state.trackLoadWorld && !INSTALLED.test(file)) state.outsideInstall = true;
   if (state.modules.has(file)) return state.modules.get(file);
   if (!commonJs(file)) throw new Refused(`${path.basename(file)} is not CommonJS`);
   if (!texts.has(file)) texts.set(file, fs.readFileSync(file, 'utf8'));
@@ -80,18 +81,26 @@ function load(env, state, file, fresh) {
   const fn = vm.compileFunction(text.replace(/^#!.*/, ''), ['exports', 'require', 'module', '__filename', '__dirname', ...(viewed ? ['globalThis', 'global'] : [])], { parsingContext: env.ctx, filename: file, cachedData: cachedData.get(key), produceCachedData: !cachedData.has(key) });
   if (fn.cachedDataProduced && fn.cachedData) cachedData.set(key, fn.cachedData);
   const near = createRequire(file);
+  const resolve = spec => {
+    let file;
+    try { file = near.resolve(spec); return file; }
+    finally { if (state.trackLoadWorld && (!file || !INSTALLED.test(file))) state.outsideInstall = true; }
+  };
   const req = (spec) => {
-    if (typeof spec !== 'string') throw new Refused('a computed require');
+    if (typeof spec !== 'string' || RENDERING.test(spec)) {
+      if (state.trackLoadWorld) state.outsideInstall = true;
+      throw new Refused(typeof spec !== 'string' ? 'a computed require' : `it requires ${spec}: a package of the rendering protocol`);
+    }
     if (isBuiltin(spec)) {
+      if (state.trackLoadWorld) state.outsideInstall = true;
       const name = spec.startsWith('node:') ? spec.slice(5) : spec;
       if ((COMPUTING.has(name) || (realGraph() && COMPUTING_MORE.has(name))) && !broken('installed-computing-core')) return hostRequire(`node:${name}`);
       return env.module(name); // the world's: lean's model or its recording proxy
     }
-    if (RENDERING.test(spec)) throw new Refused(`it requires ${spec}: a package of the rendering protocol`);
-    let to; try { to = near.resolve(spec); } catch (e) { const err = new Error(`Cannot find module '${spec}'`); err.code = 'MODULE_NOT_FOUND'; throw err; } // an optional require the package guards with try/catch
+    let to; try { to = resolve(spec); } catch (e) { const err = new Error(`Cannot find module '${spec}'`); err.code = 'MODULE_NOT_FOUND'; throw err; } // an optional require the package guards with try/catch
     return load(env, state, to, fresh).exports;
   };
-  req.resolve = (spec) => near.resolve(spec);
+  req.resolve = resolve;
   fn.call(mod.exports, mod.exports, req, mod, file, path.dirname(file), ...(viewed ? [packageGlobal(env), packageGlobal(env)] : []));
   mod.loaded = true;
   return mod;
@@ -115,6 +124,7 @@ export function installedModule(env, spec) {
   let entry;
   try { entry = createRequire(path.join(env.packageRoot, 'package.json')).resolve(spec); } catch { return why('it does not resolve from its importer\'s package folder'); }
   if (!INSTALLED.test(entry)) return why('it resolves outside node_modules (a workspace source, which the loader reads itself)'); // a workspace package's source is the loader's own reading, never this
+  state.trackLoadWorld = realGraph() && !broken('load-time-world');
   const fresh = [], before = [state.files, state.bytes];
   // what the package asks of the world while it loads (a version read, a debug flag, a class of a core module it
   // extends) is its own start-up, the same in the repository's runner, where the package loads for real: marked `link`
@@ -127,6 +137,7 @@ export function installedModule(env, spec) {
   try {
     const mod = load(env, state, entry, fresh);
     state.loaded.push(spec);
+    if (state.trackLoadWorld) state.lastEntry = entry;
     return mod.exports;
   } catch (e) {
     if (!(e instanceof Refused) && (e?.name === 'BudgetError' || e?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT')) throw e; // lean's own bounds are the run's
