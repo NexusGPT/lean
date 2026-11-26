@@ -39,12 +39,13 @@ try {
   const file=path.join(dir,'entry.mjs');
   fs.writeFileSync(path.join(dir,'package.json'), JSON.stringify({private:true,type:'module',scripts:{test:'node --test'}}));
   fs.writeFileSync(path.join(dir,'tsconfig.json'),JSON.stringify({compilerOptions:{target:'ES2022',module:'ESNext',allowJs:true,checkJs:true,strict:true}}));
-  function collect(source, off=false) {
+  function collect(source, off=false, all=false) {
     fs.writeFileSync(file,source);
     const env={...process.env};
     if(off) env.LEAN_BREAK=[env.LEAN_BREAK,'load-observed'].filter(Boolean).join(',');
     const run=spawnSync(process.execPath,[path.join(root,'check.mjs'),'--candidate',file,'--unit','probe','--n','30','--seed','1','--project',path.join(dir,'tsconfig.json'),'--json'],{env,encoding:'utf8'});
     const rows=JSON.parse(run.stdout).certificate.newUnit.records;
+    if(all) return rows;
     return rows.find(r=>r.kind==='new:proposed-test') ?? rows.find(r=>r.phase==='test');
   }
   const source='import {readFileSync,writeFileSync} from "node:fs";\n/** @param {number} n */\nexport function probe(n){\n if(n===0){writeFileSync("./scratch","x");}\n return n+readFileSync("./sample","utf8").length;\n}\n';
@@ -53,7 +54,16 @@ try {
     'the named function receives admitted inputs with observed checkout reads');
   check(Array.isArray(rec?.observed?.inputIndices) && rec.observed.inputIndices.length===rec.observed.inputs && rec.observed.closedArea.eligible<rec.observed.closedArea.drawn &&
     !rec.text.includes('() => [0],') && off?.kind==='new:coverage', 'unsafe draws are omitted and the old refusal returns with the switch off');
-  const pid=collect('const stamp=process.pid;\n/** @param {number} n */\nexport function probe(n){\n return stamp+n;\n}\n');
-  check(pid?.kind==='new:coverage' && pid.closedArea?.decisions?.['unstable-source']>0,'a process-specific result remains open');
+  const changing='const stamp=process.pid;\n/** @param {number} n */\nexport function probe(n){\n return stamp+n;\n}\n';
+  const legacy=collect(changing,false,true), prior=collect(changing,true);
+  const current=legacy.find(r=>r.kind==='new:proposed-test');
+  const note=legacy.find(r=>r.kind==='new:load-observation');
+  check(!!current?.observed && JSON.stringify(current)===JSON.stringify(prior),
+    'the previous observed proposal stays byte-equal');
+  check(note?.unit==='probe' && note.closedArea?.decisions?.['unstable-source']>0,
+    'the process-specific request is recorded beside the legacy proposal');
+  const unsafe=collect(source.replace('return n+readFileSync','return process.pid+n+readFileSync'));
+  check(unsafe?.kind==='new:coverage' && !unsafe.closedArea?.eligible,
+    'a new observation cannot use a process-specific result');
 } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 console.log('closed-observation: '+failed+' failed');process.exitCode=failed?1:0;

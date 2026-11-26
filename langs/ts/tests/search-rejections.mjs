@@ -17,7 +17,7 @@ const run = (source, disabled = false) => {
   if (disabled) env.LEAN_BREAK = [env.LEAN_BREAK, 'search-rejections'].filter(Boolean).join(',');
   const p = spawnSync(process.execPath, [path.join(root, 'check.mjs'), '--candidate', file, '--unit', 'pick', '--n', '24', '--project', path.join(dir,'tsconfig.json'), '--json'], {env, encoding:'utf8'});
   const row = JSON.parse(p.stdout);
-  return row.certificate.newUnit.records.find(r => r.kind === 'new:proposed-test');
+  return row.certificate.newUnit.records;
 };
 let failed = 0;
 const check = (condition, message) => { if (!condition) failed++; console.log((condition ? 'ok ' : 'FAIL ') + message); };
@@ -26,10 +26,11 @@ try {
   const filter = 'export function pick(v:Record<string,unknown>|undefined) {return Array.isArray(v?.items) ? v.items.filter(x => !!x && typeof x === "object" && !Array.isArray(x)) : [];}';
   const positive = fs.readFileSync(new URL('./pairs/separating_examples/unit.ts', import.meta.url), 'utf8').replace('function items(', 'function pick(');
   for (const [name, source] of [['no move',closed],['no separating input',filter],['kept',positive]]) {
-    const row=run(source), control=run(source,true);
-    const {exampleSearch, ...original}=row;
-    check(!!exampleSearch && !('exampleSearch' in control), name + ' exposes the enabled diagnostic only');
-    check(JSON.stringify(original) === JSON.stringify(control), name + ' preserves the entire proposal and score');
+    const records=run(source), baseline=run(source,true);
+    const row=records.find(r=>r.kind==='new:proposed-test'), control=baseline.find(r=>r.kind==='new:proposed-test');
+    const exampleSearch=records.find(r=>r.kind==='new:example-search');
+    check(!!exampleSearch && !baseline.some(r=>r.kind==='new:example-search'), name+' exposes the enabled sibling diagnostic only');
+    check(JSON.stringify(row)===JSON.stringify(control), name+' preserves the entire proposal and score');
     const early=exampleSearch?.survivor, later=exampleSearch?.written;
     check(!!early && Object.values(early.outcomes).reduce((a,b)=>a+b,0) === row.mutants.searched.tried, name+' accounts for each survivor move once');
     check(!!later && Object.values(later.outcomes).every(x=>Number.isSafeInteger(x) && x>0), name+' has finite counts for written proposals');
