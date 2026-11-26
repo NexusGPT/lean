@@ -2,7 +2,7 @@
 // caller ran, its arguments were admitted or its receiver can be constructed.
 import path from 'node:path';
 import {ts, topLevelFunctions, implicitConstructorUnit, sourceText, MODULE_UNIT, TYPES_UNIT} from '../common.mjs';
-import {componentSetupMember} from '../components.mjs';
+import {componentSetupMember, RENDERED} from '../components.mjs';
 
 const NAME_LIMIT=160;
 const CALL_NODE_LIMIT=65536;
@@ -26,7 +26,10 @@ export function unitRouteIndex(sf, units, component={}) {
     const symbol=exp.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exp) : exp;
     if (symbol?.flags & ts.SymbolFlags.Value) exports.set(symbol,exp.getName());
     for (const decl of exp.declarations??[]) {
-      if (ts.isExportAssignment(decl) && ts.isIdentifier(decl.expression)) exports.set(checker.getSymbolAtLocation(decl.expression),exp.getName());
+      if (ts.isExportAssignment(decl) && ts.isIdentifier(decl.expression)) {
+        const value=checker.getSymbolAtLocation(decl.expression);
+        if (value) exports.set(value,exp.getName());
+      }
     }
   }
   // The binder identifies real CommonJS exports. Restrict a value alias to a
@@ -65,7 +68,9 @@ export function unitRouteIndex(sf, units, component={}) {
     const binding=exports.get(sym);
     const record=(shape,access,extra={})=>({shape,access,...extra});
     let route;
-    if (u.form==='callback') route=record(u.enclosingUnit?'nested-unit':'callback','unestablished',
+    if (component.rendered && key===RENDERED) route=record('component-render','component');
+    else if (component.rendered?.component===key) route=record('component-entry','component');
+    else if (u.form==='callback') route=record(u.enclosingUnit?'nested-unit':'callback','unestablished',
       u.enclosingUnit?{form:'callback',enclosing:nameOf(u.enclosingUnit)}:{});
     else if (u.literal && u.form==='export-default' && component.setupMember===u.method) route=record('component-setup','component',{member:nameOf(u.method)});
     else if (u.className) {
@@ -136,7 +141,7 @@ export function recordUnitRoutes(rows,ledger,deferred) {
           const sf=ts.createSourceFile(fileName,component?.code??sourceText(text,fileName),ts.ScriptTarget.Latest,true);
           const units=topLevelFunctions(sf);
           for (const st of sf.statements) { const ctor=implicitConstructorUnit(st); if (ctor) units.set(ctor.name,ctor); }
-          index=unitRouteIndex(sf,units,{setupMember:component && componentSetupMember(file.file)});
+          index=unitRouteIndex(sf,units,{setupMember:component && componentSetupMember(file.file),rendered:component?.rendered});
           index.set(deferred,{shape:'module-level',access:'deferred'});
         } catch { /* An unreadable surface is unknown; the original verdict stands. */ }
       }
