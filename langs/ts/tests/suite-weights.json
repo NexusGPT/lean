@@ -1,5 +1,4 @@
 {
-  "runtime/receiver-lineage": 1,
   "runtime/page-observations": 1,
   "runtime/guard-record-input": 1,
  "measured": "2026-10-29T23:21:09.763Z",
@@ -7,6 +6,7 @@
  "lean_pairs": "numbers,clock_read",
  "weight": "mean busy cores",
  "keys": {
+  "runtime/receiver-lineage": 1,
   "runtime/declared-object": 1,
   "runtime/separating-examples": 1,
   "runtime/state-after-write": 1,
