@@ -1002,6 +1002,7 @@ async function adviceLabels(add) {
     ['revert-marks', scriptRow('runtime', 'revert-marks', 'one emit path for a reversion: a hunk that changes nothing on the walked path gets no witness under either read-parity setting', [path.join(here, 'revert-marks.mjs')], lastLine)],
     ['written-kinds', scriptRow('runtime', 'written-kinds', 'planted changes where nothing was planted: a pass-through, an awaited call, a built collection', [path.join(here, 'written-kinds.mjs')], lastLine)],
     ['separating-examples', scriptRow('runtime', 'separating-examples', 'stable bounded observations', [path.join(here, 'separating-examples.mjs')], lastLine)],
+    ['page-observations', scriptRow('runtime', 'page-observations', 'restate observations of declared page stand-ins', [path.join(here, 'page-observations.mjs')], lastLine)],
     ['state-after-write', scriptRow('runtime', 'state-after-write', 'a public observer distinguishes the planted write', [path.join(here, 'state-after-write.mjs')], lastLine)],
     ['load-time-world', scriptRow('runtime', 'load-time-world', 'original load references', [path.join(here, 'load-time-world.mjs')], lastLine)],
     ['load-world-retry', scriptRow('runtime', 'load-world-retry', 'admitted load retry', [path.join(here, 'load-world-retry.mjs')], lastLine)],
