@@ -23,6 +23,15 @@ try {
   check(!assess([],[{...read,args:[path.dirname(dir)]}])?.allowed,'an outside path is refused');
   check(!assess([],[{op:'call',path:'module:unopened.execute'}])?.allowed,'an opaque installed boundary cannot stand for a service');
   check(!assess([],Array(300).fill(read).concat(request))?.allowed,'a dropped tail cannot hide the first forbidden request');
+  const series=assess([read],Array(20).fill(read).concat(request));
+  check(series?.trace?.load?.[0]?.resource==='sample' && series?.trace?.call?.[0]?.path===read.path &&
+    series.trace.call.length<21 && series.omitted.call===21-series.trace.call.length &&
+    series.firstRefused?.phase==='call' && series.firstRefused.kind==='network' &&
+    series.firstRefused.path===request.path && series.firstRefused.resource==='https://invalid.test',
+    'one draw keeps both phases and names its first denied request past the trace prefix');
+  const hidden=assessRequests?.({load:[],call:[],opaque:true,opaqueModule:'fixture-edge'});
+  check(hidden?.firstRefused?.path==='fixture-edge' && hidden.firstRefused.kind==='unobserved-dependency',
+    'an opaque module without a recorded operation is identified at load');
   const pageRead={op:'get',path:'global:document.title'};
   check(!assess([],[pageRead])?.allowed && assessRequests?.({load:[],call:[pageRead],page:true})?.allowed,
     'a page read requires the emitted test runner to provide a page');
@@ -54,6 +63,9 @@ try {
     'the named function receives admitted inputs with observed checkout reads');
   check(Array.isArray(rec?.observed?.inputIndices) && rec.observed.inputIndices.length===rec.observed.inputs && rec.observed.closedArea.eligible<rec.observed.closedArea.drawn &&
     !rec.text.includes('() => [0],') && off?.kind==='new:coverage', 'unsafe draws are omitted and the old refusal returns with the switch off');
+  check(rec?.observed?.closedArea?.samples?.some(s=>s.trace?.call?.length && Array.isArray(s.trace?.load)) &&
+    Number.isInteger(rec?.observed?.closedArea?.firstRefusal?.input) && rec.observed.closedArea.firstRefusal.path,
+    'the emitted row pairs the request with its input and retains the first refusal');
   const changing='const stamp=process.pid;\n/** @param {number} n */\nexport function probe(n){\n return stamp+n;\n}\n';
   const legacy=collect(changing,false,true), prior=collect(changing,true);
   const current=legacy.find(r=>r.kind==='new:proposed-test');
