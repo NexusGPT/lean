@@ -23,6 +23,7 @@ import { topLevelFunctions as unitsOfFile, loadProgram as loadForUnits } from '.
 import { breakRows } from './break.mjs';
 import { JOINED, EXPECTED_RED } from './suite-files.mjs'; // (lane m-merge-lean, 22 Nov) every test file the rows below do not start, and the files expected red
 const SUITE_TABLE = JSON.parse(fs.readFileSync(new URL('./suite-table.json', import.meta.url), 'utf8')); // their findings (tests/suite-whole.mjs keeps it whole)
+import { pullRequestOnly } from './fixture-mode.mjs';
 import { recordsMatch } from './records-match.mjs'; // (lane r3-observed-two-form) a new unit's records, either form
 import { opaqueGrade } from '../lint/lint.mjs'; import { opaqueCallsForm } from '../lint/opaque-calls.mjs'; // the opaque column: a graded rule's escape is named with its grade // the one --break convention (amendment A6)
 import { opaqueLines } from '../translate/opaque.mjs'; // the opaque steps a translation lists (design/w1a-opaque-mutation.md)
@@ -144,11 +145,11 @@ async function runPairStep(name, add = addChildRow) { // add: where its rows go 
   const exp = JSON.parse(fs.readFileSync(path.join(d, 'expect.json'), 'utf8'));
   const tmpd = path.join(tmp, `pair_${name}`); fs.mkdirSync(tmpd, { recursive: true });
   // the pair read as a pull request (tests/pr-pair.mjs): the rows and directive records pr.mjs gives between its two commits
-  if (exp.pr && unlinkedNamed && unsetLinks(exp).length) { if (exp.prOnly) return; } // named once by the suite's `setup` row
+  if (exp.pr && unlinkedNamed && unsetLinks(exp).length) { if (pullRequestOnly(exp)) return; } // named once by the suite's `setup` row
   else if (exp.pr) {
     const { prPair } = await import('./pr-pair.mjs');
     for (const r of await prPair(d, { tmp: tmpd })) add('pair', name, r.check, r.ok, r.detail);
-    if (exp.prOnly) return;
+    if (pullRequestOnly(exp)) return;
   }
   if (exp.candidateOnly) {
     for (const [i, want] of exp.candidateOnly.entries()) {
