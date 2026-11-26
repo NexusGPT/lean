@@ -5,6 +5,10 @@
  "weight": "mean busy cores",
  "keys": {
   "runtime/common-domain": 1,
+  "runtime/guard-record-input": 1,
+  "runtime/page-observations": 1,
+  "runtime/receiver-lineage": 1,
+  "runtime/declared-object": 1,
   "runtime/separating-examples": 1,
   "runtime/state-after-write": 1,
   "runtime/load-time-world": 1,

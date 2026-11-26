@@ -10,6 +10,7 @@ import { indexSites } from './index-member.mjs';
 import { replyUses } from './parsed-reply.mjs';
 import { usage, mergeUsage, newNode } from './usage.mjs';
 import { valuesOf, searchValuesOf } from './conversions.mjs';
+import { recordGuards, GUARD_TARGETS_MAX } from './guard-record.mjs';
 import { forInKeys } from './forin.mjs'; // (lane w9bf) the keys a for-in over a drawn object reads
 import { decoratorTable, importOf } from '../decorators.mjs';
 import fs from 'node:fs';
@@ -309,7 +310,15 @@ export function specOf(file, unitName, opts = {}) {
   // plan draws a list and argsFor spreads it; a listed value that is not a list then fails `fits` like any ill-typed one
   const listShaped = (s, d = 0) => !!s && d < 8 && (s.kind === 'array' || s.kind === 'tuple' || (s.kind === 'ref' && listShaped(defs[s.key], d + 1)) || (s.kind === 'union' && s.options.every((o) => listShaped(o, d + 1))));
   const restSpec = (s) => (listShaped(s) ? s : { kind: 'array', of: s });
-  const params = u.params.map((p) => { const s = spec(checker.getTypeAtLocation(p.name)); return { name: ts.isIdentifier(p.name) ? p.name.text : p.name.getText(sf), optional: !!p.questionToken || !!p.initializer, ...(p.dotDotDotToken ? { rest: true } : {}), spec: p.dotDotDotToken ? restSpec(s) : s }; });
+  // A candidate-only parameter declared as the nonprimitive type accepts a plain
+  // object. Required members, type parameters and unresolved types retain their own checks.
+  const parameterSpec = (parameter) => {
+    const type = checker.getTypeAtLocation(parameter.name);
+    if (type.flags === TF.NonPrimitive && opts.packageValues === 'stand-in' && !broken('declared-object'))
+      return { kind: 'record', fields: {} };
+    return spec(type);
+  };
+  const params = u.params.map((p) => { const s = parameterSpec(p); return { name: ts.isIdentifier(p.name) ? p.name.text : p.name.getText(sf), optional: !!p.questionToken || !!p.initializer, ...(p.dotDotDotToken ? { rest: true } : {}), spec: p.dotDotDotToken ? restSpec(s) : s }; });
   // the declaration as written, before lane B widens the draw (an Error option, a key list, the reads' shapes): what a
   // unit no parent holds is checked against (exec/declared.mjs, design/w1h-new-units.md). `all`: the declared type is
   // any or unknown, every value is one of it (the checker's error type of an unresolved name is not: it names nothing)
@@ -744,6 +753,10 @@ export function specOf(file, unitName, opts = {}) {
   // a target keeps only the values its leaf's declared type admits (a neighbour of a literal type's member is no value
   // of it), and carries its leaf's spec, so a copied value is written only where the type admits it (gen.mjs)
   if (changed) changed = changed.map((tg) => { const leaf = tg.at.length ? null : specAtPath(params[tg.at.param], tg.at.chain, usedDefs); if (!tg.at.length && !leaf) return null; if (tg.values) { const vs = tg.at.length ? tg.values : tg.values.filter((v) => (v && typeof v === 'object' && v.t === 'undefined' ? leaf.optional || admitsUndefined(leaf.spec, usedDefs) : fits(leaf.spec, v, usedDefs))); return vs.length ? { ...tg, values: vs } : null; } return { ...tg, ...(leaf ? { leaf: leaf.spec } : {}) }; }).filter(Boolean);
+  if (opts.guardTargets && !opts.usageFrom && !broken('guard-targets') && !broken('guard-record-input')) {
+    const records = recordGuards(sf, checker, u, declaredParams, usedDefs, constOf);
+    if (records.length) changed = [...records, ...(changed ?? [])].slice(0, GUARD_TARGETS_MAX);
+  }
   const timers = /\b(setTimeout|setInterval|setImmediate|requestAnimationFrame|requestIdleCallback)\b/.test(sf.text); // the file arms timers: the timer-order family has ties to reorder
   // (lane w9am, design/w9am-handed-functions.md) the declared parameters of a function the unit hands out, by its route
   // from what the unit returns (awaited): a member name, an element index, or HANDED_CALL (what a call of the function
@@ -1468,7 +1481,7 @@ export function changedTargets(cand, par, constOf) {
       add(at, neighbours(c.v, at.length)); mark(at);
     }
   }
-  return [...targets.values()].slice(0, 8);
+  return [...targets.values()].slice(0, GUARD_TARGETS_MAX);
 }
 
 if (isEntry(import.meta.url)) {

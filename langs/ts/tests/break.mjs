@@ -66,6 +66,7 @@ export const MECHANISMS = {
   // runner's `counterexample` rows, w2d tests/package-rows.test.mjs and tests/lib-break.mjs)
   'platform-gap': 'exec/new-tests.mjs platformGlobal and exec/new-unit.mjs: a ReferenceError for a platform global is not read as the platform\'s gap (lane w1h)',
   'closed-test': 'exec/new-tests.mjs: a test that touched the world is read as closed (lane w1h)',
+  'declared-object': 'retain the opaque draw for a nonprimitive parameter of a new unit',
   'declared-edges': 'exec/declared.mjs edgePlan: the declared type\'s edge inputs are not drawn (lane w1h)',
   'declared-throws': 'exec/declared.mjs declaredThrow: a declared throw is not read as the declaration\'s (lane w1h)',
   'admitted-input': 'exec/new-unit.mjs: every input is taken as admitted by the declared type (lane w1h)',
@@ -1214,6 +1215,9 @@ export const MECHANISMS = {
   'revert-marks': 'exec/run.mjs: the candidate with a hunk put back (the hunk sequences, the cause stage\'s reversion) is emitted without the call marks the candidate has, as before (lane m-hard-survivors-parity-cost; pair revert_marks)',
   'hunk-search-key': 'exec/run.mjs, pr.mjs: no row.hunkSearch (the hunks with no witness, the sequences or their gate, the share and the fit\'s room), as before (lane m-hard-survivors-parity-cost; test hunk-search-key)',
   'written-kills': 'exec/new-test.mjs: the written text is not run against the planted changes; the record keeps lean\'s count alone (lane m-hard-survivors-written-kills; test written-confirm)',
+  'receiver-lineage': 'refuse a proven local imported zero-argument base',
+  'page-observations': 'omit recorded writes on the declared page storage model',
+  'guard-record-input': 'omit record-shaped draws read from rejecting field guards',
   'callable-route': 'omit a public call verified at the original and planted statements',
   'written-argument-state': 'omit assertions on observed argument and public binding changes after a void call',
   'written-separating-examples': 'leave the original examples on surviving planted changes',

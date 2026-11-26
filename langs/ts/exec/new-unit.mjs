@@ -36,7 +36,7 @@ import { classOperands, giveInstances, instanceTestsOf, instanceInput, standIns 
 import { branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
 import { takeAfterRunErrors, setProbes, unitSecondsValue, HOLDS_MARK, literalMethodsAt, literalMethodCapture } from './run.mjs'; // (lane r3-outside) literal methods captured as run.mjs captures them
 import { CLOCK_EPOCH } from './record.mjs'; // (lane p-load-world) the epoch lean's clock readings start from (load-clock)
-import { writeNewTest, stubbedByName, stageClock, setUnitShare, OBSERVED_INPUTS } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
+import { writeNewTest, pageWriteReference, stubbedByName, stageClock, setUnitShare, OBSERVED_INPUTS } from './new-test.mjs'; // (lane hs-newcode-load) stubbedByName: the writer's table of globals a test stubs by name, read by the reach walk (STUB_NAMES)
 import { netMode, denyNetwork, networkDenied, sandboxEntry } from './net-deny.mjs';
 import { artifactClass } from '../ci/ledger.mjs'; // (lane p-reach-load) a file is a test only when its module scope registers cases
 import { callbackResultsOn } from './callback-result.mjs';
@@ -2595,6 +2595,41 @@ export function hiddenMember(sf, unit) {
 }
 // the constructor a test calls: the class's own, or the nearest one its `extends` chain declares in the same file; a
 // class with no constructor and no base is built with none. `refused` names why no constructor is drawn
+// An implicit constructor forwards its arguments. Follow only source-class bindings
+// in the project. An alias from a package or a declaration file cannot prove how
+// the runtime receiver is built.
+function localZeroBase(expression, reading) {
+  const { checker, program } = reading;
+  const visited = new Set();
+  while (ts.isIdentifier(expression)) {
+    let symbol = checker.getSymbolAtLocation(expression);
+    if (!symbol) return false;
+    if (symbol.flags & ts.SymbolFlags.Alias) {
+      const binding = symbol.declarations?.[0];
+      const clause = binding && (ts.isImportSpecifier(binding) ? binding.parent.parent : binding);
+      const source = clause && ts.isImportClause(clause) && clause.parent.moduleSpecifier;
+      if (!source || !ts.isStringLiteral(source) || !/^\.\.?\//.test(source.text) || clause.isTypeOnly || binding.isTypeOnly) return false;
+      symbol = checker.getAliasedSymbol(symbol);
+      const resolved = resolveFrom(source.text, expression.getSourceFile().fileName, program.getCompilerOptions()).resolvedModule;
+      if (!resolved || program.getSourceFile(resolved.resolvedFileName) !== symbol.valueDeclaration?.getSourceFile()) return false;
+    }
+    const base = symbol.valueDeclaration;
+    if (!base || !ts.isClassDeclaration(base) || base.getSourceFile().isDeclarationFile || program.isSourceFileFromExternalLibrary(base.getSourceFile()) || visited.has(base)) return false;
+    if (base.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword) || ts.getDecorators(base)?.length) return false;
+    visited.add(base);
+    const constructors = base.members.filter(ts.isConstructorDeclaration);
+    if (constructors.length) {
+      const [ctor] = constructors;
+      return constructors.length === 1 && !!ctor.body && !ctor.parameters.length &&
+        !ctor.modifiers?.some(m => m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.ProtectedKeyword);
+    }
+    const parent = base.heritageClauses?.find(c => c.token === ts.SyntaxKind.ExtendsKeyword);
+    if (!parent) return true;
+    expression = parent.types[0].expression;
+  }
+  return false;
+}
+
 function constructorOf({ candidate, reading, project, cls }) {
   const units = topLevelFunctions(reading.sf);
   for (let name = cls, seen = new Set(); name && !seen.has(name);) {
@@ -2616,6 +2651,8 @@ function constructorOf({ candidate, reading, project, cls }) {
     const ext = node.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
     if (!ext) return { spec: null, name }; // no constructor anywhere: `new C()`
     if (!ts.isIdentifier(ext)) return { refused: `its constructor is inherited from \`${ext.getText(reading.sf).slice(0, 40)}\`, which lean does not draw here` };
+    if (!classNode(reading.sf, ext.text) && !broken('receiver-lineage') && localZeroBase(ext, reading))
+      return { spec: null, name: cls, localZeroBase: true };
     name = ext.text;
   }
   return { refused: 'its constructor chain loops' };
@@ -2786,6 +2823,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
     // (lane w3e) the constructor unit: the call is `new C(args)`, the instance it builds the receiver whose fields are the
     // outcome (`left`); the call itself returns nothing a test asserts
     receiver = { kind, class: spec.className, made: true };
+    if (ctor.localZeroBase) Object.defineProperty(receiver, 'localZeroBase', { value: true });
     picked = { call: (args) => { self = Reflect.construct(Cls, argsFor(spec, args)); }, receiver: null };
   } else if (kind === 'constructed') {
     const ctorShown = ctorArgs.map((x) => render(x));
@@ -3885,6 +3923,8 @@ function unitWalk(reading, unit, loaded, options = null, { own = false, walk = f
     return { spec, name, leaves };
   };
   const noteGlobal = (n, file) => {
+    const write = !outsideLoad(n.getSourceFile()) && pageWriteReference(n);
+    if (write) { note(write, []); return; }
     if (identityOnly(n)) note(`host identity ${n.text} (${at(n)})`, []);
     else {
       const arg = loadCallArgument(n);
