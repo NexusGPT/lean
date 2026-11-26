@@ -1176,7 +1176,7 @@ export const MECHANISMS = {
   'replay-draw-history': 'replay just the target when both ordinary sides ended at the same seeded fault',
   'replay-nonrepeat-detail': 'omit the observations and comparison route when a recorded difference fails to repeat',
   'cpu-cut-inputs': 'omit per-input CPU and argument sizes at a worker processor stop',
-  'parsed-call-answer': 'leave a parsed handed-in call result independent of its consuming argument guard',
+  'guarded-call-answer': 'leave a handed-in call result independent of the field or argument its guard tests',
   'clock-timeline': 'separate seeded clock reads from the virtual timer cursor',
   'timeout-detail': 'omit the trigger, clock limit, load factor and execution phase of a side timeout',
   'written-score': 'omit the written text run and catch counts and its evaluation words',

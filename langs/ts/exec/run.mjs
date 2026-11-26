@@ -3502,7 +3502,7 @@ function parsedJsonKeys(file, unit) {
 // `values`: the project's values file (a path; null for none; undefined: the nearest `.lean/values.json` above the candidate)
 export function inputPlan(parent, candidate, unit, { project = true, seed = 1, values = undefined, aliases = [] } = {}) {
   const vfile = values === undefined ? findValues(candidate) : values;
-  const replyUses = broken('parsed-call-answer') ? null : [];
+  const replyUses = broken('guarded-call-answer') ? null : [];
   const spec = specOf(candidate, unit, { project, usageFrom: parent, replyUses, values: vfile ? readValues(vfile) : null }); // the inputs are shaped by what both versions read and compare against (usage.mjs), and the values the project lists come first
   attachFixtures(spec, [candidate, parent, ...aliases], unit, { project }); // (lane hs-fixture-inputs) the literal values the package's tests and fixture files hold, as draw options (fixtures.mjs)
   if (!broken('hs-state-json-texts')) { const parsedBy = [parent, candidate].map((f) => parsedJsonKeys(f, unit)); if (parsedBy.some(Boolean)) { for (const v of JSON_TEXTS) if (!spec.strings.includes(v)) spec.strings.push(v); Object.defineProperty(spec, 'jsonKeys', { value: [...new Set(parsedBy.flat().filter((k) => k && k !== '*'))], enumerable: false }); } } // (lane hs-state) a unit that parses JSON meets JSON texts (parsedJsonKeys)
