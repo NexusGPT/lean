@@ -7,7 +7,7 @@
 import { ts } from '../common.mjs';
 const BREAK = process.argv.includes('--break');
 if (BREAK) process.env.LEAN_BREAK = [process.env.LEAN_BREAK, 'read-chain-order'].filter(Boolean).join(',');
-const { searchInputs, applyRecipe, GUARD_CHAINS, guardChains, branchTable, unitBranches, changedLines } = await import('../exec/search.mjs');
+const { searchInputs, applyRecipe, GUARD_CHAINS, guardChains, branchTable, unitBranches, changedLines, reachTable } = await import('../exec/search.mjs');
 let failed = 0, checks = 0; const ok = (c, what) => { checks++; if (!c) { failed++; console.log(`FAIL ${what}`); } };
 
 // 1a. the chains: through a const local bound to a parameter's keyed member, and a for-of variable over a parameter
@@ -31,6 +31,43 @@ let failed = 0, checks = 0; const ok = (c, what) => { checks++; if (!c) { failed
   const r = await searchInputs({ seed: 1, targets: ['C:0T', 'C:1T'], start: [{ input: 0, hits: hitsOf(draws[0]) }], run, changes, maxInputs: 60, maxMs: 60_000 });
   GUARD_CHAINS.clear();
   ok(r.stop === 'divergence' && r.tried === 1, `the change at the frontier guard's chain is tried first (stop ${r.stop}, tried ${r.tried})`);
+}
+// 1c. unpacked names (design/read-chain-order.md "Unpacked names"): a parameter's pattern, a const pattern (nested, a list
+// element), a for-of pattern: each name leads to the place it was unpacked from
+{
+  const parent = 'export function f({ a, b: { c } }: any, plan: any) {\n  const { input, list: [first] } = plan;\n  const { flag } = input;\n  for (const { id } of plan.items) {\n    if (a === 1 && c && flag && first && id) {\n      return 1;\n    }\n  }\n  return 0;\n}\n';
+  const candidate = parent.replace('return 1;', 'return 2;');
+  const ch = changedLines(parent, candidate), sf = ts.createSourceFile('c.ts', candidate, ts.ScriptTarget.Latest, true), table = branchTable(sf);
+  const { targets } = unitBranches(sf, 'f', table, ch.candidate);
+  const all = [...guardChains(sf, 'f', table, targets).values()].flat().map((c) => c.join('.'));
+  for (const want of ['param:0.a', 'param:0.b.c', 'param:1.input.flag', 'param:1.list.[]', 'param:1.items.[].id']) ok(all.includes(want), `an unpacked name leads to its place: ${want} (${all})`);
+}
+// 1d. a statement's containers ("A statement's containers"): a changed statement no condition guards, in a loop over a call
+// result (the call's arguments: a member of a twice-unpacked parameter, a list a stand-in answers), and one in the callback
+// of a list method (its receiver)
+{
+  const parent = 'export class K {\n  importer: any;\n  async f(plan: any) {\n    const { input } = plan;\n    const { request } = input;\n    const result = await this.importer.apply(request);\n    const seen = new Map();\n    for (const id of blocked(request.requirements, new Set(result.incomplete))) {\n      seen.set(id, "a");\n    }\n    return plan.outcomes.map((o: any) => {\n      const r = seen.get(o.id);\n      return r;\n    });\n  }\n}\n';
+  const chainsFor = (candidate) => { const ch = changedLines(parent, candidate), sf = ts.createSourceFile('c.ts', candidate, ts.ScriptTarget.Latest, true), table = branchTable(sf), reach = reachTable(sf, ch.candidate, table), b = unitBranches(sf, 'K.f', table, ch.candidate, reach, true);
+    const st = b.statements.map((t) => ({ tag: t, start: reach[Number(t.slice(1))].start, end: reach[Number(t.slice(1))].end }));
+    return { statements: b.statements, all: [...guardChains(sf, 'K.f', table, b.targets, st)].filter(([k]) => String(k).startsWith('s')).flatMap(([, cs]) => cs).map((c) => c.join('.')) }; };
+  const loop = chainsFor(parent.replace('seen.set(id, "a")', 'seen.set(id, "b")'));
+  ok(loop.statements.length === 1, `the loop's body is a statement target (${loop.statements})`);
+  for (const want of ['param:0.input.request.requirements', 'this.importer.apply().incomplete']) ok(loop.all.includes(want), `the loop's collection gives the statement its chains: ${want} (${loop.all})`);
+  const cb = chainsFor(parent.replace('const r = seen.get(o.id);', 'const r = seen.get(o.key);'));
+  ok(cb.all.includes('param:0.outcomes'), `the callback's receiver gives the statement its chain: param:0.outcomes (${cb.all})`);
+}
+// 1e. the order for a statement target: twenty changes at other places first in the leaves' turn; the one at the chain of
+// the unreached statement's container is tried first. LEAN_BREAK=statement-chains: it waits its leaf's turn
+{
+  const draws = [{ b: 'q', ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`z${i}`, 0])) }];
+  const inputOf = (recipe) => { const inputs = [structuredClone(draws[recipe.from])]; return applyRecipe(inputs, recipe) ? inputs : null; };
+  const hitsOf = (q) => new Set(q.b === 'y' ? ['C:s0'] : []);
+  const run = async (recipe) => { const inputs = inputOf(recipe); if (!inputs) return { status: 'skip' }; const q = inputs[0]; return { status: q.b === 'y' ? 'diff' : 'equal', hits: hitsOf(q) }; };
+  const changes = async () => [...Array.from({ length: 20 }, (_, i) => ({ at: [0, `z${i}`], op: 'set', value: 1, tier: 0 })), { at: [0, 'b'], op: 'set', value: 'y', tier: 0 }];
+  GUARD_CHAINS.clear(); GUARD_CHAINS.set('C:s0', [['param:0', 'b']]);
+  const r = await searchInputs({ seed: 1, targets: ['C:s0'], start: [{ input: 0, hits: hitsOf(draws[0]) }], run, changes, maxInputs: 60, maxMs: 60_000 });
+  GUARD_CHAINS.clear();
+  ok(r.stop === 'divergence' && r.tried === 1, `the change at the chain of an unreached statement's container is tried first (stop ${r.stop}, tried ${r.tried})`);
 }
 if (failed) { console.log(`reach-order: ${failed} of ${checks} check(s) failed`); process.exit(1); }
 console.log(`reach-order: ${checks} checks pass`);
