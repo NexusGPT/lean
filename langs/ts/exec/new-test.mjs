@@ -3249,13 +3249,13 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
     const b = await searchOwn.run(recipe); replays++;
     if (!b?.case || caseKey(a.case) !== caseKey(b.case)) { unsettled++; return { status: 'skip', ...endOf(null, 'skip: not the same case twice') }; } // not the same case twice: never kept
     const fresh = (a.case.reached ?? []).filter((t) => missed.includes(t) && !done.has(t));
-    let hits = a.hits;
+    let hits = a.hits, refusedWhy = null; // refusedWhy (design/search-trace.md): why the writer's gate refused a searched case, for the measuring aid
     // (lane hs-newunit-world3) the statements the admitted case keeps (admit sets aside the drives a stub runs, and what only
     // they completed: ownReach) are its fresh ones; one only such a drive completed stays a target
     const kept = (c) => (broken('hs-newunit-world3-drive-reach') ? fresh : fresh.filter((t) => (c.reached ?? []).includes(t)));
-    if (fresh.length) { if (admit(a.case, false)) { const own = kept(a.case); if (own.length) { found.set(JSON.stringify(recipeText(recipe)), { c: a.case, recipe }); own.forEach((t) => done.add(t)); } if (own.length < fresh.length) hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } else { refused++; hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } } // a case the test cannot hold: its statements stay targets
+    if (fresh.length) { if (admit(a.case, false)) { const own = kept(a.case); if (own.length) { found.set(JSON.stringify(recipeText(recipe)), { c: a.case, recipe }); own.forEach((t) => done.add(t)); } if (own.length < fresh.length) hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } else { refused++; refusedWhy = String(admit.why ?? 'no reason kept').slice(0, 160); hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } } // a case the test cannot hold: its statements stay targets
     for (const h of hits) if (T.has(h)) got.add(h);
-    return { status: 'equal', hits, further: !!searchOwn.further?.(recipe), ...endOf(a.case) }; // (lane hs-writer-reach) an unblock move that took the run further is climbed
+    return { status: 'equal', hits, further: !!searchOwn.further?.(recipe), ...(refusedWhy && MEASURE_SEARCH ? { end: `${endOf(a.case).end}; refused: ${refusedWhy}` } : endOf(a.case)) }; // (lane hs-writer-reach) an unblock move that took the run further is climbed
   };
   // the starts: one closed call per path it took (its statements and branch outcomes), the rarest path first, then the
   // draw's order: the draws are seeded and most take the common path, so a draw that went where few went (a condition's
@@ -3918,7 +3918,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   };
   // count false (lane w3d): a searched input judged by the same gates, its refusals not counted among the draws'
   const admit = (c, count = true) => {
-    const no = (why, refused = null) => { if (!count) return false; whys.set(why, (whys.get(why) ?? 0) + 1); if (refused) refusals.push(refused); return false; };
+    const no = (why, refused = null) => { admit.why = why; if (!count) return false; whys.set(why, (whys.get(why) ?? 0) + 1); if (refused) refusals.push(refused); return false; };
     const spied = new Set((c.callbacks ?? []).map((x) => x.path));
     // (lane w9bj) a receiver's handles: the constructor's drawn arguments (`ctor<k>`), the plain object's fields (`this`)
     const handles = broken('new-test-world') ? [] : inputHandles([...c.args, ...(c.receiver?.args ?? [])], spied);
