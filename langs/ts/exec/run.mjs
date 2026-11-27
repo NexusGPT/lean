@@ -3157,7 +3157,7 @@ export function absentOutsideReads() {
 // (design/witness-replay.md) a search or world witness's recipe as data: the change objects and the world's answers,
 // kept when every value is plain data and the whole is at most RECIPE_BYTES (the stored text of the 447's search
 // witnesses: median 109 bytes, the largest 4,059); else the reason it is not kept
-import {WorldChoices, unmatchedChoices, keptChoices, mergeChoices, mountedChoices, RECIPE_BYTES} from './world-choices.mjs';
+import {WorldChoices, unmatchedChoices, keptChoices, mergeChoices, mountedChoices, commonWorld, RECIPE_BYTES} from './world-choices.mjs';
 import {recipeSelector} from './replay-recipe.mjs';
 export {RECIPE_BYTES};
 export function recipeDataOf(recipe, world) {
@@ -3882,7 +3882,8 @@ async function runModuleUnitDrawn(opts) {
   if (opts.replay && Number.isInteger(opts.replay.input)) {
     const i = opts.replay.input, vary = !!opts.replay.vary;
     const plan = opts.replay.worldChoices && !broken('witness-world-choices') ? mountedChoices(opts.replay.worldChoices) : null;
-    const parentChoices=plan && new WorldChoices(plan), candidateChoices=plan && new WorldChoices(plan);
+    const replayWorld = commonWorld(); // (design/common-world.md) a request the plan does not hold: one draw for both sides
+    const parentChoices=plan && new WorldChoices(plan, replayWorld), candidateChoices=plan && new WorldChoices(plan, replayWorld);
     const oP = await observeModule(sides.parent, i, seed, ms, roots.parent, vary, null, parentChoices);
     const oC = await observeModule(sides.candidate, i, seed, ms, roots.candidate, vary, null, candidateChoices);
     if (oP.harness || oC.harness) return { verdict: 'REPLAY', unit, replay: { input: i, harness: `${oP.harness ? 'parent ' + oP.harness : 'candidate ' + oC.harness}` } };
@@ -3915,7 +3916,7 @@ async function runModuleUnitDrawn(opts) {
     if (opts.retired?.draws.includes(i)) continue;
     if (extra.over(diffs)) break;
     step('module', i); const modMs0 = boundNow(); // (design/held-witness-first.md) this input's cost, for the control's gate
-    const capture = !broken('witness-world-choices'), pChoices = capture && new WorldChoices(), cChoices = capture && new WorldChoices();
+    const capture = !broken('witness-world-choices'), moduleWorld = commonWorld(), pChoices = capture && new WorldChoices(null, moduleWorld), cChoices = capture && new WorldChoices(null, moduleWorld); // (design/common-world.md)
     const oP = injectedCut('parent', i) ?? await observeModule(sides.parent, i, seed, ms, roots.parent, false, 'parent',pChoices || null); realmGuard('parent', `module evaluation (input ${i})`, i, true); // (m-hard-ask, design/realm-guard.md)
     const oC = injectedCut('candidate', i) ?? await observeModule(sides.candidate, i, seed, ms, roots.candidate, false, 'candidate',cChoices || null); realmGuard('candidate', `module evaluation (input ${i})`, i, true); // (m-hard-ask, clock-cuts on module units) the tests' injected cut first
     ranModule++;
@@ -4455,6 +4456,7 @@ async function runPairOnce(opts) {
   const worldChoicePlan = captureChoices && opts.replay?.worldChoices ? mountedChoices(opts.replay.worldChoices) : null;
   const mountSides = async (i, recipe = null, world = null, files = [['parent', parent], ['candidate', candidate]], aside = false) => { // files, aside (design/w9cw-hunk-witnesses.md): a side mounted aside (the candidate with one hunk reverted) records no fact // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
     const sides = {}, recipesOf = {};
+    const pairWorld = commonWorld(); // (the lead, design/common-world.md) one ledger for the sides of this mount
     const j = drawnIndex(i); // (lane w9cz) the drawn index; an observed input (j < 0) is seeded past the drawn ones
     let ownThrows = null; // (lane m-merge-lean) the sides whose own module threw at load with no call into lean's world (loadInner)
     for (const [name, file] of files) {
@@ -4486,7 +4488,7 @@ async function runPairOnce(opts) {
       env.trace.length = 0; env.pending.length = 0; env.calls.clear(); dropLoadTimers(env); // what the module did while loading is not the unit's behaviour
       if (probes) env.siteState.hits = new Set(); // the branches the call reaches, not the load
       const kinds = recipe?.changes?.filter((c) => c.op === 'world-kind').map((c) => [c.at[1], c.value]) ?? []; // (lane w9bm) the reach search's unblock changes (search.mjs unblockChanges): the world search's menu, set the same way
-      if (captureChoices && !aside) env.choices = new WorldChoices(worldChoicePlan);
+      if (captureChoices && !aside) env.choices = new WorldChoices(worldChoicePlan, pairWorld);
       env.answered.length = 0; env.worldSet = world?.length || kinds.length ? new Map([...(world ?? []), ...kinds]) : null; if (probes) { env.siteState.values = []; env.siteState.valueAt = []; env.siteState.valueKeys = []; env.siteState.ranOwn = false; env.siteState.ranHunks = []; env.siteState.ranValue = []; env.siteState.ranStatement = []; } // the hunks the call runs (noteHunks), not the load
       if (sPlan && !sPlan.error) { env.siteState.meets = []; env.siteState.reads = []; env.siteState.meetHeld = null; env.siteState.boundOps = null; env.siteState.boundHeld = null; env.siteState.empties = []; env.siteState.held = []; env.siteState.absentLoops = 0; env.siteState.flagHeld = null; env.siteState.flagAll = null; } // the meet pairs of the call (search.mjs meetMarks), not the load
       env.untyped = null; env.worldEdits = worldEditsOf(recipe); if (env.worldEdits) for (const [p, v] of env.cache) if (env.worldEdits.has(p)) env.cache.set(p, env.edited(p, v)); // (lane w9bm) the recipe's meet changes of the world's answers: one the load already made takes them too

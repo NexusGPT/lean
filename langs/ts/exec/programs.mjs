@@ -4,7 +4,7 @@
 // two sides' observations (outcome, the instance's fields, the trace, the reachable graph) are compared; the first
 // divergence is shrunk by deleting commands while a divergence stays, and the shrunk program is the WITNESS. A clean
 // run is PASS-bounded with the program and command counts in the certificate (bound.programs).
-import {WorldChoices, unmatchedChoices, keptChoices, mountedChoices} from './world-choices.mjs';
+import {WorldChoices, unmatchedChoices, keptChoices, mountedChoices, commonWorld} from './world-choices.mjs';
 import { snapshot, witnessRecord } from './record.mjs';
 import { Environment, renderDrawn, makeRng, render } from './fake.mjs';
 import { specOf, argsFor } from './spec.mjs';
@@ -51,9 +51,10 @@ export async function runPrograms({ files, roots, spec, seed, ms, rt, project, r
   const draw = (p) => { const rng = makeRng(seed * 7907 + p * 13 + 1); const len = 1 + Math.floor(rng() * maxLen); return Array.from({ length: len }, (_, k) => ({ method: k === len - 1 || !cmds.includes(member) ? (cmds.includes(member) ? member : cmds[Math.floor(rng() * cmds.length)]) : cmds[Math.floor(rng() * cmds.length)], index: p * 101 + k })); }; // the last command is the unit's own
   const run = async (program) => {
     const sides = {}, seen = { parent: [], candidate: [] }; // seen: each side's observations, command by command (the witness control)
+    const programWorld = commonWorld(); // (the lead, design/common-world.md) one ledger for the two sides of a program
     for (const name of ['parent', 'candidate']) {
       const env = new Environment(seed * 7919 + 4242); env.shapes = spec;
-      if (!broken('witness-world-choices')) env.choices = new WorldChoices(replay?.worldChoices ? mountedChoices(replay.worldChoices) : null);
+      if (!broken('witness-world-choices')) env.choices = new WorldChoices(replay?.worldChoices ? mountedChoices(replay.worldChoices) : null, programWorld);
       if (replay?.vary) { env.replaySalt = 0x2d1f5a5a; env.replayRng = makeRng(((seed * 7919 + 4242) ^ 0x2d1f5a5a) >>> 0); } // (design/witness-replay.md) the replay's clock and Math.random moved
       if (program.some((c) => c.later)) env.quietFaults = true; // (lane hs-state) a later step reads what a completed unit left: no seeded fault ends the unit early (the drawn programs and the draws keep theirs)
       let exportsObj;

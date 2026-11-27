@@ -28,10 +28,17 @@ const conflict=mergeChoices(left,right).worldChoices;
 const refused=await judgeWitness({unit:opts.unit,w:{...w,worldChoices:conflict},once:()=>assert.fail('a contradictory choice never reaches the unit')});
 const folder=fileURLToPath(new URL('./fixtures/replay-world-choices/',import.meta.url));
 const common={unit:'read',parent:path.join(folder,'parent.ts'),candidate:path.join(folder,'candidate.ts'),n:5,seed:1,project:false};
+// (the lead, design/common-world.md) with one world for the two sides a fresh run makes no conflicting record: the
+// record this part needs is made with that rule off; the guard it proves (a conflict is never published) is unchanged
+const breakWas=process.env.LEAN_BREAK;
+process.env.LEAN_BREAK=[breakWas,'common-world'].filter(Boolean).join(',');
 const searched=await runPair(common);
 assert.equal(searched.witnesses[0].worldChoices?.conflict,true,'the two sides must disagree on a common fake request');
 const {check}=await import('../check.mjs');
 const fresh=await check(common);
+if (breakWas === undefined) delete process.env.LEAN_BREAK; else process.env.LEAN_BREAK=breakWas;
+const sharedWorld=await runPair(common);
+assert.ok((sharedWorld.witnesses ?? []).every(w=>!w.worldChoices?.conflict),'with one world for the two sides no witness holds a conflict');
 const actual=await judgeKept({unit:'read',w:searched.witnesses[0],kept:searched.witnesses,
   judge:evidence=>judgeWitness({unit:'read',w:evidence,once:()=>assert.fail('conflicting worlds cannot replay')})});
 if(process.argv.includes('--conflict-rows')) console.log('CONFLICT '+JSON.stringify({exact:actual,

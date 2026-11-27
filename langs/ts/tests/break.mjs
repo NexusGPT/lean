@@ -1178,6 +1178,7 @@ export const MECHANISMS = {
   'deleted-place': 'exec/search.mjs changedLines (withPlaces): a side that lost lines has no gap, so a try whose catch lost or gained a statement on one side only is no catch start, a branch arm that lost one is no target (lane m-catch-deleted-change, design/deleted-place.md; tests/deleted-place.mjs, pair deleted_place)',
   'witness-key-order': 'show an order-only heap change as the old heap projection',
   'witness-world-choices': 'omit and do not mount effective fault and answer choices of a witness',
+  'common-world': 'exec/world-choices.mjs commonWorld: no ledger for the two sides of an input, so each side draws its own effective choice for a request both make (design/common-world.md)',
   'retire-ordinary-equal': 'keep the first replay judgment alone and leave retired inputs open',
   'replay-draw-history': 'replay just the target when both ordinary sides ended at the same seeded fault',
   'replay-nonrepeat-detail': 'omit the observations and comparison route when a recorded difference fails to repeat',

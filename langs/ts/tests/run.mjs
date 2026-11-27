@@ -1041,6 +1041,7 @@ async function adviceLabels(add) {
     ['replay-retired', scriptRow('runtime', 'replay-retired', 'retire ordinary-equal witnesses and replay retained alternatives', [path.join(here, 'replay-retired.mjs')], lastLine)],
     ['replay-resume', scriptRow('runtime', 'replay-resume', 'resume one unit inside the remaining pull request budget', [path.join(here, 'replay-resume.mjs')], lastLine)],
     ['replay-world-choices', scriptRow('runtime', 'replay-world-choices', 'mount the effective choices of the witnessing fake', [path.join(here, 'replay-world-choices.mjs')], lastLine)],
+    ['common-world', scriptRow('runtime', 'common-world', 'one world for the two sides of an input: the first asker draws, the other side takes it', [path.join(here, 'common-world.mjs')], lastLine)],
     ['cpu-cut-inputs', scriptRow('runtime', 'cpu-cut-inputs', 'read input cost and size from the existing processor-cut record', [path.join(here, 'cpu-cut-inputs.mjs')], lastLine)],
     ['replay-history-stop', scriptRow('runtime', 'replay-history-stop', 'keep the completed comparison when history stops', [path.join(here, 'replay-history-stop.mjs')], lastLine)],
     ['replay-key-order', scriptRow('runtime', 'replay-key-order', 'compare the recorded key order', [path.join(here, 'replay-key-order.mjs')], lastLine)],

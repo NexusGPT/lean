@@ -22,6 +22,7 @@
   "runtime/written-score": 1,
   "runtime/timeout-detail": 1,
   "runtime/replay-world-choices": 1,
+  "runtime/common-world": 1,
   "runtime/reach-target-record": 1,
   "runtime/cpu-cut-inputs": 1,
   "runtime/replay-history-stop": 1,

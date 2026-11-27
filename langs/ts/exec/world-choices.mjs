@@ -29,15 +29,20 @@ export function mountedChoices(record) {
   }
   return result;
 }
+// (the lead, design/common-world.md) ONE WORLD FOR THE TWO SIDES OF AN INPUT: `shared` is one ledger for the pair. The
+// first side that makes a request (kind, place, occurrence) draws its effective choice; the other side takes it. A
+// mounted choice (a replay) comes first, as before. LEAN_BREAK=common-world: no ledger, each side draws its own.
+export const commonWorld = () => (broken('common-world') ? null : new Map());
 export class WorldChoices {
-  constructor(mounted) { this.mounted=mounted; this.unmatched=0; this.counts=new Map(); this.entries=[]; this.bytes=32; }
+  constructor(mounted, shared = null) { this.mounted=mounted; this.shared=shared; this.unmatched=0; this.counts=new Map(); this.entries=[]; this.bytes=32; }
   take(kind,path,drawn) {
-    if (this.omitted && !this.mounted) return drawn;
+    if (this.omitted && !this.mounted && !this.shared) return drawn;
     const site=JSON.stringify([kind,path]), n=(this.counts.get(site) ?? 0)+1;
     this.counts.set(site,n);
     const key=keyOf(kind,path,n), known=this.mounted?.has(key);
     if (this.mounted && !known) this.unmatched++;
-    const value=known ? this.mounted.get(key) : drawn;
+    let value=known ? this.mounted.get(key) : drawn;
+    if (!known && this.shared) { if (this.shared.has(key)) value=this.shared.get(key); else this.shared.set(key,value); }
     if (!this.omitted) {
       const entry=[kind,path,n,value];
       this.bytes += Buffer.byteLength(JSON.stringify(entry))+1;
