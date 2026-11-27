@@ -2389,6 +2389,11 @@ export const RESUME_TRIES = 2;
 // LEAN_BREAK=hs-unit-cost-turns: every unreached target takes turns
 export const TURNS_CEILING = 0.9; // the pair path's turns end by this share of the unit's allowance in the worker's process CPU (run.mjs runPair): the last tenth is the margin for a witness's replay, the records after the turns (1.8 s measured on cline#14359~h3) and the parent's CPU poll (CPU_POLL_MS)
 const SEARCH_LOG = process.env.LEAN_SEARCH_LOG === '1';
+// (the lead, design/search-trace.md) LEAN_MEASURE_SEARCH=1, a measuring aid an operator sets: the tries of the input
+// search are kept on its summary (`trace`: [n, start, status, marks, fresh targets, changes, the last change]), at most
+// TRACE_TRIES of them, each change text cut at TRACE_TEXT, so a real run's record says what the search tried. No
+// verdict reads it; without the setting the summary has no such key
+const MEASURE_SEARCH = process.env.LEAN_MEASURE_SEARCH === '1', TRACE_TRIES = 300, TRACE_TEXT = 200;
 export async function searchInputs({ seed = 1, targets, start, run, changes, maxInputs, maxMs, makeAim = null, onTargetTry = null, keep = true, onDiff = null, goals = null, proposed = false, turns = false, statements = null }) { // keep false: the --break of tests/search-inputs.mjs, an input that reaches a new branch is not kept
   const clock = clockBound(maxMs); let resumed = null; // resumed: the turn's clock, target, share and last gain, while resume() runs
   const T = new Set(targets), reached = new Set();
@@ -2396,7 +2401,8 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   const before = reached.size;
   const turning = !!turns && start.length > 1, turnInputs = Math.max(TURN_MIN, Math.ceil(maxInputs / Math.max(1, start.length))), turnMs = maxMs / Math.max(1, start.length);
   let turn = null, yields = 0; // the start whose turn it is: { root, tries, t0 } (tries since its turn began or its last new target)
-  const summary = (stop, extra = {}) => ({ source: 'search', seed, targets: T.size, reachedByDraws: before, reached: reached.size, unreached: [...T].filter((t) => !reached.has(t)), tried: tried, kept: kept.length, ...(onDiff ? { divergences } : {}), ...(turning ? { turns: { inputs: turnInputs, yields } } : {}), ...(aimedTries ? { aimed: aimedTries } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
+  const trace = MEASURE_SEARCH ? [] : null; // (design/search-trace.md) one list for the search and its resumed turns
+  const summary = (stop, extra = {}) => ({ source: 'search', seed, targets: T.size, reachedByDraws: before, reached: reached.size, unreached: [...T].filter((t) => !reached.has(t)), tried: tried, kept: kept.length, ...(onDiff ? { divergences } : {}), ...(turning ? { turns: { inputs: turnInputs, yields } } : {}), ...(aimedTries ? { aimed: aimedTries } : {}), ...(trace ? { trace } : {}), stop, bound: { inputs: maxInputs, ms: maxMs, ...clock.read(stop === 'time bound' || stop === 'wall guard') }, ...extra });
   let tried = 0, divergences = 0, gainedAt = 0; const kept = []; // gainedAt: the tries when the search last reached a new target branch
   const stall = !broken('w9dt-stall-bound'), bounded = () => (resumed ? tried - resumed.gainedAt >= maxInputs : stall ? tried - gainedAt >= maxInputs || tried >= maxInputs * SEARCH_RENEWALS : tried >= maxInputs);
   const firstMs = { spent: 0, tried: 0 }; // the first search's CPU and tries: a try's measured cost, for resume()
@@ -2538,6 +2544,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     const key = recipeKey(recipe); if (seen.has(key)) continue; seen.add(key);
     if (resumed) onTargetTry?.(resumed.target);
     const r = await run(recipe); tried++; if (turn) turn.tries++;
+    if (trace && trace.length < TRACE_TRIES) trace.push([tried, recipe.from, r.status, (r.further ? 'f' : '') + (r.deeper ? 'd' : '') + (r.newRead ? 'r' : ''), [...(r.hits ?? [])].filter((h) => T.has(h) && !reached.has(h)).length, recipe.changes.length, recipe.changes.length ? String(changeTexts(recipe.changes.at(-1))).slice(0, TRACE_TEXT) : '']);
     if (SEARCH_LOG) process.stderr.write(`lean search-try ${JSON.stringify({ n: tried, from: recipe.from, changes: recipe.changes.map(changeTexts), status: r.status, fresh: [...(r.hits ?? [])].filter((h) => T.has(h) && !reached.has(h)), further: !!r.further, deeper: !!r.deeper, ...(r.newRead ? { newRead: true } : {}), root: e.root })}\n`); // LEAN_SEARCH_LOG=1: each try of the input search on stderr (a debug aid, no verdict reads it)
     if (r.status === 'skip') continue;
     if (r.status === 'diff' && !onDiff) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary('divergence', { witness: r, recipe, ...proposalsOf(o.c) }); } // the witness's branches count as reached

@@ -291,6 +291,10 @@
   "XDG_CACHE_HOME": {
    "class": "operator",
    "changesVerdict": false
+  },
+  "LEAN_MEASURE_SEARCH": {
+   "class": "operator",
+   "changesVerdict": false
   }
  }
 }

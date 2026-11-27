@@ -60,7 +60,7 @@ function turnsOf(list) {
 function searchWords(s) {
   if (!s || typeof s !== 'object') return { ran: false };
   const turns = turnsOf(s.resumed?.turns ?? s.turns);
-  return { stop: cut(s.stop), tried: Number(s.tried) || 0, ...(s.aimed ? { aimed: s.aimed } : {}), kept: typeof s.kept === 'number' ? s.kept : Array.isArray(s.kept) ? s.kept.length : 0, ...(s.resumed ? { ...(s.resumed.stop ? { resumed: cut(s.resumed.stop) } : {}), resumedTried: Number(s.resumed.tried) || 0 } : {}), ...(turns.length ? { turns: turns.slice(0, WORDS_TURNS) } : {}), ...(turns.length > WORDS_TURNS ? { moreTurns: turns.length - WORDS_TURNS } : {}) };
+  return { stop: cut(s.stop), tried: Number(s.tried) || 0, ...(s.aimed ? { aimed: s.aimed } : {}), kept: typeof s.kept === 'number' ? s.kept : Array.isArray(s.kept) ? s.kept.length : 0, ...(s.resumed ? { ...(s.resumed.stop ? { resumed: cut(s.resumed.stop) } : {}), resumedTried: Number(s.resumed.tried) || 0 } : {}), ...(turns.length ? { turns: turns.slice(0, WORDS_TURNS) } : {}), ...(turns.length > WORDS_TURNS ? { moreTurns: turns.length - WORDS_TURNS } : {}), ...(Array.isArray(s.trace) && s.trace.length ? { trace: s.trace } : {}) }; // trace (design/search-trace.md): the tries, when the operator asked for them
 }
 function worldWords(w, bound, newUnit) {
   if (newUnit) return { ran: false, why: 'a new unit: the world search compares two sides' };
