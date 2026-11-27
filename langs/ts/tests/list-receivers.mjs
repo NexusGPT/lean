@@ -38,6 +38,12 @@ for (const name of ['join_filter', 'join_filter_member']) {
   ok(r.verdict === 'WITNESS', `wide_absent: the loop body is reached and differs (${said(r)})`);
   ok(/incomplete-credential/.test(r.parent) && /missing-node-type/.test(r.candidate), `wide_absent: the two results differ by the changed text (${said(r)})`);
   ok(r.source === 'search' && /usedBy set \[\{\}\]/.test(r.changes), `wide_absent: the recipe gives the absent member a list (${said(r)})`); }
+// (repair-steps, design/list-receivers.md "A repair is a step") wide_absent_met: as wide_absent, and the unit reads its own
+// consumers through the same third-file function before the loop: the site is read on every run, so the try that
+// passes the lookup and throws on the absent member reads no new site
+{ const r = await pair('wide_absent_met');
+  ok(r.verdict === 'WITNESS' && /incomplete-credential/.test(r.parent) && /missing-node-type/.test(r.candidate), `wide_absent_met: the loop body is reached and differs (${said(r)})`);
+  ok(r.source === 'search' && /requirements\[0\]\.usedBy set \[\{\}\]/.test(r.changes), `wide_absent_met: the recipe gives the element's absent member a list (${said(r)})`); }
 { const r = await pair('join_no_filter'); ok(r.verdict === 'WITNESS' && /incomplete-credential/.test(r.parent) && /missing-node-type/.test(r.candidate), `join_no_filter: reached and differs, with or without the rule (${said(r)})`); }
 for (const m of failed) console.log(`FAIL ${m}`);
 console.log(`list-receivers: ${checks} checks, ${failed.length} failed${BREAK ? ' (--break list-receivers: expected to fail)' : ''}`);
