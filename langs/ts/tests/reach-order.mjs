@@ -97,5 +97,19 @@ let failed = 0, checks = 0; const ok = (c, what) => { checks++; if (!c) { failed
   GUARD_CHAINS.clear();
   ok(r.stop === 'every hunk witnessed', `past reach, the change at the chain the later read touches is a step: its entry's meet gives the difference (stop ${r.stop}, tried ${r.tried})`);
 }
+// 1h. past reach, a join is a step: the first change reaches the statement and reads equal; a join change (the value a
+// later lookup looked up) reads equal and shows no sign; from its entry the change at the chain read past reach gives
+// the difference (the later read needs both). Without the keep the two never share an input
+{
+  const draws = [{ a: 0, j: 0, u: 0, ...Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`z${i}`, 0])) }];
+  const inputOf = (recipe) => { const inputs = [structuredClone(draws[recipe.from])]; return applyRecipe(inputs, recipe) ? inputs : null; };
+  const run = async (recipe) => { const inputs = inputOf(recipe); if (!inputs) return { status: 'skip' }; const q = inputs[0]; const diff = q.a === 1 && q.j === 1 && q.u === 1; return { status: diff ? 'diff' : 'equal', hits: new Set(q.a === 1 ? ['C:s0'] : []) }; };
+  const has = (recipe, key) => recipe.changes.some((c) => c.at[1] === key);
+  const changes = async (recipe) => [...(!has(recipe, 'a') ? [{ at: [0, 'a'], op: 'set', value: 1, tier: 0, meet: true }] : [...(!has(recipe, 'j') ? [{ at: [0, 'j'], op: 'set', value: 1, tier: 0, meet: true, join: true }] : []), { at: [0, 'u'], op: 'set', value: 1, tier: 1 }]), ...Array.from({ length: 6 }, (_, i) => ({ at: [0, `z${i}`], op: 'set', value: 1, tier: 1 }))];
+  GUARD_CHAINS.clear(); GUARD_CHAINS.set('C:s0>', [['param:0', 'u']]);
+  const r = await searchInputs({ seed: 1, targets: ['C:s0'], start: [{ input: 0, hits: new Set() }], run, changes, maxInputs: 60, maxMs: 60_000, onDiff: async () => 'every hunk witnessed' });
+  GUARD_CHAINS.clear();
+  ok(r.stop === 'every hunk witnessed' && r.tried <= 4, `past reach, a join is a step and the place the later read touches comes next (stop ${r.stop}, tried ${r.tried})`);
+}
 if (failed) { console.log(`reach-order: ${failed} of ${checks} check(s) failed`); process.exit(1); }
 console.log(`reach-order: ${checks} checks pass`);
