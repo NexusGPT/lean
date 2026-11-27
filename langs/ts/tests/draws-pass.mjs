@@ -51,7 +51,7 @@ try {
   check('cut again: the stop counts 1 run again, 1 cut again', again.stop?.drawsPass?.ran === 1 && again.stop.drawsPass.cutAgain === 1 && again.stop.drawsPass.decided === 0, j(again.stop?.drawsPass));
   // (the lead, design/draws-pass.md "A search still climbing") the injected climb: `a` ends its first turn(s) as a unit whose
   // search stopped on its time bound while it was still reaching targets
-  const climb1 = { LEAN_LEDGER_TEST_FAULT: 'climb-at:a:1' }, climb2 = { LEAN_LEDGER_TEST_FAULT: 'climb-at:a:2' }, climbing = (r) => r?.verdict === 'ASK' && /the injected climb/.test(String(r?.reason ?? ''));
+  const climb1 = { LEAN_LEDGER_TEST_FAULT: 'climb-at:a:1' }, climb2 = { LEAN_LEDGER_TEST_FAULT: 'climb-at:a:2' }, climbing = (r) => r?.verdict === 'ASK' && /the injected climb|never reached/.test(String(r?.reason ?? '')); // the report makes the injected row ASK by the reach rule, as it does a real one
   const cOld = await run('draws_pass_heavy', { ...climb1, LEAN_BREAK: 'climb-pass' }), cNow = await run('draws_pass_heavy', climb1);
   const c0 = cOld.rows.find((r) => r.unit === 'a'), c1 = cNow.rows.find((r) => r.unit === 'a');
   check('climb, rule removed: a keeps the row of a search stopped on its time, and no pass is named', climbing(c0) && !cOld.stop?.drawsPass && !c0?.drawsPass, `${c0?.verdict}: ${String(c0?.reason).slice(0, 120)} | ${j(cOld.stop?.drawsPass)}`);
