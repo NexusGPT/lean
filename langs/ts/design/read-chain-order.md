@@ -42,6 +42,16 @@ Read on a real trace (the measuring aid, 27 Nov): the planted line was the body 
 call took a member of a twice-unpacked parameter and a list a stand-in answers; of 270 tries the first on either
 place was try 65. Switch `LEAN_BREAK=statement-chains`. Test `tests/reach-order.mjs` parts 1c, 1d, 1e.
 
+## A kept try at a frontier chain (the lead, 28 Nov)
+
+idle-moves-breadth puts a kept climb that reached no new compared site below every start not opened yet. A try whose
+change set the very place a frontier chain reads (its place is the start of a chain of the entry's frontier) is not
+such a climb: its own meets are the next step. It goes on top, as a try that read a new site does.
+Read on a real trace (the measuring aid, 28 Nov): the answered list the unreached loop reads took the met id at try
+63 (it ran more statements, no new site); the entry waited below the other starts; the compared member the loop
+needs next was proposed from a sibling entry at try 106; the two never met in one recipe within 400 tries.
+Switch `LEAN_BREAK=front-keep`. Test `tests/reach-order.mjs` part 1f.
+
 ## Limits
 
 A computed key is a `[]` step: `source[kState].state` matches any element read of `source` and then `state`. The

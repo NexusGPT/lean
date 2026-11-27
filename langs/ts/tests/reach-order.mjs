@@ -69,5 +69,19 @@ let failed = 0, checks = 0; const ok = (c, what) => { checks++; if (!c) { failed
   GUARD_CHAINS.clear();
   ok(r.stop === 'divergence' && r.tried === 1, `the change at the chain of an unreached statement's container is tried first (stop ${r.stop}, tried ${r.tried})`);
 }
+// 1f. front-keep (design/read-chain-order.md "A kept try at a frontier chain"): two starts; from the first, the change at the
+// unreached statement's chain runs more statements (kept, no new site), and its own next change is the witness. Under
+// idle-moves-breadth the kept entry waits below the start not opened yet: the first start's ten other changes and the
+// second start's eleven go before it (the witness is try 14). With the rule it is explored next (try 3 at most)
+{
+  const draws = [0, 1].map(() => ({ b: 0, k: 0, ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`z${i}`, 0])) }));
+  const inputOf = (recipe) => { const inputs = [structuredClone(draws[recipe.from])]; return applyRecipe(inputs, recipe) ? inputs : null; };
+  const run = async (recipe) => { const inputs = inputOf(recipe); if (!inputs) return { status: 'skip' }; const q = inputs[0], last = recipe.changes.at(-1); return { status: q.b === 1 && q.k === 1 ? 'diff' : 'equal', hits: new Set([...(q.b === 1 ? ['C:9T'] : []), ...(q.b === 1 && q.k === 1 ? ['C:s0'] : [])]), deeper: !!last && last.at[1] === 'b' }; }; // C:9T: a branch outcome of the unit the change at b moves (no target)
+  const changes = async (recipe) => [...(recipe.changes.some((c) => c.at[1] === 'b') ? [{ at: [0, 'k'], op: 'set', value: 1, tier: 0, meet: true }] : [{ at: [0, 'b'], op: 'set', value: 1, tier: 0, meet: true }]), ...Array.from({ length: 10 }, (_, i) => ({ at: [0, `z${i}`], op: 'set', value: 1, tier: 0 }))];
+  GUARD_CHAINS.clear(); GUARD_CHAINS.set('C:s0', [['param:0', 'b']]);
+  const r = await searchInputs({ seed: 1, targets: ['C:s0'], start: [{ input: 0, hits: new Set() }, { input: 1, hits: new Set() }], run, changes, maxInputs: 60, maxMs: 60_000 });
+  GUARD_CHAINS.clear();
+  ok(r.stop === 'divergence' && r.tried <= 3, `a kept try whose change was at the frontier chain is explored next: the witness within three tries, not after the other start's changes (stop ${r.stop}, tried ${r.tried})`);
+}
 if (failed) { console.log(`reach-order: ${failed} of ${checks} check(s) failed`); process.exit(1); }
 console.log(`reach-order: ${checks} checks pass`);
