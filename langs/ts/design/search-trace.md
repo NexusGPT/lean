@@ -12,9 +12,9 @@ the real tries could not be read to see where the two part.
 
 `LEAN_MEASURE_SEARCH=1`, an operator's setting (exec/env-names.json, class operator, as LEAN_MEASURE_RECIPES): the
 search keeps one entry a try on its summary, key `trace`:
-`[n, start, status, marks, fresh targets, changes, the last change]`: the try's number, the drawn input it started
+`[n, start, status, marks, fresh targets, changes, the last change, the run's end]`: the try's number, the drawn input it started
 from, `equal` / `diff` / `skip`, the marks `f` (further), `d` (deeper), `r` (a new read), how many targets no earlier try
-reached, how many changes the recipe holds, the text of its last change cut at 200 characters. At most 300 entries; the
+reached, how many changes the recipe holds, the text of its last change cut at 200 characters, how the candidate's run ended (`returned`, or `threw` and the head of the message; empty on the written-test search of a new unit). At most 300 entries; the
 resumed turns write to the same list. The row's reach words carry it (`reach.words.search.trace`, reach-row.mjs), and a
 new unit's written-test search carries its own in its record.
 

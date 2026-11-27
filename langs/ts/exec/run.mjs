@@ -82,7 +82,7 @@ import { factMarks, factHook, notCallableIn } from './callee-trace.mjs'; // the 
 import { noteSource, testStandIns } from './called.mjs';
 import { readMarks } from './hunk-proposals.mjs';
 import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) class meets
-import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, parseMeetInput, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
+import { MEASURE_SEARCH, searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, parseMeetInput, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow, cpuMs as threadCpuMilliseconds } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { TARGET_LIMIT, noteTargetObservation, moduleGuard, throwClass, collectCallNames } from './target-facts.mjs';
@@ -4840,6 +4840,7 @@ async function runPairOnce(opts) {
       step('search', recipe.from); const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const [oP, oC] = await observeBoth(sides, false); return searchFree({ sides, oP, oC }, () => mountSides(recipe.from, recipe)); };
     const statusOf = ({ sides, oP, oC }) => { if (oP.harness || oC.harness || oP.impure || oC.impure) return 'skip'; if (JSON.stringify(oP) === JSON.stringify(oC)) return 'equal'; return undecidedDrives(oP, oC) || unloadableOnly(oP, oC, sides) ? 'equal' : 'diff'; };
     let unconfirmed = 0;
+    const endWords = (o) => { if (!(o?.outcome && Object.hasOwn(o.outcome, 'threw'))) return 'returned'; const raw = o.raw && Object.hasOwn(o.raw, 'threw') ? o.raw.threw : null, t = o.outcome.threw; const said = raw && typeof raw === 'object' && typeof raw.message === 'string' ? `${raw.name ?? 'Error'}: ${raw.message}` : typeof t?.message === 'string' ? `${t.$error ?? t.name ?? 'Error'}: ${t.message}` : typeof t === 'string' ? t : JSON.stringify(t); return `threw ${String(said).slice(0, 100)}`; }; // (design/search-trace.md) the measuring aid: how the candidate's run of a try ended
     const run = async (recipe) => {
       const a = await pairOf(recipe); if (!a) return { status: 'skip' };
       ran0(a.sides); noteRun(a.sides);
@@ -4853,11 +4854,11 @@ async function runPairOnce(opts) {
         noteTargetObservation(behaviourRecords.parent, a.sides.parent.env, a.oP, true);
         noteTargetObservation(behaviourRecords.candidate, a.sides.candidate.env, a.oC, true);
       }
-      if (status !== 'diff') return { status, hits, further, deeper, newRead, places };
+      if (status !== 'diff') return { status, hits, further, deeper, newRead, places, ...(MEASURE_SEARCH ? { end: endWords(a.oC) } : {}) };
       withdrawDraws(); // (m-hard-ask, phase-keeps) the sides differ: the draws-only hold no longer speaks for the unit
       const b = await pairOf(recipe); // the replay: the same recipe on fresh environments must give the same two observations
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', hits }; }
-      return { status, hits, ...a };
+      return { status, hits, ...a, ...(MEASURE_SEARCH ? { end: endWords(a.oC) } : {}) };
     };
     const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...(bl?.replies ?? []), ...cellWriteChanges(bl?.answered ?? []), ...unblockChanges(bl?.answered ?? [], !!bl?.threw, bl?.deref ?? null), ...ownDerefChanges(bl?.ownNull), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...conversionChanges(bl?.answered ?? [], sPlan.conversions), ...shapeRepairChanges(sides.parent.inputs, bl?.shape ?? null), ...(mt?.absent ?? []), ...(mt?.world ?? []), ...classMeetChanges(mt?.pairs ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true, reads: readsBy.get(meetKey(recipe)) ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
     const onDiff = reach ? async (r, recipe) => { // a divergence the search found: a site per differing field, as a draw's (keepDifference)

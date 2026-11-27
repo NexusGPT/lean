@@ -22,9 +22,10 @@ const one = (on) => { const env = {...process.env}; delete env.LEAN_MEASURE_SEAR
 const on = one(true), off = one(false), t = on.trace;
 ok(on.verdict === 'WITNESS' && off.verdict === 'WITNESS', `both runs find the witness (${on.verdict}, ${off.verdict}; ${on.error ?? off.error ?? ''})`);
 ok(Array.isArray(t) && t.length >= 1 && t.length <= 300, `with the setting the search summary holds its tries (${JSON.stringify(t)?.slice(0, 200)})`);
-ok(Array.isArray(t) && t.every((e) => Array.isArray(e) && e.length === 7 && Number.isInteger(e[0]) && ['equal', 'diff', 'skip'].includes(e[2]) && typeof e[3] === 'string' && Number.isInteger(e[4]) && Number.isInteger(e[5]) && typeof e[6] === 'string' && e[6].length <= 200), 'each try: its number, its start, its status, its marks, its fresh targets, its changes, the last change cut at 200');
+ok(Array.isArray(t) && t.every((e) => Array.isArray(e) && e.length === 8 && typeof e[7] === 'string' && Number.isInteger(e[0]) && ['equal', 'diff', 'skip'].includes(e[2]) && typeof e[3] === 'string' && Number.isInteger(e[4]) && Number.isInteger(e[5]) && typeof e[6] === 'string' && e[6].length <= 200), 'each try: its number, its start, its status, its marks, its fresh targets, its changes, the last change cut at 200');
 ok(Array.isArray(t) && t.at(-1)?.[2] === 'diff' && /site\.base/.test(String(t.at(-1)?.[6])), `the last try is the witness, by the leaf the parser threw on (${JSON.stringify(t?.at(-1))})`);
 ok(Array.isArray(t) && t.length === on.tried, `one entry a try (${t?.length} of ${on.tried})`);
+ok(Array.isArray(t) && /^(returned$|threw )/.test(String(t.at(-1)?.[7])), `a try says how its run ended (${JSON.stringify(t?.at(-1)?.[7])})`);
 ok(JSON.stringify(on.words) === JSON.stringify(t), "the row's reach words carry the tries");
 ok(off.has === false && off.words === null, 'without the setting the summary and the words have no such key');
 ok(JSON.stringify([on.tried, on.kept, on.stop, on.reached]) === JSON.stringify([off.tried, off.kept, off.stop, off.reached]), `the search is the same with and without it (${JSON.stringify([on.tried, on.kept, on.stop, on.reached])} / ${JSON.stringify([off.tried, off.kept, off.stop, off.reached])})`);
@@ -36,7 +37,7 @@ const newUnit = (set) => { const env = {...process.env}; delete env.LEAN_MEASURE
   try { return (JSON.parse(r.stdout).certificate?.newUnit?.records ?? []).find((x) => x.kind === 'new:proposed-test')?.search ?? null; } catch { return null; } };
 const nOn = newUnit(true), nOff = newUnit(false);
 ok(!!nOn && !!nOff && nOn.tried >= 1 && nOn.tried === nOff.tried && nOn.kept === nOff.kept && nOn.stop === nOff.stop, `a new unit's written-test search is the same with and without the setting (${JSON.stringify([nOn?.tried, nOn?.kept, nOn?.stop])} / ${JSON.stringify([nOff?.tried, nOff?.kept, nOff?.stop])})`);
-ok(Array.isArray(nOn?.trace) && nOn.trace.length === Math.min(nOn.tried, 300) && nOn.trace.every((e) => Array.isArray(e) && e.length === 7), `with the setting its record holds the tries (${JSON.stringify(nOn?.trace)?.slice(0, 160)})`);
+ok(Array.isArray(nOn?.trace) && nOn.trace.length === Math.min(nOn.tried, 300) && nOn.trace.every((e) => Array.isArray(e) && e.length === 8), `with the setting its record holds the tries (${JSON.stringify(nOn?.trace)?.slice(0, 160)})`);
 ok(!!nOff && !Object.hasOwn(nOff, 'trace'), 'without the setting its record has no such key');
 for (const m of failed) console.log(`FAIL ${m}`);
 console.log(`search-trace: ${checks} checks, ${failed.length} failed`);
