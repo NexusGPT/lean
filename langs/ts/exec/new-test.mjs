@@ -3278,7 +3278,7 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
   // the writer's bound holds the share, and the test's text and runs after it keep theirs. LEAN_BREAK=hs-unreached-budget
   if (r.resume && searchOwn.ms - r.spentMs > 0) r = await r.resume(searchOwn.ms - r.spentMs);
   const out = [...found.values()].map(({ c, recipe }, k) => { const o = withRunRecord({ ...c, i: SEARCH_INDEX + k, draw: recipe.from, recipe, search: recipeText(recipe) }, c); for (const x of ['replay', 'builtOnStandIn']) if (c[x] !== undefined) Object.defineProperty(o, x, { value: c[x], enumerable: false }); return o; }); // a member's case keeps its replay (the same draw and changes on a receiver built again)
-  const summary = { targets: plan.targets.length, statements: missed.length, completed: missed.filter((t) => done.has(t)).length, tried: r.tried, kept: out.length, replays, unsettled, refused, stop: r.stop, bound: r.bound, ...(r.turns ? { turns: r.turns } : {}), ...(r.resumed ? { resumed: r.resumed } : {}), recipes: out.map((c) => c.search) };
+  const summary = { targets: plan.targets.length, statements: missed.length, completed: missed.filter((t) => done.has(t)).length, tried: r.tried, kept: out.length, replays, unsettled, refused, stop: r.stop, bound: r.bound, ...(r.turns ? { turns: r.turns } : {}), ...(r.resumed ? { resumed: r.resumed } : {}), ...(r.trace ? { trace: r.trace } : {}), recipes: out.map((c) => c.search) }; // trace (design/search-trace.md): the tries, when the operator asked for them
   return { cases: out, summary };
 }
 

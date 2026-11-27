@@ -28,6 +28,16 @@ ok(Array.isArray(t) && t.length === on.tried, `one entry a try (${t?.length} of 
 ok(JSON.stringify(on.words) === JSON.stringify(t), "the row's reach words carry the tries");
 ok(off.has === false && off.words === null, 'without the setting the summary and the words have no such key');
 ok(JSON.stringify([on.tried, on.kept, on.stop, on.reached]) === JSON.stringify([off.tried, off.kept, off.stop, off.reached]), `the search is the same with and without it (${JSON.stringify([on.tried, on.kept, on.stop, on.reached])} / ${JSON.stringify([off.tried, off.kept, off.stop, off.reached])})`);
+// part 2 (design/search-trace.md): a unit no parent holds. Its written test's search (exec/new-test.mjs reachSearch) keeps
+// its tries in its record under the setting. Pair: tests/pairs/new_unit_test_search (unit route: the draws complete 4 of
+// 6 statements, the search the rest), run through check.mjs as tests/new-unit-test.mjs runs it
+const newUnit = (set) => { const env = {...process.env}; delete env.LEAN_MEASURE_SEARCH; if (set) env.LEAN_MEASURE_SEARCH = '1';
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('../check.mjs', import.meta.url)), '--candidate', fileURLToPath(new URL('./pairs/new_unit_test_search/candidate.ts', import.meta.url)), '--unit', 'route', '--n', '30', '--no-project', '--json'], {env, encoding: 'utf8', maxBuffer: 1 << 26});
+  try { return (JSON.parse(r.stdout).certificate?.newUnit?.records ?? []).find((x) => x.kind === 'new:proposed-test')?.search ?? null; } catch { return null; } };
+const nOn = newUnit(true), nOff = newUnit(false);
+ok(!!nOn && !!nOff && nOn.tried >= 1 && nOn.tried === nOff.tried && nOn.kept === nOff.kept && nOn.stop === nOff.stop, `a new unit's written-test search is the same with and without the setting (${JSON.stringify([nOn?.tried, nOn?.kept, nOn?.stop])} / ${JSON.stringify([nOff?.tried, nOff?.kept, nOff?.stop])})`);
+ok(Array.isArray(nOn?.trace) && nOn.trace.length === Math.min(nOn.tried, 300) && nOn.trace.every((e) => Array.isArray(e) && e.length === 7), `with the setting its record holds the tries (${JSON.stringify(nOn?.trace)?.slice(0, 160)})`);
+ok(!!nOff && !Object.hasOwn(nOff, 'trace'), 'without the setting its record has no such key');
 for (const m of failed) console.log(`FAIL ${m}`);
 console.log(`search-trace: ${checks} checks, ${failed.length} failed`);
 process.exit(failed.length ? 1 : 0);
