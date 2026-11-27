@@ -48,6 +48,14 @@ read). A receiver that is `undefined` or `null` whose `o` is a plain record of t
 tier, as for a plain record. The element's members come next as before (the names the callback unpacks).
 Syntax and identity only: no repository, package, unit or member name is read.
 
+## A chained list method
+
+`xs.filter(f).map(g)`: the receiver of the second call is the first call's result, a list whose elements are the
+first list's (a filter, a slice of them) or made from them. The site is marked on that call result as on a name: the
+names the second callback unpacks are members of the elements it is handed. Read on the pair later_lookup of
+tests/past-reach.mjs: the id unpacked after a filter was no held member, so nothing could give it a value.
+Switch `LEAN_BREAK=list-receivers-chained`.
+
 ## Test
 
 tests/list-receivers.mjs, pairs join_filter (a pattern parameter), join_filter_member (a member read), join_no_filter

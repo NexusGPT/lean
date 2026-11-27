@@ -1044,6 +1044,7 @@ async function adviceLabels(add) {
     ['search-trace', scriptRow('runtime', 'search-trace', 'a measuring aid: with the operator setting the input search keeps its tries on the record', [path.join(here, 'search-trace.mjs')], lastLine)],
     ['list-receivers', scriptRow('runtime', 'list-receivers', 'what a list method with a callback is called on is a list; the names its callback unpacks are members of its elements', [path.join(here, 'list-receivers.mjs')], lastLine)],
     ['diff-steps', scriptRow('runtime', 'diff-steps', 'a try whose two sides differ through another hunk is still a step of the climb', [path.join(here, 'diff-steps.mjs')], lastLine)],
+    ['past-reach', scriptRow('runtime', 'past-reach', 'the search goes on past reach, aimed at what reads what the changed statement wrote', [path.join(here, 'past-reach.mjs')], lastLine)],
     ['parser-input-texts', scriptRow('runtime', 'parser-input-texts', 'a plain string a built-in parser throws on is met by its value', [path.join(here, 'parser-input-texts.mjs')], lastLine)],
     ['common-world', scriptRow('runtime', 'common-world', 'one world for the two sides of an input: the first asker draws, the other side takes it', [path.join(here, 'common-world.mjs')], lastLine)],
     ['cpu-cut-inputs', scriptRow('runtime', 'cpu-cut-inputs', 'read input cost and size from the existing processor-cut record', [path.join(here, 'cpu-cut-inputs.mjs')], lastLine)],

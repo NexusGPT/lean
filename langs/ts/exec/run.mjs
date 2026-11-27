@@ -290,6 +290,7 @@ export function listedMeetChanges(side) {
 }
 export function absentMeetChanges(side, pairs) {
   const bs = []; for (const m of pairs) if (m.a === undefined && m.at === undefined && !m.empty) for (const b of m.bs) if (b !== null && b !== undefined && !bs.some((x) => Object.is(x, b))) bs.push(b);
+  for (const m of pairs) if (m.absentKey && m.at === undefined && m.a !== undefined && m.a !== null && !bs.some((x) => Object.is(x, m.a))) bs.push(m.a); // (the lead, design/past-reach.md "An absent key") the mirror: a lookup by a value misses a collection that holds an absent key (search.mjs meetPairOf absentKey; LEAN_BREAK=absent-key-join there)
   if (!bs.length) return [];
   const out = [];
   for (const { o, k } of side.env.siteState.held ?? []) {

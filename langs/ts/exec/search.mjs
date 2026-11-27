@@ -979,7 +979,8 @@ export function meetTable(sf, spans) {
       // LEAN_BREAK=list-receivers: none
       if (ts.isCallExpression(n) && !broken('list-receivers') && ts.isPropertyAccessExpression(n.expression) && !n.expression.questionDotToken && ts.isIdentifier(n.expression.name) && LIST_CALLBACKS.has(n.expression.name.text) && n.arguments.length >= 1) {
         const cb = unparen(n.arguments[0]), r = unparen(n.expression.expression);
-        if (cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) && r && (ts.isIdentifier(r) || ts.isPropertyAccessExpression(r)) && !(r.flags & ts.NodeFlags.OptionalChain) && !out.some((y) => y.key === keyOf(r))) {
+        const chained = ts.isCallExpression(r) && ts.isPropertyAccessExpression(r.expression) && ts.isIdentifier(r.expression.name) && LIST_CALLBACKS.has(r.expression.name.text) && !broken('list-receivers-chained'); // (design/list-receivers.md "A chained list method") `xs.filter(f).map(g)`: the second receiver is the first call's result
+        if (cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) && r && (ts.isIdentifier(r) || ts.isPropertyAccessExpression(r) || chained) && !(r.flags & ts.NodeFlags.OptionalChain) && !out.some((y) => y.key === keyOf(r))) {
           const p = cb.parameters[n.expression.name.text.startsWith('reduce') ? 1 : 0];
           const names = p && ts.isObjectBindingPattern(p.name) ? p.name.elements.filter((e) => !e.dotDotDotToken && ts.isIdentifier(e.name) && (!e.propertyName || ts.isIdentifier(e.propertyName))).map((e) => (e.propertyName ?? e.name).text).slice(0, 4) : [];
           out.push({ k: out.length, key: keyOf(r), kind: 'listed', names });
@@ -1289,7 +1290,7 @@ export function meetPairOf(held, v) {
     if (v && typeof v === 'object' && !isHandle(v) && held.obj && !held.has(v) && !broken('input-holds')) return { a: undefined, bs: [], lookup: true, holds: held.obj, obj: v };
     if (!meetPrimitive(v) || held.has(v)) return null;
     const ks = [], at = []; for (const k of held.keys) { if (meetPrimitive(k) && !Object.is(k, v) && ks.length < MEET_KEYS) ks.push(k); else if (isHandle(k) && at.length < MEET_KEYS) at.push(String(k.__fakePath)); }
-    const out = [...(ks.length ? [{ a: v, bs: ks, lookup: true }] : []), ...at.map((p) => ({ a: undefined, at: p, bs: [v], lookup: true })), ...(!held.keys.length && v !== null && v !== undefined && !broken('hs-meet-callees') ? [{ a: v, bs: [], lookup: true, empty: true, ...(held.obj && !Array.isArray(held.obj) && !broken('collection-holds') ? { holds: held.obj, lit: v } : {}) }] : [])]; // (the lead, design/collection-holds.md) an empty Set or Map may hold the looked-up primitive (a list takes it by worldListChanges) // (lane hs-meet-callees) an empty collection: its argument is what an empty list of the world may hold (worldListChanges)
+    const out = [...(ks.length ? [{ a: v, bs: ks, lookup: true }] : []), ...(v !== null && v !== undefined && held.keys.some((k) => k === undefined) && !broken('absent-key-join') ? [{ a: v, bs: [], lookup: true, absentKey: true }] : []) /* (the lead, design/past-reach.md "An absent key") the collection holds an absent key: a held absent member may take the looked-up value (run.mjs absentMeetChanges) */, ...at.map((p) => ({ a: undefined, at: p, bs: [v], lookup: true })), ...(!held.keys.length && v !== null && v !== undefined && !broken('hs-meet-callees') ? [{ a: v, bs: [], lookup: true, empty: true, ...(held.obj && !Array.isArray(held.obj) && !broken('collection-holds') ? { holds: held.obj, lit: v } : {}) }] : [])]; // (the lead, design/collection-holds.md) an empty Set or Map may hold the looked-up primitive (a list takes it by worldListChanges) // (lane hs-meet-callees) an empty collection: its argument is what an empty list of the world may hold (worldListChanges)
     return out.length ? out : null;
   }
   // (lane w9di) a lookup of text in a string (`s.indexOf(x)`, `s.includes(x, from)`): the receiver met with itself and one
@@ -1337,6 +1338,7 @@ export const REPEAT_CLIMBS = 2;
 // up to this many equalities on one record is met a conjunct at a time; past it a chain that only grows its reads (a loop
 // that compares one more element each run) stops climbing. Each keep is one entry more on the stack, never a run more
 export const NEW_READ_DEPTH = 8;
+export const PAST_REACH = 40; // (design/past-reach.md) the tries the search makes past reach, aimed at what reads what the reached statement wrote
 // (lane m-reach, design/m-reach-class-meets.md) a class test the run evaluated false on a handle of the world (an input the
 // draw made a handle, or an answer): the handle may be an object of that class, as the program's own test asks. The pair
 // names the handle's path and the class by its name; classMeetChanges makes the change `proto:<name>` at that path
@@ -1761,6 +1763,11 @@ export function guardChains(sf, unit, table, targets, statements = null) { // st
     if (ts.isForOfStatement(n) && ts.isVariableDeclarationList(n.initializer) && n.initializer.declarations.length === 1 && ts.isIdentifier(n.initializer.declarations[0].name) && !binds.has(n.initializer.declarations[0].name.text)) binds.set(n.initializer.declarations[0].name.text, { e: n.expression, elem: true });
     if (unpackOn && ts.isVariableDeclaration(n) && isPattern(n.name) && n.initializer && n.parent && (n.parent.flags & ts.NodeFlags.Const)) unpack(n.name, (name, keys) => { if (!binds.has(name) && !params.has(name)) binds.set(name, { e: n.initializer, elem: false, keys }); });
     if (unpackOn && ts.isForOfStatement(n) && ts.isVariableDeclarationList(n.initializer) && n.initializer.declarations.length === 1 && isPattern(n.initializer.declarations[0].name)) unpack(n.initializer.declarations[0].name, (name, keys) => { if (!binds.has(name) && !params.has(name)) binds.set(name, { e: n.expression, elem: true, keys }); });
+    if (!broken('use-chains') && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.name) && LIST_CALLBACKS.has(n.expression.name.text) && n.arguments.length >= 1) { // (design/past-reach.md) the element name of a list-method callback leads to the receiver's element
+      const cb = n.arguments[0], p = cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) ? cb.parameters[n.expression.name.text.startsWith('reduce') ? 1 : 0] : null;
+      if (p && ts.isIdentifier(p.name)) { if (!binds.has(p.name.text) && !params.has(p.name.text)) binds.set(p.name.text, { e: n.expression.expression, elem: true }); }
+      else if (p && unpackOn && isPattern(p.name)) unpack(p.name, (name, keys) => { if (!binds.has(name) && !params.has(name)) binds.set(name, { e: n.expression.expression, elem: true, keys }); });
+    }
     ts.forEachChild(n, visit);
   };
   visit(node);
@@ -1801,13 +1808,28 @@ export function guardChains(sf, unit, table, targets, statements = null) { // st
   // up to the unit. LEAN_BREAK=statement-chains: none
   if (!broken('statement-chains')) for (const s of statements ?? []) {
     let at = null; const find = (n) => { if (n.getStart(sf) <= s.start && n.end >= s.end) { at = n; ts.forEachChild(n, find); } }; find(node);
-    const chains = [];
-    for (let n = at; n && n !== node && n.parent; n = n.parent) {
+    const containersInto = (from, chains) => { for (let n = from; n && n !== node && n.parent; n = n.parent) {
       const p = n.parent;
       if ((ts.isForOfStatement(p) || ts.isForInStatement(p)) && p.statement === n) readsInto(p.expression, chains);
       else if ((ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && ts.isCallExpression(p) && p.arguments.includes(n) && ts.isPropertyAccessExpression(p.expression) && ts.isIdentifier(p.expression.name) && LIST_CALLBACKS.has(p.expression.name.text)) readsInto(p.expression.expression, chains);
-    }
+    } return chains; };
+    const chains = containersInto(at, []);
     if (chains.length) out.set(s.tag, chains.slice(0, 16));
+    // (design/past-reach.md) what reads what the statement wrote: the locals it writes (the root name of a call's receiver
+    // or of an assignment's left side, a declared name; never a parameter), then every later expression that reads one, with
+    // its containers: the tag `<tag>>`. LEAN_BREAK=use-chains: none
+    if (!broken('use-chains') && at && at.end === s.end) {
+      const rootName = (e) => { e = strip(e); while (e && (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e) || ts.isCallExpression(e))) e = strip(e.expression); return e && ts.isIdentifier(e) ? e.text : null; };
+      const wrote = new Set();
+      if (ts.isExpressionStatement(at)) { const x = strip(at.expression); if (x && ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression)) { const r = rootName(x.expression.expression); if (r) wrote.add(r); } else if (x && ts.isBinaryExpression(x) && x.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && x.operatorToken.kind <= ts.SyntaxKind.LastAssignment) { const r = rootName(x.left); if (r) wrote.add(r); } }
+      else if (ts.isVariableStatement(at)) for (const d of at.declarationList.declarations) { if (ts.isIdentifier(d.name)) wrote.add(d.name.text); else if (isPattern(d.name)) unpack(d.name, (name) => wrote.add(name)); }
+      for (const w of [...wrote]) if (params.has(w)) wrote.delete(w);
+      const uses = [];
+      const seek = (n) => { if (ts.isIdentifier(n) && wrote.has(n.text) && n.getStart(sf) >= s.end && uses.length < 8 && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) && !((ts.isVariableDeclaration(n.parent) || ts.isBindingElement(n.parent) || ts.isParameter(n.parent)) && n.parent.name === n)) { let top = n; while (top.parent && (((ts.isPropertyAccessExpression(top.parent) || ts.isElementAccessExpression(top.parent) || ts.isCallExpression(top.parent)) && top.parent.expression === top))) top = top.parent; uses.push(top); } ts.forEachChild(n, seek); };
+      if (wrote.size) seek(node);
+      const used = []; for (const u of uses) { readsInto(u, used); containersInto(u, used); }
+      if (used.length) out.set(`${s.tag}>`, used.slice(0, 16));
+    }
   }
   return out;
 }
@@ -2513,7 +2535,8 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     const placed = all.map((c, i) => { const k = `${c.tier}|${JSON.stringify(c.at)}`; const m = nth.get(k) ?? 0; nth.set(k, m + 1); const kk = `${c.tier}|${kindOf(c)}`, km = kn.get(kk) ?? 0; kn.set(kk, km + 1); return { c, i, m: c.op === 'only' ? -1 : m, km: c.op === 'only' ? -1 : km, leaf: JSON.stringify(c.at) }; }); // (lane w9bf) a for-in key kept alone goes first in its tier: it chooses the branch the loop takes, a leaf's value moves within one
     if (!broken('read-chain-order') && GUARD_CHAINS.size) { // (lane m-hard-survivors, design/read-chain-order.md) the guards at the entry's frontier: a target not reached whose other outcome the entry's run took
       const front = [...T].filter((t) => !reached.has(t) && GUARD_CHAINS.has(t) && (other(t) ? e.hits?.has?.(other(t)) : /:s\d+$/.test(t) && !broken('statement-chains'))), chains = front.flatMap((t) => GUARD_CHAINS.get(t)); // ("A statement's containers") an unreached statement target that has chains is at every entry's frontier
-      for (const x of placed) { const r = chains.length ? chainMatch(placeSteps(x.c.at), chains) : { m: 0, whole: false }; x.whole = r.whole && r.m > 0 ? 0 : 1; x.cm = r.m; }
+      const used = past ? [...(goals ?? T)].filter((t) => reached.has(t) && GUARD_CHAINS.has(`${t}>`)).flatMap((t) => GUARD_CHAINS.get(`${t}>`)) : []; // (design/past-reach.md) past reach: what reads what the reached statement wrote
+      for (const x of placed) { const r = chains.length ? chainMatch(placeSteps(x.c.at), chains) : { m: 0, whole: false }; x.whole = r.whole && r.m > 0 ? 0 : 1; x.cm = r.m; if (used.length) { const u = chainMatch(placeSteps(x.c.at), used); if (u.whole && u.m > 0) { x.whole = 0; x.cm = Math.max(x.cm, u.m); x.use = true; } if (x.c.meet) x.whole = -1; } } // past reach the meets of the entry's own run go first: they are made for the gates that run met, a later lookup's join among them
     }
     // (m-hard-ask, design/idle-moves.md "the order within a kind") a change's turn among its kind's changes is its place in
     // the order the search takes without the turns (frontier chain, tier, the leaf's own n-th change, the leaves' rotation):
@@ -2523,7 +2546,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     // LEAN_BREAK=kind-turns-in-order: the turns counted in the given order, as idle-moves first made them
     const before = (a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i;
     if (idlePart('kinds') && !broken('kind-turns-in-order')) { const turns = new Map(); for (const x of [...placed].sort(before)) { if (x.c.op === 'only') continue; const kk = `${x.c.tier}|${kindOf(x.c)}`, t = turns.get(kk) ?? 0; turns.set(kk, t + 1); x.km = t; } }
-    return placed.sort((a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || (idlePart('kinds') ? a.km - b.km : 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i).map((x) => ({ c: x.c, leaf: x.leaf, done: false }));
+    return placed.sort((a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || (idlePart('kinds') ? a.km - b.km : 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i).map((x) => ({ c: x.c, leaf: x.leaf, done: false, ...(x.use ? { use: true } : {}) })); // use (design/past-reach.md): a change at a chain read past reach
   };
   // a leaf whose changes moved no branch outcome of the entry (every probe, either side) twice is inert: its other changes
   // wait until every live leaf's are tried
@@ -2547,14 +2570,20 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   // LEAN_BREAK=idle-moves: none of it, as before; LEAN_BREAK=idle-moves-<part>: that part alone off
   const idleOn = !broken('idle-moves'), idlePart = (p) => idleOn && !broken(`idle-moves-${p}`), idleSeen = new Set(), idleKey = (c, e) => `${e.root}>${broken('idle-once-by-reach') ? '' : `${[...(e.hits ?? [])].filter((h) => T.has(h)).sort().join(',')}>`}${JSON.stringify(c.at)}|${c.op}|${changeTexts(c)}`; // (m-hard-ask, design/idle-moves.md "idle once by reach") the same change from the same start at the same reached targets (the entry's hits that are target branches): an entry whose run completed a target the idle try's entry had not (an earlier conjunct passed) tries it again. LEAN_BREAK=idle-once-by-reach: per start alone, as before // the same change from the same start
   let idleSkipped = 0, idleTries = 0;
-  const pick = (e) => { let fallback = null; for (const o of e.ops) { if (o.done || !spare(o) || (only && !o.c.proposal)) continue; if (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock || o.c.proposal) return o; fallback ??= o; } return fallback; };
+  const pick = (e) => { let fallback = null; for (const o of e.ops) { if (o.done || !spare(o) || (only && !o.c.proposal)) continue; if (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock || o.c.proposal || o.use) return o; fallback ??= o; } return fallback; };
   // with onDiff (design/w9i-reach.md) a leaf found inert on one input is inert on every entry (inert: twice no probe
   // outcome that no input hit before), and when the top entry has live changes no more, the next entry down with a live
   // change goes first (its fallbacks wait too)
   const shared = onDiff ? { inert: new Set(), still: new Map(), seen: new Set(start.flatMap((x) => [...x.hits])) } : null;
   const open = async (e) => { if (!e.ops) { e.ops = await listFor(e); e.inert = shared?.inert ?? new Set(); e.still = shared?.still ?? new Map(); } };
-  const live = (e) => e.ops.find((o) => !o.done && spare(o) && (!only || o.c.proposal) && (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock || o.c.proposal)) ?? null;
+  const live = (e) => e.ops.find((o) => !o.done && spare(o) && (!only || o.c.proposal) && (!e.inert.has(o.leaf) || o.c.meet || o.c.unblock || o.c.proposal || o.use)) ?? null;
+  // (design/past-reach.md) past reach: when the search would stop on reach while a reached statement target of a hunk with
+  // no witness (goals) has chains of what reads what it wrote, it goes on for at most PAST_REACH tries. LEAN_BREAK=past-reach
+  let past = null; const pastOn = !!onDiff && !broken('past-reach'); // goals null: no hunk has a witness yet, every target is one
+  const pastOpen = () => [...(goals ?? T)].some((t) => reached.has(t) && GUARD_CHAINS.has(`${t}>`));
+  const pastStart = (stop) => { if (!pastOn || past || !pastOpen()) return false; past = { left: PAST_REACH, stop }; return true; };
   const loop = async () => { while (stack.length) {
+    if (past && (past.left-- <= 0 || !pastOpen())) return summary(past.stop, { ...proposalsOf(), past: PAST_REACH - Math.max(0, past.left + 1) });
     if (bounded()) return summary(only ?? 'input bound', proposalsOf());
     const over = overNow(); if (over) return summary(only ?? (over === 'bound' ? 'time bound' : over), proposalsOf());
     let e = stack[stack.length - 1];
@@ -2604,8 +2633,8 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
       fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (resumed) resumed.gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn
       kept.push({ recipe: recipeText(recipe), reached: fresh });
       if (keep) stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, places: r.places });
-      if (reached.size === T.size) { if (!proposing) return summary('every target branch reached'); only ??= 'every target branch reached'; } // with proposals the kept input's go first, then the other entries' left
-      if (resumed && reached.has(resumed.target)) { if (!proposing || aims().length || broken('operand-boundary-draws')) return summary('turn target reached'); only ??= 'turn target reached'; } // (lane m-hard-survivors, design/operand-boundary-draws.md) the turn reached the last changed statement or split: the hunk proposals of the inputs that ran it go first, as on every target reached, before the search stops
+      if (reached.size === T.size && !pastStart('every target branch reached') && !past) { if (!proposing) return summary('every target branch reached'); only ??= 'every target branch reached'; } // with proposals the kept input's go first, then the other entries' left
+      if (resumed && reached.has(resumed.target) && !pastStart('turn target reached') && !past) { if (!proposing || aims().length || broken('operand-boundary-draws')) return summary('turn target reached'); only ??= 'turn target reached'; } // (lane m-hard-survivors, design/operand-boundary-draws.md) the turn reached the last changed statement or split: the hunk proposals of the inputs that ran it go first, as on every target reached, before the search stops
     }
   }
   return summary(only ?? 'no change left', proposalsOf()); };
