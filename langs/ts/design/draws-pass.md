@@ -49,3 +49,27 @@ existing hang fault's form. tests/draws-pass.mjs:
 
 It raises no budget and gives a unit no more than the run's own per-unit bound (120 s at most): a unit whose draws need
 more stays cut, its row naming both passes.
+
+## A search still climbing (the lead, 27 Nov)
+
+The pass above takes a unit lane B's bound CUT. A unit that had the run's whole per-unit bound and whose search stopped
+on its time bound while it was still reaching new targets had no second turn, even in a run that ended with most of
+its budget unspent. Measured on the hard set (27 Nov): one unit reaches 9 of its 10 changed statements at the bound
+(94 s used of a 90 s ceiling, unit 120 s, about 0.9 s a try) and its run ends with 420 CPU seconds spent; with the unit
+at 240 s (an experiment, one constant) the planted change is found. In the whole run h108-c53, 11 of 825 unit rows with
+a search record stop on time with no witness and a changed statement unreached.
+
+Rule (pr.mjs climbingRow, drawsPass): a row joins the pass when its verdict is ASK, its search stopped on `time bound`,
+the search kept an input or a turn reached its target (it was climbing, not stalled), and a changed statement is still
+unreached. Its second turn takes an even share of what the budget has left among the units still to go, at most
+CLIMB_TURN (2) times the run's own per-unit bound, never past the budget, and only where that share is over the bound
+of its first turn (kept per unit as it starts). The unit runs again from its start: the first turn's search is not
+carried. Its new row stands and names both passes (`drawsPass.climbing`); the run counts them (`stop.drawsPass.climbing`).
+A cut unit's second turn is unchanged (at most the run's own bound).
+
+Switch `LEAN_BREAK=climb-pass`. Test: tests/draws-pass.mjs, the climb checks: an injected climb
+(`LEAN_LEDGER_TEST_FAULT=climb-at:<unit>:<k>`, a count, never a time) with the rule removed (the row stays, no pass),
+with it (decided on a bound over 120 s), and twice (again, said so).
+
+What it costs: a run with such a unit and budget left spends up to twice the per-unit bound more on it. It raises no
+budget: the time of a pull request stays under the budget the caller gave.

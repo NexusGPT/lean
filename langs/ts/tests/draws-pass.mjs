@@ -49,10 +49,22 @@ try {
   const again = await run('draws_pass_heavy', twice), a2 = again.rows.find((r) => r.unit === 'a');
   check('cut again: a keeps the cut and its row says both passes', cut(a2) && a2?.drawsPass?.cutAgain === true, j(a2?.drawsPass));
   check('cut again: the stop counts 1 run again, 1 cut again', again.stop?.drawsPass?.ran === 1 && again.stop.drawsPass.cutAgain === 1 && again.stop.drawsPass.decided === 0, j(again.stop?.drawsPass));
+  // (the lead, design/draws-pass.md "A search still climbing") the injected climb: `a` ends its first turn(s) as a unit whose
+  // search stopped on its time bound while it was still reaching targets
+  const climb1 = { LEAN_LEDGER_TEST_FAULT: 'climb-at:a:1' }, climb2 = { LEAN_LEDGER_TEST_FAULT: 'climb-at:a:2' }, climbing = (r) => r?.verdict === 'ASK' && /the injected climb/.test(String(r?.reason ?? ''));
+  const cOld = await run('draws_pass_heavy', { ...climb1, LEAN_BREAK: 'climb-pass' }), cNow = await run('draws_pass_heavy', climb1);
+  const c0 = cOld.rows.find((r) => r.unit === 'a'), c1 = cNow.rows.find((r) => r.unit === 'a');
+  check('climb, rule removed: a keeps the row of a search stopped on its time, and no pass is named', climbing(c0) && !cOld.stop?.drawsPass && !c0?.drawsPass, `${c0?.verdict}: ${String(c0?.reason).slice(0, 120)} | ${j(cOld.stop?.drawsPass)}`);
+  check('climb: the second pass ran a again and it is decided', c1 && !climbing(c1) && ['PASS-bounded', 'PASS-proved', 'WITNESS'].includes(c1.verdict), `${c1?.verdict}: ${String(c1?.reason).slice(0, 160)}`);
+  check('climb: its row names both passes, the second bound over the first and over the run\'s own bound of 120', c1?.drawsPass?.climbing === true && c1.drawsPass.cutAgain === false && c1.drawsPass.secondSeconds > c1.drawsPass.firstBoundSeconds && c1.drawsPass.secondSeconds > 120 && c1.drawsPass.secondSeconds <= 240, j(c1?.drawsPass));
+  check('climb: the stop counts the pass (1 climbing, 1 run again, 1 decided)', cNow.stop?.drawsPass?.climbing === 1 && cNow.stop.drawsPass.ran === 1 && cNow.stop.drawsPass.decided === 1, j(cNow.stop?.drawsPass));
+  check('climb: the other rows are as with the rule removed', j(cNow.rows.filter((r) => r.unit !== 'a')) === j(cOld.rows.filter((r) => r.unit !== 'a')));
+  const cAgain = await run('draws_pass_heavy', climb2), c2 = cAgain.rows.find((r) => r.unit === 'a');
+  check('climb again: a keeps its row and says both passes; the stop counts 1 run again, 1 again', climbing(c2) && c2?.drawsPass?.cutAgain === true && c2.drawsPass.climbing === true && cAgain.stop?.drawsPass?.ran === 1 && cAgain.stop.drawsPass.cutAgain === 1 && cAgain.stop.drawsPass.decided === 0, `${j(c2?.drawsPass)} | ${j(cAgain.stop?.drawsPass)}`);
   const broke = await run('draws_pass_broke', once);
   check('no budget left: no second pass, and the stop says so', broke.stop?.drawsPass && broke.stop.drawsPass.ran === 0 && /no budget left/.test(String(broke.stop.drawsPass.skipped)), j(broke.stop?.drawsPass) + ' | ' + j(calm(broke.stop)));
   const small = await run('unit_budget_small'), smallOld = await run('unit_budget_small', { LEAN_BREAK: 'draws-pass' });
-  check('every run is on the counted clock', [old, now, again, broke, small, smallOld].every((r) => r.stop?.clock === 'turns'), j([old, now, again, broke, small, smallOld].map((r) => r.stop?.clock)));
+  check('every run is on the counted clock', [old, now, again, cOld, cNow, cAgain, broke, small, smallOld].every((r) => r.stop?.clock === 'turns'), j([old, now, again, cOld, cNow, cAgain, broke, small, smallOld].map((r) => r.stop?.clock)));
   check('no cut unit: the stop and the rows equal the run with the rule removed', j(calm(small.stop)) === j(calm(smallOld.stop)) && j(small.rows) === j(smallOld.rows) && !('drawsPass' in (small.stop ?? {})), `${j(calm(small.stop))} | ${j(calm(smallOld.stop))}`);
 } finally {
   if (process.env.LEAN_DP_DUMP) fs.writeFileSync(process.env.LEAN_DP_DUMP, JSON.stringify(dump, null, 1));
