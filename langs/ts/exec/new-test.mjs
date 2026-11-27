@@ -3241,7 +3241,7 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
   const hitsOf = (c) => new Set([...(c.reached ?? []), ...(c.taken ?? [])].filter((h) => usableSet.has(c) || !miss.has(h)));
   const T = new Set(plan.targets), got = new Set(cases.filter((c) => !callAsks(c)).flatMap((c) => [...hitsOf(c)]).filter((h) => T.has(h)));
   const found = new Map(); let replays = 0, unsettled = 0, refused = 0;
-  const endOf = MEASURE_SEARCH ? (c, note = null) => { const t = c?.outcome && Object.hasOwn(c.outcome, 'threw') ? c.outcome.threw : undefined; return { end: note ?? (t === undefined ? 'returned' : `threw ${String(typeof t?.message === 'string' ? `${t.$error ?? t.name ?? 'Error'}: ${t.message}` : typeof t === 'string' ? t : JSON.stringify(t)).slice(0, 100)}`) }; } : () => ({}); // (design/search-trace.md) the measuring aid: how a try's run ended
+  const endOf = MEASURE_SEARCH ? (c, note = null) => { const t = c?.outcome && Object.hasOwn(c.outcome, 'threw') ? c.outcome.threw : undefined; return { end: note ?? (t === undefined ? 'returned' : `threw ${String(typeof c.threwText === 'string' ? c.threwText : typeof t?.message === 'string' ? `${t.$error ?? t.name ?? 'Error'}: ${t.message}` : typeof t === 'string' ? t : JSON.stringify(t)).slice(0, 100)}`) }; } : () => ({}); // (design/search-trace.md) the measuring aid: how a try's run ended
   const run = async (recipe) => {
     const a = await searchOwn.run(recipe);
     if (!a?.case || callAsks(a.case)) return { status: 'skip', ...endOf(null, a?.case ? 'skip: the call is left pending' : 'skip: no case') }; // a call left pending is no case of the search
