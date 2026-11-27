@@ -3241,7 +3241,7 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
   const hitsOf = (c) => new Set([...(c.reached ?? []), ...(c.taken ?? [])].filter((h) => usableSet.has(c) || !miss.has(h)));
   const T = new Set(plan.targets), got = new Set(cases.filter((c) => !callAsks(c)).flatMap((c) => [...hitsOf(c)]).filter((h) => T.has(h)));
   const found = new Map(); let replays = 0, unsettled = 0, refused = 0;
-  const endOf = MEASURE_SEARCH ? (c, note = null) => { const t = c?.outcome && Object.hasOwn(c.outcome, 'threw') ? c.outcome.threw : undefined; return { end: note ?? (t === undefined ? 'returned' : `threw ${String(typeof t?.message === 'string' ? `${t.$error ?? t.name ?? 'Error'}: ${t.message}` : typeof t === 'string' ? t : JSON.stringify(t)).slice(0, 100)}`) }; } : () => ({}); // (design/search-trace.md) the measuring aid: how a try's run ended
+  const endOf = MEASURE_SEARCH ? (c, note = null) => { const t = c?.outcome && Object.hasOwn(c.outcome, 'threw') ? c.outcome.threw : undefined; return { end: note ?? (t === undefined ? 'returned' : `threw ${String(typeof c.threwText === 'string' ? c.threwText : typeof t?.message === 'string' ? `${t.$error ?? t.name ?? 'Error'}: ${t.message}` : typeof t === 'string' ? t : JSON.stringify(t)).slice(0, 100)}`) }; } : () => ({}); // (design/search-trace.md) the measuring aid: how a try's run ended
   const run = async (recipe) => {
     const a = await searchOwn.run(recipe);
     if (!a?.case || callAsks(a.case)) return { status: 'skip', ...endOf(null, a?.case ? 'skip: the call is left pending' : 'skip: no case') }; // a call left pending is no case of the search
@@ -3918,7 +3918,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   };
   // count false (lane w3d): a searched input judged by the same gates, its refusals not counted among the draws'
   const admit = (c, count = true) => {
-    const no = (why, refused = null) => { admit.why = why; if (!count) return false; whys.set(why, (whys.get(why) ?? 0) + 1); if (refused) refusals.push(refused); return false; };
+    const no = (why, refused = null) => { admit.why = admit.note ? `${why} (${admit.note})` : why; admit.note = null; if (!count) return false; whys.set(why, (whys.get(why) ?? 0) + 1); if (refused) refusals.push(refused); return false; };
     const spied = new Set((c.callbacks ?? []).map((x) => x.path));
     // (lane w9bj) a receiver's handles: the constructor's drawn arguments (`ctor<k>`), the plain object's fields (`this`)
     const handles = broken('new-test-world') ? [] : inputHandles([...c.args, ...(c.receiver?.args ?? [])], spied);
@@ -3945,7 +3945,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
     // call's answer, madeHandle) is that literal in the test, the same object the unit returns (asserted as it, toSource
     // `bound`). LEAN_BREAK=hs-http-server: a value of the world, refused here, as before
     const heldMade = handles !== null && !broken('hs-http-server') && !Object.hasOwn(c.outcome, 'threw') && !broken('new-test-drives') && fakesIn(outcome).size > 0 && outcomeWorld(c.bound);
-    if (handles === null || (!heldMade && outcomeWorld(c.bound))) return outcomeNo();
+    if (handles === null || (!heldMade && outcomeWorld(c.bound))) { admit.note = handles === null ? 'an argument holds a value of the world no input stub restates' : `the outcome holds a value of the world: ${String(JSON.stringify(outcome)).slice(0, 110)}`; return outcomeNo(); } // admit.note (design/search-trace.md): which condition refused, for the measuring aid
     if (broken('new-test-drive-stubs') && c.drives?.length && asksWorld(c, spied)) return no(drivesAsk(c, spied) ? 'driveWorld' : 'driveStubs'); // each lane alone: no case with drives meets the world's stubs
     if (c.worldWhole) { c.world = c.worldWhole; c.drives = c.drivesWhole; c.left = c.leftWhole; } // (lane w9eq) judged afresh: a view an earlier judgement left is no request's
     let w = worldOf(c, { specifiers: specs, dialect, mocks, handles, spied, loads, kinds: specifierKinds });
