@@ -23,6 +23,25 @@ then the tiers as before, then the length of the match. `placeSteps` reads a cha
 
 Syntax only: no repository, bug, unit name or member name is read.
 
+## Unpacked names (the lead, 27 Nov)
+
+A name a binding pattern unpacks leads to the place it was unpacked from, key by key: a const pattern
+(`const { input } = plan`, nested, a list element as `[]`), a parameter's pattern (`({ document, reason })` is
+`param:i` and the key), a for-of pattern (`for (const { id } of xs)` is the collection, `[]`, the key). A rest
+element and a computed key are not read. Before, the chain of such a name was the bare name, and no change's place
+matched it. Switch `LEAN_BREAK=unpacked-chains`.
+
+## A statement's containers (the lead, 27 Nov)
+
+A changed statement that is a target of its own (no condition guards it) inside a loop over a computed collection,
+or inside the callback of a list method, runs when that collection holds an element. Its chains are the read chains
+of each enclosing for-of or for-in collection (a call's arguments included, a `new` expression's too) and of the
+receiver of each enclosing list-method callback, up to the unit. An unreached statement target that has chains is at
+the frontier of every entry: its chains order the entry's changes as a frontier guard's do.
+Read on a real trace (the measuring aid, 27 Nov): the planted line was the body of a loop over a call result; the
+call took a member of a twice-unpacked parameter and a list a stand-in answers; of 270 tries the first on either
+place was try 65. Switch `LEAN_BREAK=statement-chains`. Test `tests/reach-order.mjs` parts 1c, 1d, 1e.
+
 ## Limits
 
 A computed key is a `[]` step: `source[kState].state` matches any element read of `source` and then `state`. The

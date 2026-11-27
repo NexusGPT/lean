@@ -863,6 +863,8 @@ export function catchTries(sf, changed) {
 // primitive pairs that did not meet (for a lookup: the argument and the collection's first primitive keys or elements)
 const MEET_OPS = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
 const MEET_LOOKUPS = new Set(['get', 'has', 'includes', 'indexOf']);
+// (the lead, design/list-receivers.md) the list methods that take a callback: what they are called on is a list
+const LIST_CALLBACKS = new Set(['filter', 'map', 'flatMap', 'forEach', 'some', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex', 'reduce', 'reduceRight']);
 const FROM_LOOKUPS = new Set(['includes', 'indexOf']); // (lane w9di) the start index a string's or an array's lookup takes (`indexOf(x, from)`)
 const ABSORB_OPS = new Set([ts.SyntaxKind.AmpersandToken, ts.SyntaxKind.AsteriskToken]);
 const BOUND_OPS = new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken]);
@@ -969,6 +971,19 @@ export function meetTable(sf, spans) {
         const kindAt = (x, tag) => { const e = unparen(x); if (!e || !KIND_TAGS.has(tag) || ts.isSpreadElement(e) || (ts.isIdentifier(e) && !declaredName(sf, e.text)) || out.some((y) => y.key === keyOf(e))) return; out.push({ k: out.length, key: keyOf(e), kind: 'kind', tag }); };
         if (ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind)) for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) { const t = unparen(a), l = unparen(b); if (t && ts.isTypeOfExpression(t) && l && ts.isStringLiteralLike(l)) kindAt(t.expression, l.text); }
         if (ts.isCallExpression(n) && n.arguments.length === 1 && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'Array' && n.expression.name.text === 'isArray') kindAt(n.arguments[0], 'list');
+      }
+      // (the lead, design/list-receivers.md) a list method handed a function written in place (`xs.filter((x) => ...)`,
+      // `o.items.map(({ id }) => id)`): its receiver is held (`state.mw`, run.mjs) with the names the callback's parameter
+      // unpacks (an object pattern, one level, the element parameter). A plain record the inputs hold there is no list:
+      // it takes one (run.mjs listedMeetChanges); the names are members of the list's elements (absentMeetChanges).
+      // LEAN_BREAK=list-receivers: none
+      if (ts.isCallExpression(n) && !broken('list-receivers') && ts.isPropertyAccessExpression(n.expression) && !n.expression.questionDotToken && ts.isIdentifier(n.expression.name) && LIST_CALLBACKS.has(n.expression.name.text) && n.arguments.length >= 1) {
+        const cb = unparen(n.arguments[0]), r = unparen(n.expression.expression);
+        if (cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) && r && (ts.isIdentifier(r) || ts.isPropertyAccessExpression(r)) && !(r.flags & ts.NodeFlags.OptionalChain) && !out.some((y) => y.key === keyOf(r))) {
+          const p = cb.parameters[n.expression.name.text.startsWith('reduce') ? 1 : 0];
+          const names = p && ts.isObjectBindingPattern(p.name) ? p.name.elements.filter((e) => !e.dotDotDotToken && ts.isIdentifier(e.name) && (!e.propertyName || ts.isIdentifier(e.propertyName))).map((e) => (e.propertyName ?? e.name).text).slice(0, 4) : [];
+          out.push({ k: out.length, key: keyOf(r), kind: 'listed', names });
+        }
       }
       const lk = ts.isCallExpression(n) ? lookupOf(n) : null;
       if (lk && MEET_LOOKUPS.has(lk.name) && (lk.rest.length === 0 || (lk.rest.length === 1 && FROM_LOOKUPS.has(lk.name) && !broken('w9di-text-meet')))) out.push({ k: out.length, key: keyOf(n), kind: 'lookup', ...(lk.primordial ? { primordial: lk.primordial } : {}) });
@@ -1180,6 +1195,8 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'kind') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mq'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.tag)]); // (lane m-hard-ask-typeof-kind) a kind test's read
       if (e.kind === 'keyed' && ts.isElementAccessExpression(n)) return f.updateElementAccessExpression(n, call('mx', e.k, n.expression), call('m', e.k, n.argumentExpression)); // (q-unreached, design/keyed-reads.md) a table, then its key
       if (e.kind === 'loop') return call('mo', e.k, n); // (lane hs-meet-callees) a for-of's collection
+      if (e.kind === 'listed' && ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.name) && !broken('list-receivers-absent')) return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mw'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), f.updatePropertyAccessExpression(n, call('mj', e.k, n.expression), n.name), f.createArrayLiteralExpression(e.names.map((x) => f.createStringLiteral(x))), f.createStringLiteral(n.name.text)]); // (design/list-receivers.md "The absent receiver") a receiver read as a member: the member's object is taken first (mj), so an absent member has a place
+      if (e.kind === 'listed') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mw'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createArrayLiteralExpression(e.names.map((x) => f.createStringLiteral(x)))]); // (the lead, design/list-receivers.md) a list method's receiver
       if (e.kind === 'held') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mk'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.name)]); // (lane hs-meet-callees) an argument's receiver
       if (e.kind === 'lookup' && e.primordial && ts.isCallExpression(n) && n.arguments.length >= 2) return f.updateCallExpression(n, n.expression, n.typeArguments, [call('mt', e.k, n.arguments[0]), call('m', e.k, n.arguments[1]), ...n.arguments.slice(2)]); // (lane hs-paired-leaves) the primordial form: its receiver is its first argument
       if (e.kind === 'lookup' && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.arguments.length >= 1) return f.updateCallExpression(n, f.updatePropertyAccessExpression(n.expression, call('mt', e.k, n.expression.expression), n.expression.name), n.typeArguments, [call('m', e.k, n.arguments[0]), ...n.arguments.slice(1)]);
@@ -1730,14 +1747,20 @@ export function shapeRepairChanges(inputs, shape) {
 }
 export const GUARD_CHAINS = new Map();
 const CHAIN_DEPTH = 4;
-export function guardChains(sf, unit, table, targets) {
+export function guardChains(sf, unit, table, targets, statements = null) { // statements (design/read-chain-order.md "A statement's containers"): the unit's changed statements that are targets, [{ tag, start, end }]
   const u = (broken('implicit-ctor-plan') ? topLevelFunctions(sf).get(unit) : unitNamed(sf, unit)), node = u && (u.node ?? u.fn), out = new Map();
   if (!node) return out;
-  const params = new Map(); const fnOf = u.fn ?? node; (fnOf.parameters ?? []).forEach((p, i) => { if (ts.isIdentifier(p.name)) params.set(p.name.text, i); });
-  const binds = new Map(); // a local's name -> the expression it is bound to (`[]` appended for a for-of variable)
+  const binds = new Map(); // a local's name -> the expression it is bound to (`[]` appended for a for-of variable), with the keys a pattern unpacked it by; or the parameter whose pattern unpacked it
+  // (design/read-chain-order.md "Unpacked names") each name a binding pattern unpacks, with the keys that lead to it (a
+  // list element is `[]`); a rest element and a computed key are not read. LEAN_BREAK=unpacked-chains: none
+  const unpackOn = !broken('unpacked-chains'), isPattern = (n) => ts.isObjectBindingPattern(n) || ts.isArrayBindingPattern(n);
+  const unpack = (pattern, to, keys = []) => { for (const el of pattern.elements) { if (!ts.isBindingElement(el) || el.dotDotDotToken) continue; const key = ts.isArrayBindingPattern(pattern) ? '[]' : el.propertyName ? (ts.isIdentifier(el.propertyName) || ts.isStringLiteral(el.propertyName) ? el.propertyName.text : null) : ts.isIdentifier(el.name) ? el.name.text : null; if (key === null) continue; if (ts.isIdentifier(el.name)) to(el.name.text, [...keys, key]); else if (isPattern(el.name) && keys.length < CHAIN_DEPTH) unpack(el.name, to, [...keys, key]); } };
+  const params = new Map(); const fnOf = u.fn ?? node; (fnOf.parameters ?? []).forEach((p, i) => { if (ts.isIdentifier(p.name)) params.set(p.name.text, i); else if (unpackOn && isPattern(p.name)) unpack(p.name, (name, keys) => { if (!binds.has(name)) binds.set(name, { param: i, keys }); }); });
   const visit = (n) => {
     if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && n.parent && (n.parent.flags & ts.NodeFlags.Const) && !binds.has(n.name.text)) binds.set(n.name.text, { e: n.initializer, elem: false });
     if (ts.isForOfStatement(n) && ts.isVariableDeclarationList(n.initializer) && n.initializer.declarations.length === 1 && ts.isIdentifier(n.initializer.declarations[0].name) && !binds.has(n.initializer.declarations[0].name.text)) binds.set(n.initializer.declarations[0].name.text, { e: n.expression, elem: true });
+    if (unpackOn && ts.isVariableDeclaration(n) && isPattern(n.name) && n.initializer && n.parent && (n.parent.flags & ts.NodeFlags.Const)) unpack(n.name, (name, keys) => { if (!binds.has(name) && !params.has(name)) binds.set(name, { e: n.initializer, elem: false, keys }); });
+    if (unpackOn && ts.isForOfStatement(n) && ts.isVariableDeclarationList(n.initializer) && n.initializer.declarations.length === 1 && isPattern(n.initializer.declarations[0].name)) unpack(n.initializer.declarations[0].name, (name, keys) => { if (!binds.has(name) && !params.has(name)) binds.set(name, { e: n.expression, elem: true, keys }); });
     ts.forEachChild(n, visit);
   };
   visit(node);
@@ -1751,15 +1774,12 @@ export function guardChains(sf, unit, table, targets) {
     if (e.kind === ts.SyntaxKind.ThisKeyword) return ['this'];
     if (ts.isIdentifier(e)) {
       if (params.has(e.text)) return [`param:${params.get(e.text)}`];
-      const b = binds.get(e.text); if (b) { const c = chainOf(b.e, d + 1); return c ? (b.elem ? [...c, '[]'] : c) : null; }
+      const b = binds.get(e.text); if (b) { const c = b.e ? chainOf(b.e, d + 1) : [`param:${b.param}`]; return c ? [...c, ...(b.elem ? ['[]'] : []), ...(b.keys ?? [])] : null; }
       return [e.text];
     }
     return null;
   };
-  for (const t of targets) {
-    const k = Number(String(t).slice(0, -1)), e = table[k]; if (!e) continue;
-    const cond = conditionAt(node, e.cs, e.ce); if (!cond) continue;
-    const chains = [];
+  const readsInto = (root, chains) => { // every member, element or call chain an expression reads, a call's arguments included
     const walk = (n) => {
       if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n) || ts.isCallExpression(n) || ts.isIdentifier(n)) {
         const c = chainOf(n); if (c && c.length && !chains.some((x) => x.join('.') === c.join('.'))) chains.push(c);
@@ -1768,8 +1788,26 @@ export function guardChains(sf, unit, table, targets) {
       }
       ts.forEachChild(n, walk);
     };
-    walk(cond);
+    walk(root); return chains;
+  };
+  for (const t of targets) {
+    const k = Number(String(t).slice(0, -1)), e = table[k]; if (!e) continue;
+    const cond = conditionAt(node, e.cs, e.ce); if (!cond) continue;
+    const chains = readsInto(cond, []);
     if (chains.length) out.set(t, chains.slice(0, 16));
+  }
+  // (design/read-chain-order.md "A statement's containers") a changed statement that is a target of its own: the read
+  // chains of each for-of or for-in collection it lies in and of the receiver of each list-method callback it lies in,
+  // up to the unit. LEAN_BREAK=statement-chains: none
+  if (!broken('statement-chains')) for (const s of statements ?? []) {
+    let at = null; const find = (n) => { if (n.getStart(sf) <= s.start && n.end >= s.end) { at = n; ts.forEachChild(n, find); } }; find(node);
+    const chains = [];
+    for (let n = at; n && n !== node && n.parent; n = n.parent) {
+      const p = n.parent;
+      if ((ts.isForOfStatement(p) || ts.isForInStatement(p)) && p.statement === n) readsInto(p.expression, chains);
+      else if ((ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && ts.isCallExpression(p) && p.arguments.includes(n) && ts.isPropertyAccessExpression(p.expression) && ts.isIdentifier(p.expression.name) && LIST_CALLBACKS.has(p.expression.name.text)) readsInto(p.expression.expression, chains);
+    }
+    if (chains.length) out.set(s.tag, chains.slice(0, 16));
   }
   return out;
 }
@@ -1834,7 +1872,7 @@ export function searchPlan(parent, candidate, unit, readText, { reach = false, r
   const withSplits = (hits) => { for (const x of splits) if ((hits.has(`P:${x.p}T`) && hits.has(`C:${x.c}F`)) || (hits.has(`P:${x.p}F`) && hits.has(`C:${x.c}T`))) hits.add(x.tag); return hits; };
   const targets = [...bP.targets.map((t) => `P:${t}`), ...bC.targets.map((t) => `C:${t}`), ...statements, ...splits.map((x) => x.tag)];
   SHAPE_READS.clear(); if (!broken('throw-shape-repair')) for (const sf of [sfC, sfP]) for (const [m, xs] of shapeReads(sf, unit)) { if (!SHAPE_READS.has(m)) SHAPE_READS.set(m, []); for (const x of xs) if (!SHAPE_READS.get(m).some((y) => y.chain.join('.') === x.chain.join('.') && y.kind === x.kind)) SHAPE_READS.get(m).push(x); } // (lane m-hard-survivors, design/throw-shape-repair.md)
-  if (!broken('read-chain-order')) { GUARD_CHAINS.clear(); for (const [side, sf, table, b] of [['P', sfP, tables.P, bP], ['C', sfC, tables.C, bC]]) for (const [k, cs] of guardChains(sf, unit, table, b.targets)) GUARD_CHAINS.set(`${side}:${k}`, cs); } // (lane m-hard-survivors, design/read-chain-order.md)
+  if (!broken('read-chain-order')) { GUARD_CHAINS.clear(); for (const [side, sf, table, b] of [['P', sfP, tables.P, bP], ['C', sfC, tables.C, bC]]) for (const [k, cs] of guardChains(sf, unit, table, b.targets, b.statements.map((t) => { const r = reachOf[side][Number(t.slice(1))]; return r ? { tag: t, start: r.start, end: r.end } : null; }).filter(Boolean))) GUARD_CHAINS.set(`${side}:${k}`, cs); } // (lane m-hard-survivors, design/read-chain-order.md)
   const strings = [...new Set([...bC.literals.strings, ...bP.literals.strings])], numbers = [...new Set([...bC.literals.numbers, ...bP.literals.numbers])];
   const loops = [...bC.loops, ...bP.loops.filter((l) => !bC.loops.some((x) => JSON.stringify(x.at) === JSON.stringify(l.at)))]; // (lane w9bf) the loops a changed line sits in, either version
   const near = { strings: [...new Set([...bC.literals.near.strings, ...bP.literals.near.strings])], numbers: [...new Set([...bC.literals.near.numbers, ...bP.literals.near.numbers])], inner: [...new Set([...(bC.literals.near.inner ?? []), ...(bP.literals.near.inner ?? [])])], truths: [...new Set([...(bC.literals.near.truths ?? []), ...(bP.literals.near.truths ?? [])])], owns: [...new Set([...(bC.literals.near.owns ?? []), ...(bP.literals.near.owns ?? [])])], classes: [...(bC.literals.near.classes ?? []), ...(bP.literals.near.classes ?? []).filter((t) => !(bC.literals.near.classes ?? []).some((x) => x.key === t.key && x.cls === t.cls))], pairs: [...(bC.literals.near.pairs ?? []), ...(bP.literals.near.pairs ?? []).filter((t) => !(bC.literals.near.pairs ?? []).some((x) => JSON.stringify(x) === JSON.stringify(t)))], bits: [...(bC.literals.near.bits ?? []), ...(bP.literals.near.bits ?? []).filter((t) => !(bC.literals.near.bits ?? []).some((x) => x.param === t.param && x.key === t.key))] };
@@ -2474,7 +2512,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     const kindOf = (c) => (c.meet ? (c.once ? 'kind' : `meet:${c.op}`) : 'value'), kn = new Map(); // (m-hard-ask, idle-moves) a change's place among the changes of its kind in its tier
     const placed = all.map((c, i) => { const k = `${c.tier}|${JSON.stringify(c.at)}`; const m = nth.get(k) ?? 0; nth.set(k, m + 1); const kk = `${c.tier}|${kindOf(c)}`, km = kn.get(kk) ?? 0; kn.set(kk, km + 1); return { c, i, m: c.op === 'only' ? -1 : m, km: c.op === 'only' ? -1 : km, leaf: JSON.stringify(c.at) }; }); // (lane w9bf) a for-in key kept alone goes first in its tier: it chooses the branch the loop takes, a leaf's value moves within one
     if (!broken('read-chain-order') && GUARD_CHAINS.size) { // (lane m-hard-survivors, design/read-chain-order.md) the guards at the entry's frontier: a target not reached whose other outcome the entry's run took
-      const front = [...T].filter((t) => !reached.has(t) && other(t) && e.hits?.has?.(other(t)) && GUARD_CHAINS.has(t)), chains = front.flatMap((t) => GUARD_CHAINS.get(t));
+      const front = [...T].filter((t) => !reached.has(t) && GUARD_CHAINS.has(t) && (other(t) ? e.hits?.has?.(other(t)) : /:s\d+$/.test(t) && !broken('statement-chains'))), chains = front.flatMap((t) => GUARD_CHAINS.get(t)); // ("A statement's containers") an unreached statement target that has chains is at every entry's frontier
       for (const x of placed) { const r = chains.length ? chainMatch(placeSteps(x.c.at), chains) : { m: 0, whole: false }; x.whole = r.whole && r.m > 0 ? 0 : 1; x.cm = r.m; }
     }
     // (m-hard-ask, design/idle-moves.md "the order within a kind") a change's turn among its kind's changes is its place in
