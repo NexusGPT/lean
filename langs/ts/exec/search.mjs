@@ -863,6 +863,8 @@ export function catchTries(sf, changed) {
 // primitive pairs that did not meet (for a lookup: the argument and the collection's first primitive keys or elements)
 const MEET_OPS = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
 const MEET_LOOKUPS = new Set(['get', 'has', 'includes', 'indexOf']);
+// (the lead, design/list-receivers.md) the list methods that take a callback: what they are called on is a list
+const LIST_CALLBACKS = new Set(['filter', 'map', 'flatMap', 'forEach', 'some', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex', 'reduce', 'reduceRight']);
 const FROM_LOOKUPS = new Set(['includes', 'indexOf']); // (lane w9di) the start index a string's or an array's lookup takes (`indexOf(x, from)`)
 const ABSORB_OPS = new Set([ts.SyntaxKind.AmpersandToken, ts.SyntaxKind.AsteriskToken]);
 const BOUND_OPS = new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken]);
@@ -969,6 +971,19 @@ export function meetTable(sf, spans) {
         const kindAt = (x, tag) => { const e = unparen(x); if (!e || !KIND_TAGS.has(tag) || ts.isSpreadElement(e) || (ts.isIdentifier(e) && !declaredName(sf, e.text)) || out.some((y) => y.key === keyOf(e))) return; out.push({ k: out.length, key: keyOf(e), kind: 'kind', tag }); };
         if (ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind)) for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) { const t = unparen(a), l = unparen(b); if (t && ts.isTypeOfExpression(t) && l && ts.isStringLiteralLike(l)) kindAt(t.expression, l.text); }
         if (ts.isCallExpression(n) && n.arguments.length === 1 && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'Array' && n.expression.name.text === 'isArray') kindAt(n.arguments[0], 'list');
+      }
+      // (the lead, design/list-receivers.md) a list method handed a function written in place (`xs.filter((x) => ...)`,
+      // `o.items.map(({ id }) => id)`): its receiver is held (`state.mw`, run.mjs) with the names the callback's parameter
+      // unpacks (an object pattern, one level, the element parameter). A plain record the inputs hold there is no list:
+      // it takes one (run.mjs listedMeetChanges); the names are members of the list's elements (absentMeetChanges).
+      // LEAN_BREAK=list-receivers: none
+      if (ts.isCallExpression(n) && !broken('list-receivers') && ts.isPropertyAccessExpression(n.expression) && !n.expression.questionDotToken && ts.isIdentifier(n.expression.name) && LIST_CALLBACKS.has(n.expression.name.text) && n.arguments.length >= 1) {
+        const cb = unparen(n.arguments[0]), r = unparen(n.expression.expression);
+        if (cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) && r && (ts.isIdentifier(r) || ts.isPropertyAccessExpression(r)) && !(r.flags & ts.NodeFlags.OptionalChain) && !out.some((y) => y.key === keyOf(r))) {
+          const p = cb.parameters[n.expression.name.text.startsWith('reduce') ? 1 : 0];
+          const names = p && ts.isObjectBindingPattern(p.name) ? p.name.elements.filter((e) => !e.dotDotDotToken && ts.isIdentifier(e.name) && (!e.propertyName || ts.isIdentifier(e.propertyName))).map((e) => (e.propertyName ?? e.name).text).slice(0, 4) : [];
+          out.push({ k: out.length, key: keyOf(r), kind: 'listed', names });
+        }
       }
       const lk = ts.isCallExpression(n) ? lookupOf(n) : null;
       if (lk && MEET_LOOKUPS.has(lk.name) && (lk.rest.length === 0 || (lk.rest.length === 1 && FROM_LOOKUPS.has(lk.name) && !broken('w9di-text-meet')))) out.push({ k: out.length, key: keyOf(n), kind: 'lookup', ...(lk.primordial ? { primordial: lk.primordial } : {}) });
@@ -1180,6 +1195,7 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'kind') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mq'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.tag)]); // (lane m-hard-ask-typeof-kind) a kind test's read
       if (e.kind === 'keyed' && ts.isElementAccessExpression(n)) return f.updateElementAccessExpression(n, call('mx', e.k, n.expression), call('m', e.k, n.argumentExpression)); // (q-unreached, design/keyed-reads.md) a table, then its key
       if (e.kind === 'loop') return call('mo', e.k, n); // (lane hs-meet-callees) a for-of's collection
+      if (e.kind === 'listed') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mw'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createArrayLiteralExpression(e.names.map((x) => f.createStringLiteral(x)))]); // (the lead, design/list-receivers.md) a list method's receiver
       if (e.kind === 'held') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mk'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.name)]); // (lane hs-meet-callees) an argument's receiver
       if (e.kind === 'lookup' && e.primordial && ts.isCallExpression(n) && n.arguments.length >= 2) return f.updateCallExpression(n, n.expression, n.typeArguments, [call('mt', e.k, n.arguments[0]), call('m', e.k, n.arguments[1]), ...n.arguments.slice(2)]); // (lane hs-paired-leaves) the primordial form: its receiver is its first argument
       if (e.kind === 'lookup' && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.arguments.length >= 1) return f.updateCallExpression(n, f.updatePropertyAccessExpression(n.expression, call('mt', e.k, n.expression.expression), n.expression.name), n.typeArguments, [call('m', e.k, n.arguments[0]), ...n.arguments.slice(1)]);

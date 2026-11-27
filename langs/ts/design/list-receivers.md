@@ -1,0 +1,46 @@
+# list-receivers: what a list method with a callback is called on is a list (the lead, 27 Nov)
+
+## The gap
+
+An input field whose type lean does not read whole (a schema's inferred row, a type of a package that is absent, an
+imported interface read one level) is drawn as a plain empty record. Code calls a list method on it with a callback:
+`requirement.usedBy.filter(({ kind }) => kind === 'workflow').map(({ id }) => id)`. The run throws "filter is not a
+function". The shape repair (design/throw-shape-repair.md) reads the unit and the functions of its own file: a call in
+another file has no chain, so nothing repairs the place. And when the place is a list, the compared name `kind` is bound
+by the callback's object pattern, not read as a member (`c.kind`): the absent-member meet
+(design/m-reach-absent-members.md) holds no receiver for it, so an element that lacks the member never takes the value
+the compare met.
+
+Read on a stand-in that reproduces a missed hard-set case figure for figure (27 Nov): search tried 270, kept 0, stop
+"every unreached target had its turn"; 238 of the search's proposals hold `usedBy: {}`; no try names `kind`. The same
+stand-in without the filter is found by the draws.
+
+## The rule
+
+search.mjs meetTable, site `listed`: the receiver of a call of `filter`, `map`, `flatMap`, `forEach`, `some`, `every`,
+`find`, `findIndex`, `findLast`, `findLastIndex`, `reduce`, `reduceRight` whose first argument is a function written in
+place (an arrow or a function expression), the receiver a name or a member chain outside an optional chain. With it the
+names the callback's element parameter unpacks (an object pattern, one level, four names at most). In every meet span:
+the unit's and its callees' files, as the other sites.
+
+run.mjs `state.mw` holds what the receiver is in the run:
+- a plain record (no list, no handle, no instance of a class): kept by identity; listedMeetChanges gives the place of
+  that record in the inputs a list of one empty record, in the meets' tier, marked as a repair;
+- an empty list: kept as a loop's empty list is (growsOf);
+- a list with elements: each of its first four elements holds each unpacked name as a member (`held`, marked `member`),
+  so an element that lacks the member takes the value a compare of the run met (absentMeetChanges), as the receiver of
+  a member read `c.kind === X` does.
+Syntax gives the place, the run gives the object and the value; nothing names a member, a method of a program, or a file.
+
+`LEAN_BREAK=list-receivers`: no such site, as before.
+
+## Test
+
+tests/list-receivers.mjs, pairs join_filter (a pattern parameter), join_filter_member (a member read), join_no_filter
+(the control). Red first: before the rule the first two are PASS-bounded ("no input completes line 18").
+
+## What it does not do
+
+A method of a Map or a Set with the same name (`forEach`) called on a plain record is no list: the record still takes a
+list, and the run that follows shows whether it goes further (a repair that does not is not climbed). A callback handed
+by name (`xs.filter(isWorkflow)`) is not read. A pattern nested two levels gives no name.
