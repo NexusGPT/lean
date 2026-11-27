@@ -39,6 +39,7 @@ const nOn = newUnit(true), nOff = newUnit(false);
 ok(!!nOn && !!nOff && nOn.tried >= 1 && nOn.tried === nOff.tried && nOn.kept === nOff.kept && nOn.stop === nOff.stop, `a new unit's written-test search is the same with and without the setting (${JSON.stringify([nOn?.tried, nOn?.kept, nOn?.stop])} / ${JSON.stringify([nOff?.tried, nOff?.kept, nOff?.stop])})`);
 ok(Array.isArray(nOn?.trace) && nOn.trace.length === Math.min(nOn.tried, 300) && nOn.trace.every((e) => Array.isArray(e) && e.length === 8), `with the setting its record holds the tries (${JSON.stringify(nOn?.trace)?.slice(0, 160)})`);
 ok(!!nOff && !Object.hasOwn(nOff, 'trace'), 'without the setting its record has no such key');
+ok(Array.isArray(nOn?.trace) && nOn.trace.length > 0 && nOn.trace.every((e) => /^(returned$|threw |skip: )/.test(String(e[7]))), `each try of a new unit's search says how its run ended (${JSON.stringify(nOn?.trace?.map((e) => e[7]).slice(0, 4))})`);
 for (const m of failed) console.log(`FAIL ${m}`);
 console.log(`search-trace: ${checks} checks, ${failed.length} failed`);
 process.exit(failed.length ? 1 : 0);

@@ -34,7 +34,7 @@ import { CLOCK_EPOCH } from './record.mjs';
 import { flowStripped } from './flow-syntax.mjs'; // (lane w9ea) a Flow file read as the loader reads it
 import { clockBound, cpuMs } from './cpu-clock.mjs'; // (lane w9cx) the mutant loop's bound is CPU time of the thread
 import { addInput, completingAim, statementTable, summaryOf } from './behaviour.mjs'; // (lane w9ct) the behaviour record the writer prints (design/w9ct-behaviour-records.md)
-import { searchInputs, applyRecipe, recipeText, MEET_TIER } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
+import { MEASURE_SEARCH, searchInputs, applyRecipe, recipeText, MEET_TIER } from './search.mjs'; // (lane w3d) the reach search of the pair path, on the unit's own statements (design/w3d-writer-reach.md)
 
 import { stateObservers, constructorLookup, preparationRoutes, arrayMoves, literalData, observedReturn, separatingValue, eachSurvivor, searchCounts, EXAMPLE_SHARE } from './written-examples.mjs';
 
@@ -3241,12 +3241,13 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
   const hitsOf = (c) => new Set([...(c.reached ?? []), ...(c.taken ?? [])].filter((h) => usableSet.has(c) || !miss.has(h)));
   const T = new Set(plan.targets), got = new Set(cases.filter((c) => !callAsks(c)).flatMap((c) => [...hitsOf(c)]).filter((h) => T.has(h)));
   const found = new Map(); let replays = 0, unsettled = 0, refused = 0;
+  const endOf = MEASURE_SEARCH ? (c, note = null) => { const t = c?.outcome && Object.hasOwn(c.outcome, 'threw') ? c.outcome.threw : undefined; return { end: note ?? (t === undefined ? 'returned' : `threw ${String(typeof t?.message === 'string' ? `${t.$error ?? t.name ?? 'Error'}: ${t.message}` : typeof t === 'string' ? t : JSON.stringify(t)).slice(0, 100)}`) }; } : () => ({}); // (design/search-trace.md) the measuring aid: how a try's run ended
   const run = async (recipe) => {
     const a = await searchOwn.run(recipe);
-    if (!a?.case || callAsks(a.case)) return { status: 'skip' }; // a call left pending is no case of the search
-    if (![...a.hits].some((h) => T.has(h) && !got.has(h))) return { status: 'equal', hits: a.hits, further: !!searchOwn.further?.(recipe) }; // nothing new: a step of the climb, no case (lane hs-writer-reach: an unblock move that took it further is climbed)
+    if (!a?.case || callAsks(a.case)) return { status: 'skip', ...endOf(null, a?.case ? 'skip: the call is left pending' : 'skip: no case') }; // a call left pending is no case of the search
+    if (![...a.hits].some((h) => T.has(h) && !got.has(h))) return { status: 'equal', hits: a.hits, further: !!searchOwn.further?.(recipe), ...endOf(a.case) }; // nothing new: a step of the climb, no case (lane hs-writer-reach: an unblock move that took it further is climbed)
     const b = await searchOwn.run(recipe); replays++;
-    if (!b?.case || caseKey(a.case) !== caseKey(b.case)) { unsettled++; return { status: 'skip' }; } // not the same case twice: never kept
+    if (!b?.case || caseKey(a.case) !== caseKey(b.case)) { unsettled++; return { status: 'skip', ...endOf(null, 'skip: not the same case twice') }; } // not the same case twice: never kept
     const fresh = (a.case.reached ?? []).filter((t) => missed.includes(t) && !done.has(t));
     let hits = a.hits;
     // (lane hs-newunit-world3) the statements the admitted case keeps (admit sets aside the drives a stub runs, and what only
@@ -3254,7 +3255,7 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
     const kept = (c) => (broken('hs-newunit-world3-drive-reach') ? fresh : fresh.filter((t) => (c.reached ?? []).includes(t)));
     if (fresh.length) { if (admit(a.case, false)) { const own = kept(a.case); if (own.length) { found.set(JSON.stringify(recipeText(recipe)), { c: a.case, recipe }); own.forEach((t) => done.add(t)); } if (own.length < fresh.length) hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } else { refused++; hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } } // a case the test cannot hold: its statements stay targets
     for (const h of hits) if (T.has(h)) got.add(h);
-    return { status: 'equal', hits, further: !!searchOwn.further?.(recipe) }; // (lane hs-writer-reach) an unblock move that took the run further is climbed
+    return { status: 'equal', hits, further: !!searchOwn.further?.(recipe), ...endOf(a.case) }; // (lane hs-writer-reach) an unblock move that took the run further is climbed
   };
   // the starts: one closed call per path it took (its statements and branch outcomes), the rarest path first, then the
   // draw's order: the draws are seeded and most take the common path, so a draw that went where few went (a condition's
