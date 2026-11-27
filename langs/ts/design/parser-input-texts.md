@@ -18,8 +18,11 @@ input completes line 4". On the hard set one unit lost 21 of its 31 runs to `Typ
 The sandbox's parsers see their argument at any depth (run.mjs parseSeen). When the argument is a plain string, no
 handle and no handle's text, and the parser would throw on it, the run records a meet by value: `{ a: the string,
 bs: [the parser's first accepted text] }` (search.mjs parseMeetInput). The search then gives the leaf that holds that
-string the accepted text, as it gives an equality's other side. A string the program built from parts is held by no
-leaf whole and moves nothing. A URL given with a base is not parsed alone: no meet. A parser that does not throw
+string the accepted text, as it gives an equality's other side. A URL the program built by appending to an input's text
+(`base + '/status'`) is held whole by no leaf: it is met at the leaf whose whole text it starts with (three characters
+or more), and that leaf takes the absolute URL (pair url_built; the trial of the first step on the hard case moved
+nothing: 21 of 31 runs still ended on Invalid URL). A refused pair is never read backwards. Any other built string
+moves nothing. A URL given with a base is not parsed alone: no meet. A parser that does not throw
 (Number, Date) records none: its refusal ends no run.
 
 Claims, and what would prove each wrong:

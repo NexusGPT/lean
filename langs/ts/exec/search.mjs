@@ -1213,7 +1213,7 @@ const PARSER_THROWS = {
 export function parseMeetInput(v, parser, texts = null) {
   if (broken('parser-input-texts') || broken('parser-texts') || typeof v !== 'string' || !Object.hasOwn(PARSER_THROWS, parser) || !PARSER_THROWS[parser](v)) return null;
   const first = parser === 'json' && texts?.length ? texts[0] : PARSERS[parser].text;
-  return first === v ? null : { a: v, bs: [first] };
+  return first === v ? null : { a: v, bs: [first], refused: parser };
 }
 // texts the parser accepts (PARSERS; for JSON the unit's own shapes first, spec.mjs jsonTextsOf)
 export function parseMeetOf(v, parser, texts = null) {
@@ -1348,11 +1348,17 @@ export function classMeetChanges(pairs) {
 }
 export const SWITCH_CASES = 16; // (lane hs-planted-reach) a switch's cases recorded as meets at most
 const MEET_PER_LEAF = 4;
+const REFUSED_HEAD = 3; // (design/parser-input-texts.md) the shortest leaf text a refused URL may start with to be met there
 export function meetValues(meets, v, world = false) { // world: a leaf of the world's answers, where a key of a lookup may also take the argument
   if (!meetPrimitive(v)) return [];
   const out = [];
   for (const m of meets) {
     if (m.at !== undefined) continue; // a handle's pair is met at its own path (worldMeetChanges)
+    if (m.refused) { // (the lead, design/parser-input-texts.md) a text a parser threw on: the leaf that holds it whole, or, for a URL, the leaf whose whole text it starts with (a URL built by appending to an input's text); never read backwards
+      if (typeof v === 'string' && (m.a === v || (m.refused === 'url' && v.length >= REFUSED_HEAD && m.a.startsWith(v)))) for (const b of m.bs) if (!out.some((x) => Object.is(x, b))) out.push(b);
+      if (out.length >= MEET_PER_LEAF) break;
+      continue;
+    }
     if (Object.is(m.a, v)) for (const b of m.bs) if (!out.some((x) => Object.is(x, b))) out.push(b);
     if ((!m.lookup || world) && !m.bound && m.bs.some((b) => Object.is(b, v)) && !out.some((x) => Object.is(x, m.a))) out.push(m.a);
     if (out.length >= MEET_PER_LEAF) break;
