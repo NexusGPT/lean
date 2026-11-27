@@ -22,7 +22,9 @@ string the accepted text, as it gives an equality's other side. A URL the progra
 (`base + '/status'`) is held whole by no leaf: it is met at the leaf whose whole text it starts with (three characters
 or more), and that leaf takes the absolute URL (pair url_built; the trial of the first step on the hard case moved
 nothing: 21 of 31 runs still ended on Invalid URL). A refused pair is never read backwards. Any other built string
-moves nothing. A URL given with a base is not parsed alone: no meet. A parser that does not throw
+moves nothing. A URL given with a base (`new URL(path, base)`): the first argument is not parsed
+by itself and records nothing; the BASE is, and a base the parser refuses is recorded and met in the same way (pair
+url_base; on the hard set 6 of 30 runs of one unit ended on Invalid URL at such a call). A parser that does not throw
 (Number, Date) records none: its refusal ends no run.
 
 Claims, and what would prove each wrong:

@@ -3,6 +3,8 @@
 //   url_callee2   the parse is `new URL` two calls deep in another file, on a field of a nested record of the input;
 //   url_built     the parse is of a text the program built by appending to the input's field (`site.base + '/status'`):
 //                 no leaf holds the refused text whole; it starts with the leaf's text, and that leaf is met;
+//   url_base      the input's field is the BASE of a URL (`new URL('/status', site.base)`): a base the parser
+//                 refuses is met like a text parsed alone;
 //   json_callee2  the same with JSON.parse: a control (a drawn string is sometimes a JSON text already, a numeral, so
 //                 the draws reach the change with no search; the rule changes nothing there);
 //   url_callee    one call deep, a direct field: the draws already give a parser's text (unchanged by the rule);
@@ -27,7 +29,7 @@ const pair = async (name) => {
     parent: w?.where?.parent?.returned ?? null, candidate: w?.where?.candidate?.returned ?? null};
 };
 const said = (r) => JSON.stringify(r).slice(0, 360);
-for (const [name, leaf, text] of [['url_callee2', 'arg0.site.base', 'https://example.com/'], ['url_built', 'arg0.site.base', 'https://example.com/']]) {
+for (const [name, leaf, text] of [['url_callee2', 'arg0.site.base', 'https://example.com/'], ['url_built', 'arg0.site.base', 'https://example.com/'], ['url_base', 'arg0.site.base', 'https://example.com/']]) {
   const r = await pair(name);
   ok(r.verdict === 'WITNESS', `${name}: the change past the parser is reached and differs (${said(r)})`);
   ok(r.source === 'search' && (r.changes ?? []).some((c) => c.includes(leaf) && c.includes(JSON.stringify(text))), `${name}: the recipe sets the leaf the parser threw on to a text it accepts (${said(r)})`);
