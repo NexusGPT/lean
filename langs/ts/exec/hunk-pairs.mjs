@@ -35,6 +35,22 @@ export function openHunks(row, parentText, headText) {
   return out;
 }
 
+// (the lead, design/drawn-apart.md "The hunks one by one") the hunks of a row whose two sides were drawn apart: the run's
+// record of its hunks compared two inputs, so its verdicts say nothing. Every hunk whose texts differ past comments and
+// blanks is asked on its own, one hunk being enough; those the record gave a witness come first (a difference at their
+// own site is the likeliest to stand on one input), then the others, in the record's order
+export function apartHunks(row, parentText, headText) {
+  const hs = row?.certificate?.lanes?.B?.bound?.hunks;
+  if (!Array.isArray(hs) || !hs.length) return [];
+  const P = parentText.split('\n'), C = headText.split('\n'), out = [];
+  for (const h of hs) {
+    const [a, b] = h.lines?.candidate ?? [null, null], [c, d] = h.lines?.parent ?? [null, null];
+    const head = a ? C.slice(a - 1, b) : [], parent = c ? P.slice(c - 1, d) : [];
+    if (bare(head) !== bare(parent)) out.push(h);
+  }
+  return [...out.filter((h) => h.verdict === 'witness'), ...out.filter((h) => h.verdict !== 'witness')];
+}
+
 // the head with hunk h put back to its parent text: the head's lines before h, the parent's lines of h, the head's after
 // (a hunk the head only adds to: its lines out; one the head only deletes: the parent's lines back before `before`)
 export function revertedHead(parentText, headText, h) {

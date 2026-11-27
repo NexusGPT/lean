@@ -1,3 +1,4 @@
 [
- {"pair": "tests/fixtures/drawn-apart/removed-param", "why": "a parent parameter the change removed is drawn apart: the parent runs on a draw of its own for it; the row reads ASK by design/drawn-apart.md, its inputs compared and counted drawnApart"}
+ {"pair": "tests/fixtures/drawn-apart/removed-param", "why": "a parent parameter the change removed is drawn apart: the parent runs on a draw of its own for it; the row reads ASK by design/drawn-apart.md, its inputs compared and counted drawnApart"},
+ {"pair": "tests/fixtures/drawn-apart/retyped-and-body", "why": "a parameter renamed and retyped is unpaired on each side: the parent against the head is drawn apart on every input, by design/drawn-apart.md; the row stands on its hunk pairs alone (the hunks one by one), each of which runs its two sides on one input"}
 ]
