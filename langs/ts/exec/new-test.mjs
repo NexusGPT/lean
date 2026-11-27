@@ -3918,7 +3918,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   };
   // count false (lane w3d): a searched input judged by the same gates, its refusals not counted among the draws'
   const admit = (c, count = true) => {
-    const no = (why, refused = null) => { admit.why = why; if (!count) return false; whys.set(why, (whys.get(why) ?? 0) + 1); if (refused) refusals.push(refused); return false; };
+    const no = (why, refused = null) => { admit.why = admit.note ? `${why} (${admit.note})` : why; admit.note = null; if (!count) return false; whys.set(why, (whys.get(why) ?? 0) + 1); if (refused) refusals.push(refused); return false; };
     const spied = new Set((c.callbacks ?? []).map((x) => x.path));
     // (lane w9bj) a receiver's handles: the constructor's drawn arguments (`ctor<k>`), the plain object's fields (`this`)
     const handles = broken('new-test-world') ? [] : inputHandles([...c.args, ...(c.receiver?.args ?? [])], spied);
@@ -3945,7 +3945,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
     // call's answer, madeHandle) is that literal in the test, the same object the unit returns (asserted as it, toSource
     // `bound`). LEAN_BREAK=hs-http-server: a value of the world, refused here, as before
     const heldMade = handles !== null && !broken('hs-http-server') && !Object.hasOwn(c.outcome, 'threw') && !broken('new-test-drives') && fakesIn(outcome).size > 0 && outcomeWorld(c.bound);
-    if (handles === null || (!heldMade && outcomeWorld(c.bound))) return outcomeNo();
+    if (handles === null || (!heldMade && outcomeWorld(c.bound))) { admit.note = handles === null ? 'an argument holds a value of the world no input stub restates' : `the outcome holds a value of the world: ${String(JSON.stringify(outcome)).slice(0, 110)}`; return outcomeNo(); } // admit.note (design/search-trace.md): which condition refused, for the measuring aid
     if (broken('new-test-drive-stubs') && c.drives?.length && asksWorld(c, spied)) return no(drivesAsk(c, spied) ? 'driveWorld' : 'driveStubs'); // each lane alone: no case with drives meets the world's stubs
     if (c.worldWhole) { c.world = c.worldWhole; c.drives = c.drivesWhole; c.left = c.leftWhole; } // (lane w9eq) judged afresh: a view an earlier judgement left is no request's
     let w = worldOf(c, { specifiers: specs, dialect, mocks, handles, spied, loads, kinds: specifierKinds });
