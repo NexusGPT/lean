@@ -290,13 +290,13 @@ export function listedMeetChanges(side) {
 }
 export function absentMeetChanges(side, pairs) {
   const bs = []; for (const m of pairs) if (m.a === undefined && m.at === undefined && !m.empty) for (const b of m.bs) if (b !== null && b !== undefined && !bs.some((x) => Object.is(x, b))) bs.push(b);
-  for (const m of pairs) if (m.absentKey && m.at === undefined && m.a !== undefined && m.a !== null && !bs.some((x) => Object.is(x, m.a))) bs.push(m.a); // (the lead, design/past-reach.md "An absent key") the mirror: a lookup by a value misses a collection that holds an absent key (search.mjs meetPairOf absentKey; LEAN_BREAK=absent-key-join there)
+  const joins = []; for (const m of pairs) if (m.absentKey && m.at === undefined && m.a !== undefined && m.a !== null && !bs.some((x) => Object.is(x, m.a)) && !joins.some((x) => Object.is(x, m.a))) joins.push(m.a); bs.unshift(...joins.slice(0, MEET_ABSENT)); // the looked-up values first: they are the join's own // (the lead, design/past-reach.md "An absent key") the mirror: a lookup by a value misses a collection that holds an absent key (search.mjs meetPairOf absentKey; LEAN_BREAK=absent-key-join there)
   if (!bs.length) return [];
   const out = [];
   for (const { o, k } of side.env.siteState.held ?? []) {
     if (!isPlainValue(o) || Object.hasOwn(o, k)) continue;
     const [at] = inputPathsOf(side.inputs, [o]);
-    if (at) for (const b of bs.slice(0, MEET_ABSENT)) out.push({ at: [...at, k], op: 'set', value: b, tier: MEET_TIER, meet: true });
+    if (at) for (const b of bs.slice(0, MEET_ABSENT)) out.push({ at: [...at, k], op: 'set', value: b, tier: MEET_TIER, meet: true, ...(joins.some((x) => Object.is(x, b)) ? { join: true } : {}) }); // join (design/past-reach.md "An absent key"): the value a later lookup looked up
   }
   return out.slice(0, 2 * MEET_ABSENT);
 }

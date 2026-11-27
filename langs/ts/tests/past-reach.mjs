@@ -18,7 +18,7 @@ const B = f.certificate?.lanes?.B ?? {}, hunks = B.bound?.hunks ?? [], s = B.bou
 const said = JSON.stringify({verdict: f.verdict, hunks: hunks.map((h) => [h.lines?.candidate, h.verdict]), search: {tried: s.tried, kept: s.kept, stop: s.stop, past: s.past}, changes: w?.input?.changes ?? null}).slice(0, 900);
 ok(f.verdict === 'WITNESS' && hunks.some((h) => h.verdict === 'witness'), `the loop's hunk has a witness (${said})`);
 ok(/incomplete-credential/.test(JSON.stringify(w?.where?.parent ?? null)) && /missing-node-type/.test(JSON.stringify(w?.where?.candidate ?? null)), `the two results differ by the changed text (${said})`);
-ok(w?.input?.source === 'search' && /workflowImporter\.apply\(\)/.test(JSON.stringify(w?.input?.changes ?? null)), `the recipe sets what the later lookup reads: the answered outcomes (${said})`);
+ok(w?.input?.source === 'search' && /usedBy\[0\]\.id set /.test(JSON.stringify(w?.input?.changes ?? null)), `the recipe joins the later lookup: the element's absent id takes a value the lookup looked up (${said})`);
 for (const m of failed) console.log(`FAIL ${m}`);
 console.log(`past-reach: ${checks} checks, ${failed.length} failed${BREAK ? ' (--break past-reach: expected to fail)' : ''}`);
 process.exit(failed.length ? 1 : 0);
