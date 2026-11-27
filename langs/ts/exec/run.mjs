@@ -4211,7 +4211,7 @@ async function runPairOnce(opts) {
       const marked = markReverted(path.resolve(file)); // (design/hunk-search.md) emitted as the candidate is
       try {
         virtualFiles.set(path.resolve(file), revertedText(id));
-        const s = await mountSides(run.i, run.recipe ?? null, run.world ?? null, [['candidate', file]], true);
+        const s = await mountSides(run.i, run.recipe ?? null, run.world ?? null, [['candidate', file]], true, run.ledger ?? null);
         if (harnessAsk) { harnessAsk = null; continue; }
         const o = await observeSide(s, 'candidate');
         const e = o.outcome?.threw, msg = typeof e?.message === 'string' ? e.message : '';
@@ -4242,6 +4242,7 @@ async function runPairOnce(opts) {
   // that changes the site leaves the site its own hunk, as before. One more single-side run per such input, within
   // REVERTED_HUNKS. LEAN_BREAK=hs-edit-cause-site: a site inside a hunk is that hunk's, whatever its reversion does
   const attributionFor = async (sides, run, wheres) => {
+    run = { ...run, ledger: sides?.candidate?.env?.choices?.shared ?? null }; // (design/common-world.md) the reverted sibling runs in the world of the pair it is compared with
     if (!hunkPlan || broken('hunk-attribution')) return (w) => w;
     const unitRan = ranHunksOf(sides).filter((h) => allHunks[h].unit);
     const ownSites = unitRan.length > 1 && !broken('hs-edit-cause-site') ? [...new Set(wheres.map(siteHunk).filter((h) => unitRan.includes(h)))] : [];
@@ -4454,9 +4455,9 @@ async function runPairOnce(opts) {
   let quiet = false, quietHandles = false; // quietHandles: the pass also gave the world's plain answer (a handle) where a varied answer had ended a run; (lane m-loadfail, design/quiet-pass.md) the quiet pass is running: every environment mounted from now on draws no seeded fault
   const captureChoices = !broken('witness-world-choices');
   const worldChoicePlan = captureChoices && opts.replay?.worldChoices ? mountedChoices(opts.replay.worldChoices) : null;
-  const mountSides = async (i, recipe = null, world = null, files = [['parent', parent], ['candidate', candidate]], aside = false) => { // files, aside (design/w9cw-hunk-witnesses.md): a side mounted aside (the candidate with one hunk reverted) records no fact // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
+  const mountSides = async (i, recipe = null, world = null, files = [['parent', parent], ['candidate', candidate]], aside = false, world0 = null) => { // world0 (design/common-world.md): the ledger of the pair a side mounted aside is compared with // files, aside (design/w9cw-hunk-witnesses.md): a side mounted aside (the candidate with one hunk reverted) records no fact // a fresh environment per side for input i, the unit picked, the inputs drawn; a search recipe's changes applied to the drawn input (search.mjs)
     const sides = {}, recipesOf = {};
-    const pairWorld = commonWorld(); // (the lead, design/common-world.md) one ledger for the sides of this mount
+    const pairWorld = aside && broken('common-world-aside') ? null : world0 && !broken('common-world') ? new Map(world0) : commonWorld(); // (the lead, design/common-world.md) one ledger for the sides of this mount; a copy of the compared pair's for a side mounted aside (what it asks beyond is its own, not written back). LEAN_BREAK=common-world-aside: a side mounted aside draws its own
     const j = drawnIndex(i); // (lane w9cz) the drawn index; an observed input (j < 0) is seeded past the drawn ones
     let ownThrows = null; // (lane m-merge-lean) the sides whose own module threw at load with no call into lean's world (loadInner)
     for (const [name, file] of files) {
@@ -4488,7 +4489,7 @@ async function runPairOnce(opts) {
       env.trace.length = 0; env.pending.length = 0; env.calls.clear(); dropLoadTimers(env); // what the module did while loading is not the unit's behaviour
       if (probes) env.siteState.hits = new Set(); // the branches the call reaches, not the load
       const kinds = recipe?.changes?.filter((c) => c.op === 'world-kind').map((c) => [c.at[1], c.value]) ?? []; // (lane w9bm) the reach search's unblock changes (search.mjs unblockChanges): the world search's menu, set the same way
-      if (captureChoices && !aside) env.choices = new WorldChoices(worldChoicePlan, pairWorld);
+      if (captureChoices && (!aside || pairWorld)) env.choices = new WorldChoices(aside ? null : worldChoicePlan, pairWorld); // a side mounted aside mounts no replay plan, as before, and is in the pair's world
       env.answered.length = 0; env.worldSet = world?.length || kinds.length ? new Map([...(world ?? []), ...kinds]) : null; if (probes) { env.siteState.values = []; env.siteState.valueAt = []; env.siteState.valueKeys = []; env.siteState.ranOwn = false; env.siteState.ranHunks = []; env.siteState.ranValue = []; env.siteState.ranStatement = []; } // the hunks the call runs (noteHunks), not the load
       if (sPlan && !sPlan.error) { env.siteState.meets = []; env.siteState.reads = []; env.siteState.meetHeld = null; env.siteState.boundOps = null; env.siteState.boundHeld = null; env.siteState.empties = []; env.siteState.held = []; env.siteState.absentLoops = 0; env.siteState.flagHeld = null; env.siteState.flagAll = null; } // the meet pairs of the call (search.mjs meetMarks), not the load
       env.untyped = null; env.worldEdits = worldEditsOf(recipe); if (env.worldEdits) for (const [p, v] of env.cache) if (env.worldEdits.has(p)) env.cache.set(p, env.edited(p, v)); // (lane w9bm) the recipe's meet changes of the world's answers: one the load already made takes them too

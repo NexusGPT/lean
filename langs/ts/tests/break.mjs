@@ -1179,6 +1179,7 @@ export const MECHANISMS = {
   'witness-key-order': 'show an order-only heap change as the old heap projection',
   'witness-world-choices': 'omit and do not mount effective fault and answer choices of a witness',
   'common-world': 'exec/world-choices.mjs commonWorld: no ledger for the two sides of an input, so each side draws its own effective choice for a request both make (design/common-world.md)',
+  'common-world-aside': 'exec/run.mjs mountSides: a side mounted aside (the candidate with one hunk reverted, the witness control) draws its own choices, so a reverted sibling is compared with the candidate across two worlds; tests/common-world.mjs --break-aside (design/common-world.md)',
   'retire-ordinary-equal': 'keep the first replay judgment alone and leave retired inputs open',
   'replay-draw-history': 'replay just the target when both ordinary sides ended at the same seeded fault',
   'replay-nonrepeat-detail': 'omit the observations and comparison route when a recorded difference fails to repeat',

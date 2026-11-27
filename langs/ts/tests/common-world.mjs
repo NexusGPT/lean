@@ -6,15 +6,26 @@
 //   shifted_differs  the same dropped read, and the returned text really differs. WITNESS, on one common answer.
 //                    Before: the real difference was withdrawn with the false one (ASK).
 //   extra_later      the candidate makes one more request after the common one: nothing changes (WITNESS both ways).
-//   node tests/common-world.mjs            green
-//   node tests/common-world.mjs --break    LEAN_BREAK=common-world: each side draws its own (red)
+//   two_hunks, three_hunks   the dropped read, the changed returned text and (three_hunks) an inert edit between
+//                    them. The candidate with one hunk reverted runs in the pair's world: the inert hunk's reversion
+//                    changes nothing, the returned text's hunk changes the outcome alone, the read's hunk the trace.
+//   node tests/common-world.mjs                  green
+//   node tests/common-world.mjs --break          LEAN_BREAK=common-world: each side draws its own (red)
+//   node tests/common-world.mjs --break-aside    LEAN_BREAK=common-world-aside: a side mounted aside draws its own (red)
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
 import {runPair} from '../exec/run.mjs';
 import {check} from '../check.mjs';
 import {WorldChoices, mergeChoices, commonWorld} from '../exec/world-choices.mjs';
-const BREAK = process.argv.includes('--break');
+const BREAK = process.argv.includes('--break'), ASIDE = process.argv.includes('--break-aside');
 if (BREAK) process.env.LEAN_BREAK = [process.env.LEAN_BREAK, 'common-world'].filter(Boolean).join(',');
+if (ASIDE) process.env.LEAN_BREAK = [process.env.LEAN_BREAK, 'common-world-aside'].filter(Boolean).join(',');
+// the child of `reversions` below: one pair run with lean's own debug lines on, nothing else
+{ const at = process.argv.indexOf('--reversions');
+  if (at > 0) { const name = process.argv[at + 1], dir = fileURLToPath(new URL('./fixtures/common-world/', import.meta.url));
+    await runPair({unit: 'read', parent: path.join(dir, name, 'parent.ts'), candidate: path.join(dir, name, 'candidate.ts'), n: 2, seed: 1, project: false});
+    process.exit(0); } }
 let checks = 0; const failed = [];
 const ok = (c, m) => { checks++; if (!c) failed.push(m); };
 const here = fileURLToPath(new URL('./fixtures/common-world/', import.meta.url));
@@ -54,6 +65,25 @@ ok(later.verdict === 'WITNESS' && !later.witnesses.some((w) => w.worldChoices?.c
     const m = new WorldChoices(new Map([[JSON.stringify(['string', 'x', 1]), 1]]), commonWorld());
     ok(m.take('string', 'x', 8) === 1, 'a mounted choice comes before the ledger');
   } }
+// the reversions of a pair's hunks, as lean says them (LEAN_HUNK_DEBUG, a child process): per hunk of input 0 with no
+// recipe, the sites its reversion changes and the two returned values
+const reversions = (name) => {
+  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--reversions', name], {env: {...process.env, LEAN_HUNK_DEBUG: '1'}, encoding: 'utf8', timeout: 120000});
+  const out = new Map();
+  for (const line of String(r.stderr).split('\n')) {
+    const m = /^hunk reversion: input \[0,null,null\] hunk (\d+) \((.*?)\): (\[.*?\])(?: needed)?; reverted outcome (.*) candidate (.*)$/.exec(line);
+    if (m && !out.has(Number(m[1]))) out.set(Number(m[1]), {lines: m[2], sites: JSON.parse(m[3]), reverted: m[4], candidate: m[5]});
+  }
+  return out;
+};
+if (!BREAK) {
+  const three = reversions('three_hunks'), inert = [...three.values()].find((h) => /"candidate":\[4,4\]/.test(h.lines)), text = [...three.values()].find((h) => /"candidate":\[8,8\]/.test(h.lines));
+  ok(three.size === 3, `three_hunks: the three hunks were each reverted once (${three.size})`);
+  ok(!!inert && inert.sites.length === 0 && inert.reverted === inert.candidate, `three_hunks: the inert hunk's reversion changes nothing (${JSON.stringify(inert)})`);
+  ok(!!text && text.sites.length === 1 && /outcome/.test(text.sites[0]) && text.reverted.replace('old:', 'new:') === text.candidate, `three_hunks: the returned text's hunk changes the outcome alone, on the pair's answer (${JSON.stringify(text)})`);
+  const two = reversions('two_hunks'), ret = [...two.values()].find((h) => /"candidate":\[5,5\]/.test(h.lines));
+  ok(!!ret && ret.reverted.replace('old:', 'new:') === ret.candidate, `two_hunks: the reverted sibling returns the pair's answer under the old text (${JSON.stringify(ret)})`);
+}
 for (const m of failed) console.log(`FAIL ${m}`);
-console.log(`common-world: ${checks} checks, ${failed.length} failed${BREAK ? ' (--break common-world: expected to fail)' : ''}`);
+console.log(`common-world: ${checks} checks, ${failed.length} failed${BREAK ? ' (--break common-world: expected to fail)' : ASIDE ? ' (--break-aside common-world-aside: expected to fail)' : ''}`);
 process.exit(failed.length ? 1 : 0);

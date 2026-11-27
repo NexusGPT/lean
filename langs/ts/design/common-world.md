@@ -24,7 +24,14 @@ and writes it; the other side takes that choice for the same request. A choice a
 a request the mounted plan does not hold is shared the same way. A request only one side makes keeps that side's draw.
 
 Where: each mount of a pair (exec/run.mjs mountSides), a module unit's pair, a replay's pair, a class program's pair
-(exec/programs.mjs). A side mounted aside (the candidate with one hunk reverted) records nothing, as before.
+(exec/programs.mjs).
+
+A side mounted aside is in the same world. The candidate with one hunk reverted (attribution by reversion) is compared
+with the candidate's observation of the pair's run, so it takes the choices of that pair: a copy of the pair's ledger
+(attributionFor hands it; what the sibling asks beyond it is its own draw and is not written back). Before this part,
+the sibling drew its own and an inert hunk read as a cause (pair three_hunks: `keep = 1` to `keep = 1 * 1` reverted
+gave another returned text). The witness control's two replays (a pair mounted aside) share a ledger as the first
+run did. A side mounted aside mounts no replay plan and records nothing, as before.
 
 Claims, and what would prove each wrong:
 1. Two sides that make the same requests in the same order get the answers they got before (their draws were equal
@@ -36,5 +43,9 @@ Claims, and what would prove each wrong:
 
 The ASK of candidate 52 stays for a record that holds a conflict (an older record, or the rule off).
 
-Pairs: tests/fixtures/common-world (shifted_same, shifted_differs, extra_later). Test: tests/common-world.mjs.
-LEAN_BREAK=common-world: no ledger, as before.
+4. A hunk whose reversion changes nothing is no cause of a site. Wrong if the pair three_hunks names its inert hunk for
+   the outcome.
+
+Pairs: tests/fixtures/common-world (shifted_same, shifted_differs, extra_later, two_hunks, three_hunks). Test: tests/common-world.mjs.
+LEAN_BREAK=common-world: no ledger, as before. LEAN_BREAK=common-world-aside: a side mounted aside draws its own (the
+first part alone: the inert hunk of three_hunks reads as a cause of the outcome).
