@@ -31,6 +31,13 @@ for (const name of ['join_filter', 'join_filter_member']) {
   ok(/incomplete-credential/.test(r.parent) && /missing-node-type/.test(r.candidate), `${name}: the two results differ by the changed text (${said(r)})`);
   ok(r.source === 'search' && /usedBy/.test(r.changes) && /workflow/.test(r.changes), `${name}: the recipe gives the place a list and its element the compared member (${said(r)})`);
 }
+// (the absent receiver) wide_absent: the input is wide and the element type of its list is not readable (a type-only
+// import of a module the pair does not hold): the element is drawn `{}`, its id is met by the lookup, and the third
+// file's `requirement.usedBy.filter(...)` reads a member the element does not hold
+{ const r = await pair('wide_absent');
+  ok(r.verdict === 'WITNESS', `wide_absent: the loop body is reached and differs (${said(r)})`);
+  ok(/incomplete-credential/.test(r.parent) && /missing-node-type/.test(r.candidate), `wide_absent: the two results differ by the changed text (${said(r)})`);
+  ok(r.source === 'search' && /usedBy set \[\{\}\]/.test(r.changes), `wide_absent: the recipe gives the absent member a list (${said(r)})`); }
 { const r = await pair('join_no_filter'); ok(r.verdict === 'WITNESS' && /incomplete-credential/.test(r.parent) && /missing-node-type/.test(r.candidate), `join_no_filter: reached and differs, with or without the rule (${said(r)})`); }
 for (const m of failed) console.log(`FAIL ${m}`);
 console.log(`list-receivers: ${checks} checks, ${failed.length} failed${BREAK ? ' (--break list-receivers: expected to fail)' : ''}`);

@@ -34,6 +34,20 @@ Syntax gives the place, the run gives the object and the value; nothing names a 
 
 `LEAN_BREAK=list-receivers`: no such site, as before.
 
+## The absent receiver
+
+The first form kept the receiver by identity (a plain record at the place). A member that is ABSENT has no identity:
+`requirement.usedBy.filter(cb)` on an element `{ id }` throws "Cannot read properties of undefined (reading 'filter')".
+Read on a real trace (the measuring aid, 27 Nov) and on the pair `wide_absent`: the element type of an input list lean
+cannot read (a type of another package) is drawn `{}`; the lookup meets its id; every run that passes the lookup ends
+on the absent member, in a third file, and no input completes the loop body.
+
+The rule: when the receiver of a marked site is a member read `o.m`, the site's mark also takes `o` (`mj`, before the
+read). A receiver that is `undefined` or `null` whose `o` is a plain record of the inputs is kept as (`o`, `m`)
+(`listedAbsent`), and `listedMeetChanges` gives the place of `o` plus `m` a list of one empty record, in the meets'
+tier, as for a plain record. The element's members come next as before (the names the callback unpacks).
+Syntax and identity only: no repository, package, unit or member name is read.
+
 ## Test
 
 tests/list-receivers.mjs, pairs join_filter (a pattern parameter), join_filter_member (a member read), join_no_filter
