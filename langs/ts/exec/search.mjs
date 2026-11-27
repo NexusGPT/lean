@@ -1200,6 +1200,21 @@ export function kindMeetOf(v, tag) {
   return { a: undefined, at: String(v.__fakePath), bs: [], kind: tag };
 }
 // (lane m-hard-ask-next-gates) a parser's argument (run.mjs parserGlobals): a handle there is met at its own path, with the
+// (the lead, design/parser-input-texts.md) a parser's argument that is a plain string and that the parser refuses WITH A
+// THROW (new URL, JSON.parse, new RegExp: the run ends there; a parser that answers NaN or an invalid date is not
+// one): a meet by value. The search gives the leaf that holds that string (an input's, at any depth) the parser's first
+// accepted text, as an equality's other side is given. A string no leaf holds whole (one the program built) moves
+// nothing. LEAN_BREAK=parser-input-texts: none, as before
+const PARSER_THROWS = {
+  url: (v) => !URL.canParse(v),
+  json: (v) => { try { JSON.parse(v); return false; } catch { return true; } },
+  regexp: (v) => { try { new RegExp(v); return false; } catch { return true; } },
+};
+export function parseMeetInput(v, parser, texts = null) {
+  if (broken('parser-input-texts') || broken('parser-texts') || typeof v !== 'string' || !Object.hasOwn(PARSER_THROWS, parser) || !PARSER_THROWS[parser](v)) return null;
+  const first = parser === 'json' && texts?.length ? texts[0] : PARSERS[parser].text;
+  return first === v ? null : { a: v, bs: [first] };
+}
 // texts the parser accepts (PARSERS; for JSON the unit's own shapes first, spec.mjs jsonTextsOf)
 export function parseMeetOf(v, parser, texts = null) {
   if (broken('parser-texts') || !isHandle(v) || !Object.hasOwn(PARSERS, parser)) return null;

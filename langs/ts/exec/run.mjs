@@ -82,7 +82,7 @@ import { factMarks, factHook, notCallableIn } from './callee-trace.mjs'; // the 
 import { noteSource, testStandIns } from './called.mjs';
 import { readMarks } from './hunk-proposals.mjs';
 import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) class meets
-import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
+import { searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, parseMeetInput, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
 import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow, cpuMs as threadCpuMilliseconds } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { TARGET_LIMIT, noteTargetObservation, moduleGuard, throwClass, collectCallNames } from './target-facts.mjs';
@@ -1654,7 +1654,9 @@ export function sandbox(env, root) {
   // depth of the program and in any of its files; the parser itself then runs as the platform's. LEAN_BREAK=parser-texts:
   // the platform's own globals, as before
   const parsing = !broken('parser-texts');
-  const parseSeen = (v, parser) => { const S = env.siteState; if (!parsing || !S?.meets || S.meetOnly || S.meets.length >= 64) return; const p = parseMeetOf(v, parser, env.shapes?.jsonTexts ?? null) ?? parseMeetCoerced(v, parser, env.coercedTexts, env.shapes?.jsonTexts ?? null); if (p && !S.meets.some((x) => x.parse === p.parse && x.at === p.at)) S.meets.push(p); }; // (m-merge-lean, design/parser-coerced.md) a string made from a handle: met at that handle's path
+  const parseSeen = (v, parser, alone = true) => { const S = env.siteState; // alone: the argument is parsed by itself (a URL given with a base is not)
+    if (!parsing || !S?.meets || S.meetOnly || S.meets.length >= 64) return; const p = parseMeetOf(v, parser, env.shapes?.jsonTexts ?? null) ?? parseMeetCoerced(v, parser, env.coercedTexts, env.shapes?.jsonTexts ?? null); if (p && !S.meets.some((x) => x.parse === p.parse && x.at === p.at)) S.meets.push(p);
+    if (!p && alone) { const q = parseMeetInput(v, parser, env.shapes?.jsonTexts ?? null); if (q && !S.meets.some((x) => x.at === undefined && Object.is(x.a, q.a) && x.bs?.length === 1 && Object.is(x.bs[0], q.bs[0]))) S.meets.push(q); } }; // (m-merge-lean, design/parser-coerced.md) a string made from a handle: met at that handle's path; (the lead, design/parser-input-texts.md) a plain string the parser throws on: met by its value
   const pInt = (s, ...r) => { parseSeen(s, 'number'); return parseInt(s, ...r); }, pFloat = (s) => { parseSeen(s, 'number'); return parseFloat(s); };
   const P = !parsing ? { JSON, Number, RegExp, parseInt, parseFloat } : {
     JSON: new Proxy(JSON, { get(t, p) { return p === 'parse' ? (s, ...r) => { parseSeen(s, 'json'); return JSON.parse(s, ...r); } : Reflect.get(t, p); } }),
@@ -1689,7 +1691,7 @@ export function sandbox(env, root) {
     ...platformEvents(performanceNow), // the WHATWG event classes (lane w9bb): Event, EventTarget, CustomEvent, DOMException
     ...behaviouralGlobals(env), // the behavioural fakes' globals (exec/fakes/): fetch as a table of requests, Request, Response, Headers, AbortController on the virtual clock, localStorage as a record; none under LEAN_FAKES=recording
   };
-  if (parsing && typeof g.URL === 'function') { const U = g.URL; g.URL = new Proxy(U, { construct(t, args, nt) { for (const a of args.slice(0, 2)) parseSeen(a, 'url'); return Reflect.construct(t, args, nt); } }); } // (lane m-hard-ask-next-gates) the URL the sandbox holds (the web fakes' host class or Node's), its address and base seen
+  if (parsing && typeof g.URL === 'function') { const U = g.URL; g.URL = new Proxy(U, { construct(t, args, nt) { for (const a of args.slice(0, 2)) parseSeen(a, 'url', args.length < 2 || args[1] === undefined); return Reflect.construct(t, args, nt); } }); } // (lane m-hard-ask-next-gates) the URL the sandbox holds (the web fakes' host class or Node's), its address and base seen
   { const named = bridgeGlobal(env, g); g.globalThis = named; g.global = named; g.window = named; } // the global object by name: a member the host app sets and the sandbox does not (a preload bridge) is the bridge fake (exec/bridge.mjs, design/bridge-fake.md)
   // the loader's marks (leanMarks): a handler attribute's function value and a useState pair, each with its source position
   g.__lean_h = (pos, fn, file) => { if (typeof fn === 'function') (env.handlerPos ??= new WeakMap()).set(fn, { pos, file }); return fn; };
