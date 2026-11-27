@@ -48,6 +48,18 @@ read). A receiver that is `undefined` or `null` whose `o` is a plain record of t
 tier, as for a plain record. The element's members come next as before (the names the callback unpacks).
 Syntax and identity only: no repository, package, unit or member name is read.
 
+## A repair is a step
+
+The repair of this rule is proposed from an entry's own run, and a try is an entry only when the search keeps it: when
+it ran more statements, read a new compared site or got further. A try that passes a gate and then throws on the
+absent member runs fewer statements, and reads no new site when another path already read it. Read on a real trace
+(27 Nov): the tries that set the id the lookup wants end on the absent member in a third file; another list of the
+input had reached that site before; no mark, no entry, no repair for that element.
+
+The rule (`repair-steps`): the result of a try says whether its run holds a list repair its base's run did not
+(exec/run.mjs repairOf, by the repairs' places); the search keeps such a try as a start, at most REPAIR_STEPS
+times a search, and never counts it idle. Switch `LEAN_BREAK=repair-steps`. Pair `wide_absent_met`.
+
 ## Test
 
 tests/list-receivers.mjs, pairs join_filter (a pattern parameter), join_filter_member (a member read), join_no_filter
