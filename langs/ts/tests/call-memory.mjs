@@ -4,6 +4,10 @@
 // each turn, and the strings fill the worker's heap before the CPU bound. With the rule the head's call is stopped at
 // lean's memory bound (a clock cut named `call, memory`), the worker lives, and the draws go on to an input that shows
 // the difference: WITNESS.
+// (the lead, 27 Nov) THE WORKER HEAP OF THIS TEST IS 384 MB. With 1536 MB the off control met the call's time bound before the
+// heap was full whenever the machine was loaded (the whole suite at 31 jobs: 1 red; 24 copies of this file at once: 21
+// red of 24): the worker lived and the control did not show the rule. A smaller heap fills sooner (24 copies at once: 0 red of
+// 24, and again at 40 copies); lean's own bound is a share of the heap's limit and moves with it.
 //   node tests/call-memory.mjs            green
 //   node tests/call-memory.mjs --break    LEAN_BREAK=call-memory: the worker dies on the heap, lane B is ASK (red)
 import fs from 'node:fs';
@@ -30,7 +34,7 @@ const unit = (pushed) => `export function parseAll(items: string[], errors: stri
 const dir = fs.mkdtempSync(path.join(here, '..', '.call-memory-')); // beside the suite, as tests/allocation-bound.mjs
 const run = (extra) => {
   const out = path.join(dir, `verdict-${extra ? 'off' : 'on'}.json`);
-  const env = { ...process.env, LEAN_BREAK: [process.env.LEAN_BREAK, extra].filter(Boolean).join(','), LEAN_WORKER_HEAP_MB: '1536' };
+  const env = { ...process.env, LEAN_BREAK: [process.env.LEAN_BREAK, extra].filter(Boolean).join(','), LEAN_WORKER_HEAP_MB: '384' };
   const r = spawnSync('node', [path.join(here, '..', 'check.mjs'), '--parent', path.join(dir, 'parent.ts'), '--candidate', path.join(dir, 'candidate.ts'), '--unit', 'parseAll', '--n', '30', '--dafny-seconds', '5', '--no-project', '--out', out], { env, encoding: 'utf8', timeout: 600000, maxBuffer: 1 << 26 });
   try { const d = JSON.parse(fs.readFileSync(out, 'utf8')); return { verdict: d.verdict, B: d.certificate?.lanes?.B ?? {}, text: JSON.stringify(d) }; } catch { return { verdict: null, B: { reason: `no verdict: exit ${r.status} ${String(r.stderr).slice(-300)}` }, text: '' }; }
 };
