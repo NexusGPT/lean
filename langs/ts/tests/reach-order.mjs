@@ -83,5 +83,19 @@ let failed = 0, checks = 0; const ok = (c, what) => { checks++; if (!c) { failed
   GUARD_CHAINS.clear();
   ok(r.stop === 'divergence' && r.tried <= 3, `a kept try whose change was at the frontier chain is explored next: the witness within three tries, not after the other start's changes (stop ${r.stop}, tried ${r.tried})`);
 }
+// 1g. past reach (design/past-reach.md): the first change reaches the changed statement and reads equal; what the statement
+// wrote is read at `u`; the change at `u` (a plain value change) runs more statements, and from its entry a meet change
+// gives the difference. Without the keep the change at `u` is dropped and the search ends past reach with no difference
+{
+  const draws = [{ a: 0, u: 0, k: 0, ...Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`z${i}`, 0])) }];
+  const inputOf = (recipe) => { const inputs = [structuredClone(draws[recipe.from])]; return applyRecipe(inputs, recipe) ? inputs : null; };
+  const run = async (recipe) => { const inputs = inputOf(recipe); if (!inputs) return { status: 'skip' }; const q = inputs[0], last = recipe.changes.at(-1); const diff = q.a === 1 && q.u === 1 && q.k === 1; return { status: diff ? 'diff' : 'equal', hits: new Set([...(q.a === 1 ? ['C:s0'] : []), ...(q.u === 1 ? ['C:9T'] : [])]), deeper: !!last && last.at[1] === 'u' }; };
+  const has = (recipe, key) => recipe.changes.some((c) => c.at[1] === key);
+  const changes = async (recipe) => [...(!has(recipe, 'a') ? [{ at: [0, 'a'], op: 'set', value: 1, tier: 0, meet: true }] : !has(recipe, 'u') ? [{ at: [0, 'u'], op: 'set', value: 1, tier: 1 }] : [{ at: [0, 'k'], op: 'set', value: 1, tier: 0, meet: true }]), ...Array.from({ length: 6 }, (_, i) => ({ at: [0, `z${i}`], op: 'set', value: 1, tier: 1 }))];
+  GUARD_CHAINS.clear(); GUARD_CHAINS.set('C:s0>', [['param:0', 'u']]);
+  const r = await searchInputs({ seed: 1, targets: ['C:s0'], start: [{ input: 0, hits: new Set() }], run, changes, maxInputs: 60, maxMs: 60_000, onDiff: async () => 'every hunk witnessed' });
+  GUARD_CHAINS.clear();
+  ok(r.stop === 'every hunk witnessed', `past reach, the change at the chain the later read touches is a step: its entry's meet gives the difference (stop ${r.stop}, tried ${r.tried})`);
+}
 if (failed) { console.log(`reach-order: ${failed} of ${checks} check(s) failed`); process.exit(1); }
 console.log(`reach-order: ${checks} checks pass`);
