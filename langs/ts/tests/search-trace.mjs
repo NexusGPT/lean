@@ -25,7 +25,7 @@ ok(Array.isArray(t) && t.length >= 1 && t.length <= 300, `with the setting the s
 ok(Array.isArray(t) && t.every((e) => Array.isArray(e) && e.length === 8 && typeof e[7] === 'string' && Number.isInteger(e[0]) && ['equal', 'diff', 'skip'].includes(e[2]) && typeof e[3] === 'string' && Number.isInteger(e[4]) && Number.isInteger(e[5]) && typeof e[6] === 'string' && e[6].length <= 200), 'each try: its number, its start, its status, its marks, its fresh targets, its changes, the last change cut at 200');
 ok(Array.isArray(t) && t.at(-1)?.[2] === 'diff' && /site\.base/.test(String(t.at(-1)?.[6])), `the last try is the witness, by the leaf the parser threw on (${JSON.stringify(t?.at(-1))})`);
 ok(Array.isArray(t) && t.length === on.tried, `one entry a try (${t?.length} of ${on.tried})`);
-ok(Array.isArray(t) && /^(returned$|threw )/.test(String(t.at(-1)?.[7])), `a try says how its run ended (${JSON.stringify(t?.at(-1)?.[7])})`);
+ok(Array.isArray(t) && /^(returned( @\d+)?$|threw )/.test(String(t.at(-1)?.[7])), `a try says how its run ended (${JSON.stringify(t?.at(-1)?.[7])})`);
 ok(JSON.stringify(on.words) === JSON.stringify(t), "the row's reach words carry the tries");
 ok(off.has === false && off.words === null, 'without the setting the summary and the words have no such key');
 ok(JSON.stringify([on.tried, on.kept, on.stop, on.reached]) === JSON.stringify([off.tried, off.kept, off.stop, off.reached]), `the search is the same with and without it (${JSON.stringify([on.tried, on.kept, on.stop, on.reached])} / ${JSON.stringify([off.tried, off.kept, off.stop, off.reached])})`);
