@@ -136,7 +136,7 @@ import { certifyCorrespondence } from './rungs.mjs';
 import { lintFile } from './lint/lint.mjs';
 import { formatOp } from './patch.mjs';
 import { runPair, setUnitSeconds, setFirstPassSeconds, UNIT_SECONDS, useUnitSlot, unitSecondsValue, hostTasks, takeTaskErrors , memoryFlags } from './exec/run.mjs';
-import { openHunks, revertedHead, hunkWitness, pickWitness, HUNK_PAIRS, HUNK_PAIR_SHARE } from './exec/hunk-pairs.mjs'; // (lane hs-hunk-witness) a decision per hunk of a witnessed unit
+import { openHunks, apartHunks, revertedHead, hunkWitness, pickWitness, HUNK_PAIRS, HUNK_PAIR_SHARE } from './exec/hunk-pairs.mjs'; // (lane hs-hunk-witness) a decision per hunk of a witnessed unit
 import { loadSandboxList, useSandboxList } from './exec/sandbox-list.mjs';
 import { recordUnitRoutes } from './exec/unit-route-record.mjs';
 import { callersOf, calleesOf, runEqualOf } from './exec/callees.mjs';
@@ -1718,6 +1718,7 @@ async function prWorker(opts) {
     // until the second pass has run, then committed once as it stands; drawsPhase: a save of the second pass commits nothing
     const CUT_AT = /^spin-bound:[\s\S]*killed at (?:lane B|module|world|environment programs|races|observed|sequences|programs)\b/;
     const drawsHeld = new Map(); let drawsPhase = false;
+    const apartSig = (sig) => !!sig?.total && (sig.parameters ?? []).some((x) => x.drawn) && (sig.candidateOnly ?? []).length > 0; // (design/drawn-apart.md) the signature map left a parameter unpaired on each side
     // (the lead, design/draws-pass.md "A search still climbing") a unit whose search stopped on its time bound after it
     // reached a new target, with a changed statement still unreached and no verdict: it takes a second turn too, on a
     // bound up to CLIMB_TURN times the run's own, from the budget the run left. LEAN_BREAK=climb-pass: no such turn
@@ -1814,7 +1815,10 @@ async function prWorker(opts) {
           const sig = row.certificate?.lanes?.B?.bound?.signature;
           const apart = sig?.total ? (sig.parameters ?? []).filter((x) => x.drawn).map((x) => x.parent) : [];
           const only = (sig?.candidateOnly ?? []).map((x) => String(x).split(/[:=]/)[0].replace(/^\.\.\./, '').trim()).filter(Boolean); // the candidate's parameters no parent one takes
-          if (apart.length && only.length) row = { ...row, verdict: 'ASK', reason: `the parent's ${apart.join(', ')} and the candidate's ${only.join(', ')} were drawn apart: no input both sides ran on`, drawnApart: { parent: apart, candidate: only, was: row.verdict } };
+          // (the lead, design/drawn-apart.md "The hunks one by one") a hunk pair's two sides are the head and the head without one hunk: one parameter list, one input. Its witness stands; the row's other witnesses compared two inputs and go
+          const own = apart.length && only.length && !broken('apart-hunks') ? (row.witnesses ?? []).filter((w) => w?.where?.hunk?.pair === 'hunk') : [];
+          if (own.length) row = { ...row, verdict: 'WITNESS', witness: own[0], witnesses: own, reason: `the parent's ${apart.join(', ')} and the candidate's ${only.join(', ')} were drawn apart: no input both sides ran on; ${own.length} hunk(s) differ on one input, the head without the hunk against the head`, drawnApart: { parent: apart, candidate: only, was: row.verdict, hunkPairs: own.length } };
+          else if (apart.length && only.length) row = { ...row, verdict: 'ASK', reason: `the parent's ${apart.join(', ')} and the candidate's ${only.join(', ')} were drawn apart: no input both sides ran on`, drawnApart: { parent: apart, candidate: only, was: row.verdict } };
         }
         if (row.certificate) row.certificate = { ...row.certificate, verdict: row.verdict };
         // the typed reading of the unit's file rides on every row of it: an importer whose emit the change altered is named even where the lanes decide
@@ -1848,9 +1852,10 @@ async function prWorker(opts) {
       // (lane hs-hunk-witness) a WITNESS row of lane B (the lint's refused units and the checked ones alike) whose run left
       // a hunk with no witness waits for the hunk pass (hunkPass, below); any other row is saved now
       const saveOrHold = (row) => {
+        const apartRow = row.verdict === 'WITNESS' && !caller && !broken('drawn-apart') && !broken('apart-hunks') && apartSig(row.certificate?.lanes?.B?.bound?.signature); // (the lead, design/drawn-apart.md "The hunks one by one") every hunk of such a row is asked on its own
         if (row.verdict === 'WITNESS' && !caller && baseFile && headFile && !entry.component && !broken('hs-hunk-witness')) {
-          let open = []; try { open = openHunks(row, fs.readFileSync(baseFile, 'utf8'), fs.readFileSync(headFile, 'utf8')); } catch { /* no texts: no pair */ }
-          if (open.length) { heldRows.push({ row, save, open, entry, u, baseFile, headFile }); return; }
+          let open = []; try { open = (apartRow ? apartHunks : openHunks)(row, fs.readFileSync(baseFile, 'utf8'), fs.readFileSync(headFile, 'utf8')); } catch { /* no texts: no pair */ }
+          if (open.length) { heldRows.push({ row, save, open, entry, u, baseFile, headFile, apart: apartRow }); return; }
         }
         save(row);
       };
@@ -1999,9 +2004,10 @@ async function prWorker(opts) {
               b = await runPair({ parent: file, candidate: headFile, unit: u.name, n, seed, deep, project, values: valuesFile, unitSeconds: pairSeconds, ...newUnitOpts(entry) });
             } catch (e) { b = { verdict: 'ASK', reason: `harness: ${String(e && e.message).slice(0, 200)}` }; }
             finally { try { fs.rmSync(file, { force: true }); } catch { /* gone */ } }
-            const w = b?.verdict === 'WITNESS' ? pickWitness(b.witnesses ?? [], h) : null;
-            const needed = b?.verdict === 'WITNESS' && !w; // every difference was the reverted head failing to resolve a name (hunk-pairs.mjs brokenRevert)
-            pairs.push({ lines: h.lines, verdict: needed ? 'needed' : b?.verdict ?? 'ASK', ...(w ? { input: w.input } : { reason: needed ? 'the head with this hunk put back alone does not resolve a name the other hunks use' : String(b?.reason ?? '').slice(0, 200) }) });
+            const apartPair = !!held.apart && apartSig(b?.bound?.signature); // (the lead, design/drawn-apart.md "The hunks one by one") the hunk that holds the parameter change: its own pair is drawn apart too and says nothing
+            const w = b?.verdict === 'WITNESS' && !apartPair ? pickWitness(b.witnesses ?? [], h) : null;
+            const needed = b?.verdict === 'WITNESS' && !w && !apartPair; // every difference was the reverted head failing to resolve a name (hunk-pairs.mjs brokenRevert)
+            pairs.push({ lines: h.lines, verdict: apartPair ? 'apart' : needed ? 'needed' : b?.verdict ?? 'ASK', ...(w ? { input: w.input } : { reason: apartPair ? 'this hunk holds the parameter change: its own pair was drawn apart' : needed ? 'the head with this hunk put back alone does not resolve a name the other hunks use' : String(b?.reason ?? '').slice(0, 200) }) });
             if (w) {
               (row.witnesses ??= []).push(witnessForm(hunkWitness(w, h)));
               const rec = row.certificate?.lanes?.B?.bound?.hunks?.find((x) => JSON.stringify(x.lines) === JSON.stringify(h.lines));
