@@ -2,12 +2,13 @@
 
 ## What was read
 
-Counted check hs120a (machine 3), case microsoft__typescript-go#3436~h3, unit `AutoInsert.onDidChangeTextDocument`
-(a new file). lean's written test differs between the pull request and the planted version, and lean's model check
+Counted check hs120a (machine 3), a new-code case of the hard set (its id is in the helper's handoff), a method of a
+class in a new file of an editor extension. lean's written test differs between the pull request and the planted version, and lean's model check
 passed 6 of 6 cases. The checker's own run of it failed: `the checker's own vitest 3.2.4 ran no case of the proposed
-test twice (exit 1): Cannot find module 'vscode' Require stack: - node_modules/vscode-languageclient/lib/node/main.js`.
-The test's head: `// lean: absent at the checkout: ["vscode"]`, one `vi.mock("vscode", ...)`. The unit's file also
-imports `vscode-languageclient/node` (declared by the extension's manifest; `InsertTextFormat.Snippet` is a value use),
+test twice (exit 1): Cannot find module '<host>' Require stack: - node_modules/<client>/lib/node/main.js` (the names
+replaced here: `<host>` is the editor's API, `<client>` an installed client package of it).
+The test's head: `// lean: absent at the checkout: ["<host>"]`, one `vi.mock("<host>", ...)`. The unit's file also
+imports `<client>/node` (declared by the extension's manifest; one of its names is read as a value),
 which lean's load answered with a handle (world row `at: load, kind: package, n: 30`). No case calls it, so the test
 left it to the install.
 
@@ -25,7 +26,7 @@ there is the stand-in's reading, not a fact read off the bench.
 `unreadInstall(spec, from)` (exec/new-test.mjs): a bare, non-builtin specifier whose package a manifest on the way up
 declares, at a file with no `node_modules` folder on the way up to the root (`installUp`), whose file also imports a
 host-provided module (`hostImport`: a bare specifier no manifest on the way up declares and nothing at the checkout
-resolves, `absentAtCheckout`; `vscode` is the shape, named under `engines` only). The bound keeps the choice of lane
+resolves, `absentAtCheckout`; an editor's API named under `engines` only is the shape). The bound keeps the choice of lane
 hs-newunit-world (commit ac5dad7d19): 304 of 324 rows with a proposed test were read with no install while the runner
 has one, and there a declared package is left to the install. The host import is the sign that an installed package of
 the same file may require the host at its load, which no mock of the host reaches. The writer's tests

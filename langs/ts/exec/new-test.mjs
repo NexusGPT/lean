@@ -1606,10 +1606,10 @@ function packageEntry(dir, sub) {
 // (helper h28-load, design/unread-install.md) a checkout with no install on the way up (no `node_modules` folder from the
 // unit's file to the root): lean reads none of what the runner's install will load. A package a manifest on the way up
 // declares is then one lean's load held as a handle and can say nothing of: the runner's install loads it through Node,
-// outside the test's mocks, and its load may need a module no install holds (vscode-languageclient's `require("vscode")`).
+// outside the test's mocks, and its load may need a module no install holds (a client package's top-level `require` of the host).
 // Such a package is mocked with lean's handle, as lean's run held it, where the same file also imports a host-provided
 // module (hostImport: a bare specifier no manifest on the way up declares and nothing at the checkout resolves, as
-// `vscode`, named under `engines`): the sign that an installed package of that file may require the host at its load.
+// an editor's API named only under `engines`): the sign that an installed package of that file may require the host at its load.
 // Without that sign a bare checkout leaves declared packages to the runner's install, as before (lane hs-newunit-world:
 // most checkouts lean reads have no install while the runner has one). LEAN_BREAK=unread-install: left to the install
 export const installUp = (from) => { for (let d = path.dirname(path.resolve(from)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'node_modules'))) return true; if (path.dirname(d) === d) return false; } };
