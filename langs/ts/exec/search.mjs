@@ -1303,10 +1303,15 @@ function setIn(node, keys, k, v, text) {
   node[h] = recordOf(node[h]);
   return setIn(node[h], rest, k, v, text) ? node : null;
 }
+// (design/reply-member-kinds.md) an absent member of an untyped reply may be read as any kind a JSON text holds: a
+// check of its kind (a validator of a declared shape, `typeof v === 'string'`) refuses the flag and the record alike, so
+// the member takes each kind in turn, a text and a number after the two above (twice the texts per body).
+// LEAN_BREAK=reply-member-kinds: the flag and the record only, READ_TEXTS per body, as before
+const MEMBER_KINDS = () => (broken('reply-member-kinds') ? [true, {}] : [true, {}, 'lean', 1]);
 export function readTexts(p, now, reads) {
-  const base = parsedOf(now), out = [];
-  for (const { keys, k, text } of reads) for (const value of text ? (broken('reply-member-texts') ? [] : [PARSERS.json.text]) : [true, {}]) {
-    if (out.length >= READ_TEXTS) return out;
+  const base = parsedOf(now), out = [], cap = broken('reply-member-kinds') ? READ_TEXTS : 2 * READ_TEXTS;
+  for (const { keys, k, text } of reads) for (const value of text ? (broken('reply-member-texts') ? [] : [PARSERS.json.text]) : MEMBER_KINDS()) {
+    if (out.length >= cap) return out;
     const r = setIn(JSON.parse(JSON.stringify(base)), keys, k, value, !!text);
     if (!r) continue;
     const t = JSON.stringify(r);
