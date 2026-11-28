@@ -18,6 +18,8 @@ reached, how many changes the recipe holds, the text of its last change cut at 2
 resumed turns write to the same list. The row's reach words carry it (`reach.words.search.trace`, reach-row.mjs), and a
 new unit's written-test search carries its own in its record.
 
+A try that completes a fresh target has a ninth part: the first 700 characters of the candidate's observed outcome.
+
 No verdict reads it. Without the setting the summary has no such key and the search is the same.
 
 ## Test
