@@ -2100,6 +2100,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
     if (out.loadCalls && !plain) before.push(`${D}.clearAllMocks();`); // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) the records of the load's calls cleared, the answers kept
     if (out.importCount) { before.push(out.importCount); restore.push(out.importCount); }
     const restated = inputsOf(c, plain ? null : D, before, targets, out, typed);
+    Object.defineProperty(c, 'restatedExprs', { value: restated, configurable: true, writable: true }); // (design/member-holds.md "A held value the test names") the handles the test restates, by path: the expression of each
     // (lane w9ec) a request handed a handle the literal holds (an element the unit passes on) is asserted with that expression
     const asked = !restated.size || broken('w9ec-list-literal') ? c.worldAnswers ?? [] : (c.worldAnswers ?? []).map((a) => (a.kind === 'input' ? a : { ...a, args: (a.args ?? []).map((x) => swapIn(x, restated)) }));
     // (lane w9bg) the environment variables the case read, each as lean's process answered it the first time, put back
@@ -2439,9 +2440,9 @@ export function testText({ unit, binding, publicMember = null, defaultExport, im
       // (design/member-holds.md) the search made the receiver's own collection hold one of the call's arguments (a change
       // `this.<field>` holds `in:[k]`, new-unit.mjs memberCall): the argument is declared once, the collection takes it after
       // the receiver is built, and the call is handed the same object. LEAN_BREAK=member-holds: as before, never stated
-      const heldThis = recv && !broken('member-holds') ? (c.recipe?.changes ?? []).filter((ch) => ch.op === 'world' && ch.at?.[1] === 'this' && ch.at.length === 3 && typeof ch.at[2] === 'string' && /^[A-Za-z_$][\w$]*$/.test(ch.at[2]) && typeof ch.value === 'string' && ch.value.startsWith('\u0000holds:in:')).map((ch) => ({ field: ch.at[2], at: JSON.parse(ch.value.slice('\u0000holds:in:'.length)) })).filter((h) => h.at.length === 1 && Number.isInteger(h.at[0]) && h.at[0] < (c.argsShown ?? c.args).length) : [];
+      const heldThis = recv && !broken('member-holds') ? (c.recipe?.changes ?? []).filter((ch) => ch.op === 'world' && ch.at?.[1] === 'this' && ch.at.length === 3 && typeof ch.at[2] === 'string' && /^[A-Za-z_$][\w$]*$/.test(ch.at[2]) && typeof ch.value === 'string' && ch.value.startsWith('\u0000holds:')).map((ch) => heldRefOf(ch.at[2], ch.value.slice('\u0000holds:'.length), (c.argsShown ?? c.args).length, c.restatedExprs ?? null)).filter(Boolean) : [];
       const argsWas = c.argsShown;
-      if (heldThis.length) { const shownArgs = [...(c.argsShown ?? c.args)]; for (const k of new Set(heldThis.map((h) => h.at[0]))) { c.shared.defs.push(`const held_${k} = ${toSource(shownArgs[k], c.shared)};`); shownArgs[k] = { $input: `held_${k}` }; } c.argsShown = shownArgs; }
+      if (heldThis.length) { const shownArgs = [...(c.argsShown ?? c.args)]; for (const k of new Set(heldThis.filter((h) => h.at).map((h) => h.at[0]))) { c.shared.defs.push(`const held_${k} = ${toSource(shownArgs[k], c.shared)};`); shownArgs[k] = { $input: `held_${k}` }; } c.argsShown = shownArgs; }
       const call = callOf(c), threw = Object.hasOwn(c.outcome, 'threw');
       if (heldThis.length) c.argsShown = argsWas;
       const err = threw ? c.outcome.threw : null;
@@ -2450,7 +2451,7 @@ export function testText({ unit, binding, publicMember = null, defaultExport, im
       name = nameOf(threw ? `${short(call, 60)} throws` : setter ? short(call, 100) : made ? `${short(call, 80)} builds its instance` : `${short(call, 60)} -> ${short(toSource(c.outcome.returned, { defs: [], bound: c.bound }), 40)}`);
       for (const def of c.shared.defs) body.push(`    ${def}`);
       if (recv) body.push(`    ${recv}`);
-      { const a = stubs?.typed ? ': any' : ''; for (const h of heldThis) body.push(`    ((c${a}, x${a}) => { if (c instanceof Set || c instanceof WeakSet) c.add(x); else if (c instanceof Map || c instanceof WeakMap) { if (!c.has(x)) c.set(x, undefined); } else if (Array.isArray(c) && !c.includes(x)) c.push(x); })(self.${h.field}, held_${h.at[0]});`); } // (design/member-holds.md)
+      { const a = stubs?.typed ? ': any' : ''; for (const h of heldThis) body.push(`    ((c${a}, x${a}) => { if (c instanceof Set || c instanceof WeakSet) c.add(x); else if (c instanceof Map || c instanceof WeakMap) { if (!c.has(x)) c.set(x, undefined); } else if (Array.isArray(c) && !c.includes(x)) c.push(x); })(self.${h.field}, ${h.at ? `held_${h.at[0]}` : h.expr});`); } // (design/member-holds.md; a held value the test names: its expression)
       // (lane hs-writer-timers) the fake clock advanced to the instant lean's clock fired its last timer. lean holds the outcome as
       // the call returned it, or as its promise settled (the value crosses the sandbox's realm then), and the receiver's fields
       // and the requests after the timers: the outcome is asserted as it comes (a promise's assertion made before the clock
@@ -2928,6 +2929,17 @@ function admitsLiteral(spec, shape, defs, d = 0) {
   if (spec.all || (spec.kind === 'opaque' && !spec.narrowed)) return true;
   if (spec.kind === 'union') return spec.options.some((o) => admitsLiteral(o, shape, defs, d + 1));
   return shape === 'list' ? spec.kind === 'array' || spec.kind === 'tuple' : ['record', 'service', 'dict'].includes(spec.kind);
+}
+// (design/member-holds.md) what a `this.<field>` holds change names, as the test states it: one of the call's arguments
+// (`in:[k]`), or (the lead, "A held value the test names") a primitive literal (`lit:<json>`: a text, a number, a
+// boolean, null, what a lookup compares by value) or a handle the test restates (its path: the name of the literal the
+// test declares for it). A deeper place of an argument and a handle the test does not restate are applied in lean's runs
+// and not written. LEAN_BREAK=member-holds-stated: an argument alone, as before
+export function heldRefOf(field, ref, nArgs, exprs = null) {
+  if (ref.startsWith('in:')) { let at = null; try { at = JSON.parse(ref.slice(3)); } catch { return null; } return Array.isArray(at) && at.length === 1 && Number.isInteger(at[0]) && at[0] < nArgs ? { field, at } : null; }
+  if (broken('member-holds-stated')) return null;
+  if (ref.startsWith('lit:')) { let v; try { v = JSON.parse(ref.slice(4)); } catch { return null; } return v === null || ['string', 'number', 'boolean'].includes(typeof v) ? { field, expr: JSON.stringify(v) } : null; }
+  const e = exprs?.get?.(ref); return typeof e === 'string' && e ? { field, expr: e } : null;
 }
 // the first restated object literal whose place does not admit it (its path and why), or null
 export function literalPlaceRefused(c, declared, imports = null) {

@@ -27,6 +27,7 @@
   "runtime/handed-instances": 2,
   "runtime/method-kinds": 2,
   "runtime/reply-places": 2,
+  "runtime/member-holds-stated": 2,
   "runtime/tparam-answers-held": 2,
   "runtime/reobserved-reach": 2,
   "runtime/new-difference-cause": 3,

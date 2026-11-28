@@ -32,8 +32,35 @@ object that is a drawn record (no handle, so no path) recorded no pair at all (s
 
 - A Map takes the object with an undefined value in the test (lean's run gives it the map's first value or a handle); a
   case whose outcome rests on that value fails the self-check and is dropped.
-- Only a top-level argument (`in:[k]`) is stated in the test; a deeper place is applied in lean's runs but not written.
+- A deeper place of an argument (`in:[k, ...keys]`) and a handle the test does not restate are applied in lean's runs
+  but not written (see "A held value the test names").
 
 ## Switches
 
 `LEAN_BREAK=member-holds`, `LEAN_BREAK=input-holds`.
+
+## A held value the test names (member-holds-stated, 28 Nov)
+
+The holds change takes three forms (exec/fake.mjs holdIn): one of the run's inputs (`in:[k]`), a literal (`lit:<json>`,
+when the looked-up value is a primitive) and a handle of lean's world (its path). The test stated the first only. For
+the two others the receiver's collection kept what the constructor gave it, the unit took the other branch on the test's
+inputs, and the case was refused at re-observation (`expected "no" to equal "sent"`, `expected Set([]) to equal
+Set(["n"])`).
+
+The rule (exec/new-test.mjs `heldRefOf`, testText): the change is stated whenever the test has a name for what is held:
+
+- a primitive literal (a text, a number, a boolean, null): its value;
+- a handle the test restates as a literal of its own (the answer of a stub, an input's member: `c.restatedExprs`, the
+  names inputsOf gives): that literal's name.
+
+After the receiver is built its collection takes the value, as for an argument. Not written, as before: a deeper place of
+an argument, an object or a list held as a literal (a lookup compares it by identity), a handle the test does not restate.
+
+Measured on tests/fixtures/member-holds-stated (tests/member-holds-stated.mjs, 11 checks): with the switch off the
+written test reaches 3 of 5 statements, 3 of 5 re-observed cases are dropped and 7 of 12 mutants are killed; with the
+rule 5 of 5, none dropped, 12 of 12. Read first on a stand-in of a hard-set case (tests/fixtures/method-kinds): the
+search made the set hold the text's last character and the case was refused for the set's own assertion; with the rule
+that assertion passes and the case stops at its next need (a module's value made one with an argument's member, which
+the test does not restate: not built).
+
+Switch: `LEAN_BREAK=member-holds-stated`.
