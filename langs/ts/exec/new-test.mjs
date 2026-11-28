@@ -1607,9 +1607,29 @@ function packageEntry(dir, sub) {
 // unit's file to the root): lean reads none of what the runner's install will load. A package a manifest on the way up
 // declares is then one lean's load held as a handle and can say nothing of: the runner's install loads it through Node,
 // outside the test's mocks, and its load may need a module no install holds (vscode-languageclient's `require("vscode")`).
-// Such a package is mocked with lean's handle, as lean's run held it. LEAN_BREAK=unread-install: left to the install, as before
+// Such a package is mocked with lean's handle, as lean's run held it, where the same file also imports a host-provided
+// module (hostImport: a bare specifier no manifest on the way up declares and nothing at the checkout resolves, as
+// `vscode`, named under `engines`): the sign that an installed package of that file may require the host at its load.
+// Without that sign a bare checkout leaves declared packages to the runner's install, as before (lane hs-newunit-world:
+// most checkouts lean reads have no install while the runner has one). LEAN_BREAK=unread-install: left to the install
 export const installUp = (from) => { for (let d = path.dirname(path.resolve(from)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'node_modules'))) return true; if (path.dirname(d) === d) return false; } };
-export const unreadInstall = (spec, from) => !broken('unread-install') && typeof spec === 'string' && !spec.startsWith('.') && !path.isAbsolute(spec) && !isBuiltin(spec) && !spec.startsWith('node:') && !installUp(from) && declaredUp(packageOf(spec), from);
+const hostImports = new Map();
+export function hostImport(from) {
+  const abs = path.resolve(from); if (hostImports.has(abs)) return hostImports.get(abs);
+  let found = null, text = null; try { text = fs.readFileSync(abs, 'utf8'); } catch { text = null; }
+  if (text !== null) {
+    const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true);
+    for (const st of sf.statements) {
+      const sp = (ts.isImportDeclaration(st) || ts.isExportDeclaration(st)) && st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? st.moduleSpecifier.text : null;
+      if (!sp || sp.startsWith('.') || sp.startsWith('#') || path.isAbsolute(sp) || isBuiltin(sp) || sp.startsWith('node:') || TEST_MODULES.has(sp) || TEST_MODULES.has(packageOf(sp)) || loaderModel(sp)) continue;
+      if ((ts.isImportDeclaration(st) && st.importClause?.isTypeOnly) || (ts.isExportDeclaration(st) && st.isTypeOnly)) continue;
+      if (!declaredUp(packageOf(sp), abs) && absentAtCheckout(sp, abs)) { found = sp; break; }
+    }
+  }
+  hostImports.set(abs, found);
+  return found;
+}
+export const unreadInstall = (spec, from) => !broken('unread-install') && typeof spec === 'string' && !spec.startsWith('.') && !path.isAbsolute(spec) && !isBuiltin(spec) && !spec.startsWith('node:') && !installUp(from) && declaredUp(packageOf(spec), from) && !!hostImport(from);
 export function loadsLacking(spec, fromFile) {
   if (broken('runner-lacks-required') || typeof spec !== 'string' || spec.startsWith('.') || path.isAbsolute(spec) || isBuiltin(spec) || lacksInstall(spec, fromFile)) return null;
   let home = null; for (let d = path.dirname(path.resolve(fromFile)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'node_modules', packageOf(spec)))) { home = d; break; } if (path.dirname(d) === d) return null; } // the folder whose node_modules holds it (a side's copy of the file may sit where Node's own walk finds no install)

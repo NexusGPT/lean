@@ -23,7 +23,12 @@ there is the stand-in's reading, not a fact read off the bench.
 ## The rule
 
 `unreadInstall(spec, from)` (exec/new-test.mjs): a bare, non-builtin specifier whose package a manifest on the way up
-declares, at a file with no `node_modules` folder on the way up to the root (`installUp`). The writer's tests
+declares, at a file with no `node_modules` folder on the way up to the root (`installUp`), whose file also imports a
+host-provided module (`hostImport`: a bare specifier no manifest on the way up declares and nothing at the checkout
+resolves, `absentAtCheckout`; `vscode` is the shape, named under `engines` only). The bound keeps the choice of lane
+hs-newunit-world (commit ac5dad7d19): 304 of 324 rows with a proposed test were read with no install while the runner
+has one, and there a declared package is left to the install. The host import is the sign that an installed package of
+the same file may require the host at its load, which no mock of the host reaches. The writer's tests
 (`loadWorld.lacking`) and the observed form (`moduleLoadWorld` lacking) mock it with lean's handle, as lean's run held
 it. lean's run never loaded the package (every package path is a handle: world.mjs `pathKind`), so the mock is the
 world the cases were drawn in. Where an install is readable nothing changes: `loadsLacking` decides as before.
@@ -36,6 +41,7 @@ Switch `LEAN_BREAK=unread-install`.
 | no install | on | host-kit, host-client/node | 4 of 4 passed |
 | no install | off | host-kit | 4 of 4 passed |
 | install/ as node_modules | on | host-kit, host-client/node | 4 of 4 passed |
+| no install, the host import taken out | on | (host-client/node not mocked, as before) | see the test |
 
 Why the real runner fails without the rule: the checker runs the written test where the install exists. An installed
 package the test does not mock is loaded by Node, outside vitest's module mocks. In the installed copy,
@@ -46,4 +52,8 @@ never happens. A real vitest run was not made: no runner can be installed on mac
 ## Test
 
 tests/unread-install.mjs: the bare and the installed copies of the fixture (made in a temporary folder), and Node's
-load of the package in the installed copy. `--break` turns the rule off: the bare copy's package mock is missing (red).
+load of the package in the installed copy, and the bound (the copy with the host import taken out keeps the package
+unmocked). `--break` turns the rule off: the bare copy's package mock is missing (red).
+
+The lead read at hs120a that lean's bench run of the real case sees no install (`new:environment` packages 0/0/0) while
+the checker's run happens in another tree holding one: the stand-in's no-install side is the real case's side.
