@@ -1046,6 +1046,8 @@ async function adviceLabels(add) {
     ['diff-steps', scriptRow('runtime', 'diff-steps', 'a try whose two sides differ through another hunk is still a step of the climb', [path.join(here, 'diff-steps.mjs')], lastLine)],
     ['past-reach', scriptRow('runtime', 'past-reach', 'the search goes on past reach, aimed at what reads what the changed statement wrote', [path.join(here, 'past-reach.mjs')], lastLine)],
     ['new-difference-cause', scriptRow('runtime', 'new-difference-cause', 'a new difference on an input that ran an open hunk names its causes', [path.join(here, 'new-difference-cause.mjs')], lastLine)],
+    ['method-kinds', scriptRow('runtime', 'method-kinds', 'a method only one primitive kind has names the kind of its receiver', [path.join(here, 'method-kinds.mjs')], lastLine)],
+    ['reobserved-reach', scriptRow('runtime', 'reobserved-reach', 'the statements only a dropped case completed are searched again', [path.join(here, 'reobserved-reach.mjs')], lastLine)],
     ['handed-instances', scriptRow('runtime', 'handed-instances', 'a callback handed an object of the unit own making is still a spy', [path.join(here, 'handed-instances.mjs')], lastLine)],
     ['parser-input-texts', scriptRow('runtime', 'parser-input-texts', 'a plain string a built-in parser throws on is met by its value', [path.join(here, 'parser-input-texts.mjs')], lastLine)],
     ['common-world', scriptRow('runtime', 'common-world', 'one world for the two sides of an input: the first asker draws, the other side takes it', [path.join(here, 'common-world.mjs')], lastLine)],

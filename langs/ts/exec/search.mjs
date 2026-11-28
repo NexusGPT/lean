@@ -871,6 +871,17 @@ const BOUND_OPS = new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEq
 const unparen = (e) => { while (e && ts.isParenthesizedExpression(e)) e = e.expression; return e; };
 // (lane m-hard-ask-typeof-kind) the kinds a kind test names, and the names a file declares (a probed bare name must be one)
 const KIND_TAGS = new Set(['object', 'string', 'number', 'boolean', 'undefined', 'list']);
+// (the lead, design/method-kinds.md) the methods only one primitive kind has, read from the language's own prototypes when
+// this module loads (before any code under check runs): a call of one names the kind of its receiver (`x.charAt(i)`: a
+// text; `x.toFixed(2)`: a number). A name another built-in prototype holds too (`slice`, `includes`, `at`, `toString`)
+// names no kind. The texts' markup methods of the language's annex B (`link`, `bold`, `sub`, ...) are left out: plain
+// words a program's own classes use for their methods
+const ownMethodsOf = (P) => Object.getOwnPropertyNames(P).filter((k) => k !== 'constructor' && typeof Object.getOwnPropertyDescriptor(P, k)?.value === 'function');
+const KIND_HOLDERS = { string: String.prototype, number: Number.prototype };
+const OTHER_HOLDERS = [Object.prototype, Array.prototype, Function.prototype, Boolean.prototype, Symbol.prototype, BigInt.prototype, Date.prototype, RegExp.prototype, Map.prototype, Set.prototype, WeakMap.prototype, WeakSet.prototype, Promise.prototype, Error.prototype];
+const ANNEX_B_MARKUP = new Set(['anchor', 'big', 'blink', 'bold', 'fixed', 'fontcolor', 'fontsize', 'italics', 'link', 'small', 'strike', 'sub', 'sup']);
+const METHOD_KINDS = new Map(Object.entries(KIND_HOLDERS).flatMap(([tag, P]) => ownMethodsOf(P).filter((k) => !ANNEX_B_MARKUP.has(k) && ![...Object.values(KIND_HOLDERS).filter((Q) => Q !== P), ...OTHER_HOLDERS].some((Q) => Object.hasOwn(Q, k))).map((k) => [k, tag])));
+export const methodKind = (name) => METHOD_KINDS.get(name) ?? null;
 const DECLARED = new WeakMap();
 const declaredName = (sf, name) => { let s = DECLARED.get(sf); if (!s) { s = new Set(); const walk = (n) => { if ((ts.isParameter(n) || ts.isVariableDeclaration(n) || ts.isBindingElement(n) || ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n) || ts.isEnumDeclaration(n) || ts.isImportSpecifier(n) || ts.isImportClause(n) || ts.isNamespaceImport(n) || ts.isImportEqualsDeclaration(n)) && n.name && ts.isIdentifier(n.name)) s.add(n.name.text); ts.forEachChild(n, walk); }; walk(sf); DECLARED.set(sf, s); } return s.has(name); };
 // (lane m-hard-ask-next-gates) the built-in parsers of the language and the platform, never a package: what each accepts
@@ -971,6 +982,10 @@ export function meetTable(sf, spans) {
         const kindAt = (x, tag) => { const e = unparen(x); if (!e || !KIND_TAGS.has(tag) || ts.isSpreadElement(e) || (ts.isIdentifier(e) && !declaredName(sf, e.text)) || out.some((y) => y.key === keyOf(e))) return; out.push({ k: out.length, key: keyOf(e), kind: 'kind', tag }); };
         if (ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind)) for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) { const t = unparen(a), l = unparen(b); if (t && ts.isTypeOfExpression(t) && l && ts.isStringLiteralLike(l)) kindAt(t.expression, l.text); }
         if (ts.isCallExpression(n) && n.arguments.length === 1 && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'Array' && n.expression.name.text === 'isArray') kindAt(n.arguments[0], 'list');
+        // (the lead, design/method-kinds.md) a method only texts have, or only numbers, called on a read (`x.text.charAt(i)`): the
+        // receiver is probed as a kind test's read is. Not inside an optional chain (the probe would end the chain's short cut),
+        // not on `super`. LEAN_BREAK=method-kinds: none
+        if (!broken('method-kinds') && ts.isCallExpression(n) && !(n.flags & ts.NodeFlags.OptionalChain) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.name) && n.expression.expression.kind !== ts.SyntaxKind.SuperKeyword) { const tag = methodKind(n.expression.name.text); if (tag) kindAt(n.expression.expression, tag); }
       }
       // (the lead, design/list-receivers.md) a list method handed a function written in place (`xs.filter((x) => ...)`,
       // `o.items.map(({ id }) => id)`): its receiver is held (`state.mw`, run.mjs) with the names the callback's parameter

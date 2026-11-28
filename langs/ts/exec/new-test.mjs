@@ -3255,7 +3255,7 @@ export function writtenReach(kept, made = () => false) {
   return { cases: kept.length, reachedBody, by, reachedBy, ...(state.size ? { stateMembers: [...state].sort() } : {}) };
 }
 
-async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
+async function reachSearch({ searchOwn, listed, usable, cases, admit, seed, verify = null, indexFrom = 0 }) { // verify, indexFrom (the lead, design/reobserved-reach.md): the second pass, where a case closes a statement only when its re-observation holds
   const done = new Set(usable.flatMap((c) => c.reached ?? []));
   const missed = listed.filter((t) => !done.has(t));
   if (!missed.length) return null;
@@ -3274,11 +3274,11 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
     const b = await searchOwn.run(recipe); replays++;
     if (!b?.case || caseKey(a.case) !== caseKey(b.case)) { unsettled++; return { status: 'skip', ...endOf(null, 'skip: not the same case twice') }; } // not the same case twice: never kept
     const fresh = (a.case.reached ?? []).filter((t) => missed.includes(t) && !done.has(t));
-    let hits = a.hits, refusedWhy = null; // refusedWhy (design/search-trace.md): why the writer's gate refused a searched case, for the measuring aid
+    let hits = a.hits, refusedWhy = null, unverifiedWhy = null; // refusedWhy (design/search-trace.md): why the writer's gate refused a searched case, for the measuring aid
     // (lane hs-newunit-world3) the statements the admitted case keeps (admit sets aside the drives a stub runs, and what only
     // they completed: ownReach) are its fresh ones; one only such a drive completed stays a target
     const kept = (c) => (broken('hs-newunit-world3-drive-reach') ? fresh : fresh.filter((t) => (c.reached ?? []).includes(t)));
-    if (fresh.length) { if (admit(a.case, false)) { const own = kept(a.case); if (own.length) { found.set(JSON.stringify(recipeText(recipe)), { c: a.case, recipe }); own.forEach((t) => done.add(t)); } if (own.length < fresh.length) hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } else { refused++; refusedWhy = String(admit.why ?? 'no reason kept').slice(0, 1000); hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } } // a case the test cannot hold: its statements stay targets
+    if (fresh.length) { let held = admit(a.case, false); if (held && verify && !(await verify(withRunRecord({ ...a.case, i: SEARCH_INDEX + indexFrom + found.size, draw: recipe.from, recipe, search: recipeText(recipe) }, a.case)))) { held = false; unverifiedWhy = 're-observed: the test of the case does not pass on its literal inputs'; } if (held) { const own = kept(a.case); if (own.length) { found.set(JSON.stringify(recipeText(recipe)), { c: a.case, recipe }); own.forEach((t) => done.add(t)); } if (own.length < fresh.length) hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } else { refused++; refusedWhy = String(unverifiedWhy ?? admit.why ?? 'no reason kept').slice(0, 1000); hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } } // a case the test cannot hold: its statements stay targets
     for (const h of hits) if (T.has(h)) got.add(h);
     return { status: 'equal', hits, further: !!searchOwn.further?.(recipe), ...(refusedWhy && MEASURE_SEARCH ? { end: `${endOf(a.case).end}; refused: ${refusedWhy}` } : endOf(a.case)) }; // (lane hs-writer-reach) an unblock move that took the run further is climbed
   };
@@ -3303,7 +3303,7 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
   // case completed goes on (search.mjs resume) with what is left of its own share, the unreached targets one turn each:
   // the writer's bound holds the share, and the test's text and runs after it keep theirs. LEAN_BREAK=hs-unreached-budget
   if (r.resume && searchOwn.ms - r.spentMs > 0) r = await r.resume(searchOwn.ms - r.spentMs);
-  const out = [...found.values()].map(({ c, recipe }, k) => { const o = withRunRecord({ ...c, i: SEARCH_INDEX + k, draw: recipe.from, recipe, search: recipeText(recipe) }, c); for (const x of ['replay', 'builtOnStandIn']) if (c[x] !== undefined) Object.defineProperty(o, x, { value: c[x], enumerable: false }); return o; }); // a member's case keeps its replay (the same draw and changes on a receiver built again)
+  const out = [...found.values()].map(({ c, recipe }, k) => { const o = withRunRecord({ ...c, i: SEARCH_INDEX + indexFrom + k, draw: recipe.from, recipe, search: recipeText(recipe) }, c); for (const x of ['replay', 'builtOnStandIn']) if (c[x] !== undefined) Object.defineProperty(o, x, { value: c[x], enumerable: false }); return o; }); // a member's case keeps its replay (the same draw and changes on a receiver built again)
   const summary = { targets: plan.targets.length, statements: missed.length, completed: missed.filter((t) => done.has(t)).length, tried: r.tried, kept: out.length, replays, unsettled, refused, stop: r.stop, bound: r.bound, ...(r.turns ? { turns: r.turns } : {}), ...(r.resumed ? { resumed: r.resumed } : {}), ...(r.trace ? { trace: r.trace } : {}), recipes: out.map((c) => c.search) }; // trace (design/search-trace.md): the tries, when the operator asked for them
   return { cases: out, summary };
 }
@@ -4188,7 +4188,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   // the cases the selection keeps are the ones re-observed (selectCases: by the statements, then, once the mutants ran, their
   // killers and the distinct errors); a case dropped is out of `usable`, and the selection is made again until it keeps none
   // to drop. The cases of one selection run together first (one run, the common case), each alone when that run fails
-  const verdicts = new Map(), clock = clockBound(REOBSERVE_MS);
+  const verdicts = new Map(), clock = clockBound(REOBSERVE_MS), lostReach = new Set(); // lostReach (the lead, design/reobserved-reach.md): the statements a dropped case completed
   // ----- (lane hs-literal-redraw, design/hs-literal-redraw.md) a case re-drawn on its literals -----
   // A case whose test fails on its literal inputs is still a case of the unit on those inputs: what the test must assert is
   // what the unit gives on them, measured by the test's own run (runTests' outcome: the failing assertion's index and the
@@ -4240,7 +4240,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
       verdicts.set(c, holds);
       if (holds) continue;
       if (await redraw(c, built, r)) { verdicts.set(c, true); reobserved.redrawn++; dropped = true; continue; } // (lane hs-literal-redraw) kept on its literals: the mutants run again on it
-      dropped = true; reobserved.dropped++; const w = c.standIn ? 'standInOutcome' : 'handleOutcome'; whys.set(w, (whys.get(w) ?? 0) + 1);
+      dropped = true; reobserved.dropped++; for (const t of c.reached ?? []) lostReach.add(t); const w = c.standIn ? 'standInOutcome' : 'handleOutcome'; whys.set(w, (whys.get(w) ?? 0) + 1);
       const m = c.outcome.threw?.message, fault = typeof m === 'string' && m.startsWith('fault: ') ? ` (lean's seeded fault at ${m.slice(7)}, met past the handle)` : '';
       reobserved.first ??= `${c.standIn ? 'a stand-in\'s outcome' : 'a handle\'s outcome'}: on lean's handle the call ${Object.hasOwn(c.outcome, 'threw') ? `threw ${JSON.stringify(c.outcome.threw)}${fault}` : `returned ${JSON.stringify(c.outcome.returned)}`}; on the test's literal input ${r.why[0] ?? 'the case did not run'}`.slice(0, 300);
     }
@@ -4257,7 +4257,23 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   };
   const replayOf = (virtual, c) => (c.literal && literalRun ? literalRun(virtual ?? candidate, c) : replayCase(virtual ?? candidate, c, { spec, seed, ms, load, handedParams, scripted }));
   const reobserving = checking && !broken('w9eb-reobserve');
-  if (reobserving) { while (usable.length && await reobserve(selectCases(usable, listed, null))); if (!usable.length) { const refusal = noneLeft(); return observedRecord(refusal) ?? refusal; } }
+  if (reobserving) {
+    while (usable.length && await reobserve(selectCases(usable, listed, null)));
+    // (the lead, design/reobserved-reach.md) the statements only a dropped case completed were closed for the search by a
+    // case no test holds: the search runs once more on what the usable cases leave, and there a case closes a statement
+    // only when its own re-observation holds. LEAN_BREAK=reobserved-reach: no second pass, as before
+    if (search && lostReach.size && !broken('reobserved-reach')) {
+      const lost = listed.filter((t) => lostReach.has(t) && !usable.some((c) => (c.reached ?? []).includes(t)));
+      if (lost.length) {
+        const verify = async (c) => { await reobserve([c]); return verdicts.get(c) !== false; };
+        const again = await timedStage('search', () => reachSearch({ searchOwn, listed, usable, cases, admit, seed, verify, indexFrom: search.cases.length }));
+        for (const c of again.cases) { usable.push(c); for (const t of c.reached ?? []) reachedAny.add(t); }
+        search.summary.again = { statements: lost.length, tried: again.summary.tried, kept: again.cases.length, refused: again.summary.refused, stop: again.summary.stop, ...(again.summary.trace ? { trace: again.summary.trace } : {}) };
+        while (usable.length && await reobserve(selectCases(usable, listed, null)));
+      }
+    }
+    if (!usable.length) { const refusal = noneLeft(); return observedRecord(refusal) ?? refusal; }
+  }
   // (lane r3-round-trip, design/round-trip.md) a stated case is written only when its printed input, run alone on the
   // unit's code as written (the plain emit: none of lean's marks, probes or captures) in a fresh context, gives the
   // outcome lean recorded. For the cases that ask no world (no answer, no stand-in, no receiver, no drive, no callback):
