@@ -333,7 +333,10 @@ export function ownDerefFields(own, member, reads, read = null) { // reads: the 
 export const ownDerefChanges = (fields) => (fields ?? []).map(({ f, own }) => (own ? { at: ['world', 'this', f], op: 'world', value: OWN_HANDLE_MARK, tier: MEET_TIER, unblock: true } : { at: ['world', `this.${f}`], op: 'world', value: OWN_HANDLE_MARK, tier: MEET_TIER, unblock: true }));
 export function holdsChanges(env, pairs, own = null) {
   const inRef = (o) => { const at = broken('input-holds') ? null : inputPathsOf(env.inputsNow ?? [], [o])[0]; return at ? `in:${JSON.stringify(at)}` : null; }; // (design/member-holds.md) an input object by its place
-  const want = (pairs ?? []).filter((m) => m && m.holds && (typeof m.ref === 'string' || Object.hasOwn(m, 'lit') || m.obj)).map((m) => (typeof m.ref === 'string' ? m : m.obj ? { ...m, ref: inRef(m.obj) } : { ...m, ref: `lit:${JSON.stringify(m.lit)}` })).filter((m) => m.ref); // a primitive travels in the change as its literal
+  // (the lead, design/answer-holds.md) a plain object an answer of the world gave (no handle, no input): the place whose
+  // answer it is; a module's own table is no such place (as the walk below reads none). LEAN_BREAK=answer-holds: no name
+  const answerRef = (o) => { if (broken('answer-holds') || !o || typeof o !== 'object') return null; for (const [p, v] of env.cache) if (v === o && typeof p === 'string' && !(p.startsWith('module:') && !p.includes('('))) return p; return null; };
+  const want = (pairs ?? []).filter((m) => m && m.holds && (typeof m.ref === 'string' || Object.hasOwn(m, 'lit') || m.obj)).map((m) => (typeof m.ref === 'string' ? m : m.obj ? { ...m, ref: inRef(m.obj) ?? answerRef(m.obj) } : { ...m, ref: `lit:${JSON.stringify(m.lit)}` })).filter((m) => m.ref); // a primitive travels in the change as its literal
   if (!want.length || broken('collection-holds')) return [];
   const out = [], seen = new Set();
   const found = (p, keys, v) => { for (const m of want) if (m.holds === v && out.length < HOLDS_PER_RUN) { const k = JSON.stringify([p, keys, m.ref]); if (!seen.has(k)) { seen.add(k); out.push({ at: ['world', p, ...keys], op: 'world', value: HOLDS_MARK + m.ref, tier: MEET_TIER + 1, meet: true }); } } };
