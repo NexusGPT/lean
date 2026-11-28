@@ -1277,7 +1277,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     // LEAN_BREAK=hs-http-server: a value no test restates, as before
     let lazy = false; // (lane hs-http-server) the answer names a literal that may be the one this mock is built into (namesLiteral)
     if (!madeNow && !broken('hs-http-server') && shown) { const spy = (p) => spied.has(p) && !!runnerRow(dialect)?.mockApi && !broken('held-spies'); const held = [...fakesIn(shown)].filter((p) => handles.includes(p) || made.includes(p) || spy(p)); for (const p of held) if (spy(p)) (c.heldSpies ??= new Set()).add(p); if (held.length) { shown = inputArgs(shown, held); lazy = true; } } // (design/held-spies.md) a callback the test spies, held in an answer: the spy, by its name
-    if (!shown || !stubPrintable(shown)) return { refused: `${a.op} ${a.path}: the world answered a value no test restates (${JSON.stringify(shown ?? null).slice(0, 80)})`, entry: a };
+    if (!shown || !stubPrintable(shown)) return { refused: `${a.op} ${a.path}: the world answered a value no test restates (${JSON.stringify(shown ?? null).slice(0, MEASURE_SEARCH ? 700 : 80)})`, entry: a }; // 700 with the measuring aid (design/search-trace.md): the whole value
     answers.push({ ...surface, op: a.op, path: a.path, args: a.args ?? [], shown, ...(a.callback ? { ran: a.ran } : {}), ...(lazy ? { lazy } : {}) });
   }
   { const how = new Map(); for (const x of answers) if (x.kind === 'module' || x.kind === 'global') { const k = keyOf(x); if (how.has(k) && how.get(k) !== ctorOf(x)) return { refused: `${x.op} ${x.path}: a member of the package both called and constructed, which one mock answers in one order` }; how.set(k, ctorOf(x)); } } // (lane hs-package-class)
@@ -3271,7 +3271,7 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed }) {
     // (lane hs-newunit-world3) the statements the admitted case keeps (admit sets aside the drives a stub runs, and what only
     // they completed: ownReach) are its fresh ones; one only such a drive completed stays a target
     const kept = (c) => (broken('hs-newunit-world3-drive-reach') ? fresh : fresh.filter((t) => (c.reached ?? []).includes(t)));
-    if (fresh.length) { if (admit(a.case, false)) { const own = kept(a.case); if (own.length) { found.set(JSON.stringify(recipeText(recipe)), { c: a.case, recipe }); own.forEach((t) => done.add(t)); } if (own.length < fresh.length) hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } else { refused++; refusedWhy = String(admit.why ?? 'no reason kept').slice(0, 160); hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } } // a case the test cannot hold: its statements stay targets
+    if (fresh.length) { if (admit(a.case, false)) { const own = kept(a.case); if (own.length) { found.set(JSON.stringify(recipeText(recipe)), { c: a.case, recipe }); own.forEach((t) => done.add(t)); } if (own.length < fresh.length) hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } else { refused++; refusedWhy = String(admit.why ?? 'no reason kept').slice(0, 1000); hits = new Set([...a.hits].filter((h) => !miss.has(h) || done.has(h))); } } // a case the test cannot hold: its statements stay targets
     for (const h of hits) if (T.has(h)) got.add(h);
     return { status: 'equal', hits, further: !!searchOwn.further?.(recipe), ...(refusedWhy && MEASURE_SEARCH ? { end: `${endOf(a.case).end}; refused: ${refusedWhy}` } : endOf(a.case)) }; // (lane hs-writer-reach) an unblock move that took the run further is climbed
   };
@@ -3936,7 +3936,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   };
   // count false (lane w3d): a searched input judged by the same gates, its refusals not counted among the draws'
   const admit = (c, count = true) => {
-    const no = (why, refused = null) => { admit.why = (admit.note ? `${why} (${admit.note})` : why) + (typeof refused === 'string' && refused ? `: ${refused.slice(0, 140)}` : ''); admit.note = null; if (!count) return false; whys.set(why, (whys.get(why) ?? 0) + 1); if (refused) refusals.push(refused); return false; };
+    const no = (why, refused = null) => { admit.why = (admit.note ? `${why} (${admit.note})` : why) + (typeof refused === 'string' && refused ? `: ${refused.slice(0, MEASURE_SEARCH ? 900 : 140)}` : ''); admit.note = null; if (!count) return false; whys.set(why, (whys.get(why) ?? 0) + 1); if (refused) refusals.push(refused); return false; };
     const spied = new Set((c.callbacks ?? []).map((x) => x.path));
     // (lane w9bj) a receiver's handles: the constructor's drawn arguments (`ctor<k>`), the plain object's fields (`this`)
     const handles = broken('new-test-world') ? [] : inputHandles([...c.args, ...(c.receiver?.args ?? [])], spied);
