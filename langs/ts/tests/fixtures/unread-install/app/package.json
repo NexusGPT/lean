@@ -1,0 +1,1 @@
+{ "name": "lean-unread-install", "type": "module", "engines": { "host-kit": "^1.0.0" }, "scripts": { "test": "vitest" }, "dependencies": { "host-client": "^1.0.0" }, "devDependencies": { "vitest": "^3.0.0" } }
