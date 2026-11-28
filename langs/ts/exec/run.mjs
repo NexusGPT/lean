@@ -2308,7 +2308,9 @@ function readPlace(env, site, v) {
   if (t && t.op === 'get' && typeof t.path === 'string' && env.cache.has(t.path) && Object.is(env.cache.get(t.path), v) && (v === null || typeof v !== 'object')) return t.path;
   return null;
 }
+export const AID_DRIVE_FNS = new Map(); // (design/search-trace.md) the measuring aid: a drive's handle -> the head of the function's text
 async function driveOne(env, fn, k, ms, own = false) {
+  if (MEASURE_SEARCH) { try { AID_DRIVE_FNS.set(String(k), Function.prototype.toString.call(fn).replace(/\s+/g, ' ').slice(0, 110)); } catch { /* no text: no note */ } }
   const mark = env.trace.length, pend = env.pending.length, queued = env.timers.queue, slots = env.hookSlots ? env.hookSlots.slice() : null, dirty = env.stateDirty, clock = env.timers.now;
   env.timers.queue = []; // the drive's own timers only: they fire inside it (below), as the main observation fires the call's
   // (lane w9am) on the candidate-only path a test calls what the unit handed out: its arguments are drawn by the declared

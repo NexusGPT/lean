@@ -24,7 +24,7 @@ import { ownMember, ownNames } from './fakes/pure.mjs'; // (lane hs-builtin-clas
 import { inputsFor, WORLD, changedTurn } from './gen.mjs';
 import { admitted, edgeInput, member } from './declared.mjs';
 import { HANDED_CALL, specOf, fits } from './spec.mjs';
-import { pickUnit, observe, treeOf, registerSide } from './run.mjs'; // (lane w9g11) registerSide: a mutant's or a sibling's copy stands for the candidate
+import { pickUnit, observe, treeOf, registerSide, AID_DRIVE_FNS } from './run.mjs'; // (lane w9g11) registerSide: a mutant's or a sibling's copy stands for the candidate
 import { Environment, render, enterWorld, renderedAs, roundTrip } from './fake.mjs';
 import { sitesOf, mutate } from './mutate.mjs';
 import { setVirtual, sourceText, callbackCalls, withDriveFns, handedDraws, requestsOf, exportKind, classExport, freshInput, resumeReach, pastLoad, loaderModel, withRunRecord } from './new-unit.mjs';
@@ -3987,7 +3987,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
       if (!r.refused) { if (v) { c.world = v.world; c.drives = v.drives; c.reached = ownReach(c, v.aside); } c.made = seen.made; c.stubRuns = true; w = r; } // the mutant replay is judged through the same view (killsOf)
       else if (r.refused !== w.refused && !broken('m-world-runs-said')) w = { ...w, refused: `${w.refused}; with the stubs running the functions it hands: ${r.refused}` }; // (lane m-world-restate) the second judgement's own stop, named
     }
-    if (w.refused) return no(drivesAsk(c, spied) ? 'driveWorld' : 'stub', w.refused); // a drive that asked the world: the drive's reason first (lane w9am)
+    if (w.refused) return no(drivesAsk(c, spied) ? 'driveWorld' : 'stub', MEASURE_SEARCH && drivesAsk(c, spied) ? `${w.refused} [driven: ${[...AID_DRIVE_FNS].map(([k, t]) => `#${k} ${t}`).join(' | ').slice(0, 560)}]` : w.refused); // a drive that asked the world: the drive's reason first (lane w9am)
     if (heldMade) { const bound = new Map(c.bound ?? []); for (const h of c.made ?? []) if (fakesIn(outcome).has(h)) bound.set(h, { expr: inputName(h) }); if (outcomeWorld(bound)) return outcomeNo(); c.bound = bound; } // (lane hs-http-server) the outcome's handles the stubs made
     c.worldAnswers = w.answers; c.timers = w.timers ?? null; // (lane hs-writer-timers) the fake timers' plan of the case
     if (handles.length) { c.argsShown = inputArgs(c.args, handles); if (c.receiver?.args) c.receiver.argsShown = inputArgs(c.receiver.args, handles); }
