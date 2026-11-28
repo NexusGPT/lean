@@ -1055,6 +1055,7 @@ async function adviceLabels(add) {
     ['render-program-class', scriptRow('runtime', 'render-program-class', 'an object of a class of the program is read whole, its tag named', [path.join(here, 'render-program-class.mjs')], lastLine)],
     ['idle-climb-own', scriptRow('runtime', 'idle-climb-own', 'a change marked climb is climbed once, idle or not', [path.join(here, 'idle-climb-own.mjs')], lastLine)],
     ['creation-gates', scriptRow('runtime', 'creation-gates', 'the gates on the way to a callback, a coerced read and an absent key lead the search into the callback', [path.join(here, 'creation-gates.mjs')], lastLine)],
+    ['typed-member-places', scriptRow('runtime', 'typed-member-places', 'a member of the world answer of an imported function has a place: a gate on it takes a change', [path.join(here, 'typed-member-places.mjs')], lastLine)],
     ['script-runtime-global', scriptRow('runtime', 'script-runtime-global', 'a script for another runtime gets a test that states its global and asserts its console line', [path.join(here, 'script-runtime-global.mjs')], lastLine)],
     ['member-holds-stated', scriptRow('runtime', 'member-holds-stated', 'the written test states what the collection of the receiver was made to hold', [path.join(here, 'member-holds-stated.mjs')], lastLine)],
     ['held-refs', scriptRow('runtime', 'held-refs', 'two places the search made one object are one object in the written test', [path.join(here, 'held-refs.mjs')], lastLine)],
