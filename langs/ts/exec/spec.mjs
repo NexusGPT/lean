@@ -579,9 +579,14 @@ export function specOf(file, unitName, opts = {}) {
       } catch { return null; }
     };
     const keyedArgs = (call) => { const out = literalArgs(call); call.arguments.forEach((a, i) => { if (!ts.isIdentifier(a) || out.some(([j]) => j === i)) return; const n = namedOf(a); if (n) out.push([i, { named: n }]); }); return out.sort((x, y) => x[0] - y[0]); };
+    // (the lead, design/tparam-answers-held.md) the holder of a call on a value the unit holds (a member of its receiver, a
+    // parameter: `this.client.request<Resp>('update', q)`): the spec of the type of the expression the method is called on.
+    // LEAN_BREAK=tparam-answers-held: an imported binding's calls only, as before
+    const heldHolder = (X) => { let t = null; try { t = checker.getTypeAtLocation(X); } catch { t = null; } if (!t || (t.flags & (TF.Any | TF.Unknown))) return null; let s = null; try { s = spec(t, 1); } catch { s = null; } return holderOf(s); };
     const w = (n) => {
-      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression)) {
-        const m = holderOf(byLocal.get(n.expression.expression.text))?.members?.[n.expression.name.text];
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && (ts.isIdentifier(n.expression.expression) || !broken('tparam-answers-held'))) {
+        const X = n.expression.expression;
+        const m = (ts.isIdentifier(X) && byLocal.has(X.text) ? holderOf(byLocal.get(X.text)) : broken('tparam-answers-held') ? null : heldHolder(X))?.members?.[n.expression.name.text];
         if (m && m.kind === 'method' && bare(m.returns) && (m.sites?.length ?? 0) < SITES) {
           const args = keyedArgs(n), key = JSON.stringify(args), r = args.length ? resolvedReturn(n) : null;
           if (r && !(r.flags & TF.TypeParameter) && !m.sites?.some((x) => x.file === null && JSON.stringify(x.args) === key)) (m.sites ??= []).push({ file: null, args, returns: spec(r, 1), exact: true });
