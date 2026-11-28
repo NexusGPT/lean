@@ -82,7 +82,7 @@ import { factMarks, factHook, notCallableIn } from './callee-trace.mjs'; // the 
 import { noteSource, testStandIns } from './called.mjs';
 import { readMarks } from './hunk-proposals.mjs';
 import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) class meets
-import { MEASURE_SEARCH, searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, parseMeetInput, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
+import { MEASURE_SEARCH, searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, parseMeetInput, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, usedListAt, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
 import { keepDifference, siteKey, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow, cpuMs as threadCpuMilliseconds } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { TARGET_LIMIT, noteTargetObservation, moduleGuard, throwClass, collectCallNames } from './target-facts.mjs';
@@ -421,7 +421,13 @@ export function worldListsOf(env, max = 8) {
   let pos = 0, late = false;
   const lateOf = new Map();
   for (const [p, v] of env.cache) { late = pos++ >= mark; if (typeof p !== 'string' || (p.startsWith('module:') && !p.includes('('))) continue; const n0 = out.length; walk(p, [], v, env.typedSpecs?.get(p) ?? null, 0); for (let j = n0; j < out.length; j++) lateOf.set(out[j], late); }
-  return out.map((l, i) => ({ l, i, late: lateOf.get(l) ? 1 : 0 })).sort((x, y) => x.late - y.late || x.l.keys.length - y.l.keys.length || y.i - x.i).slice(0, max).map((x) => x.l);
+  const ranked = out.map((l, i) => ({ l, i, late: lateOf.get(l) ? 1 : 0 })).sort((x, y) => x.late - y.late || x.l.keys.length - y.l.keys.length || y.i - x.i).map((x) => x.l);
+  // (design/used-lists.md) a list past the cap that a statement past a reached target reads (search.mjs usedListAt) is
+  // kept too, marked `past`: its moves are offered only at that read past reach (searchInputs listFor), so the search
+  // before reach is as before. A run with many answers lost an early answer's list the later loop reads, and that list
+  // never got a move. LEAN_BREAK=used-lists: the cap alone, as before
+  const more = ranked.slice(max).filter((l) => usedListAt(l.path, l.keys)).slice(0, max).map((l) => ({ ...l, past: true }));
+  return [...ranked.slice(0, max), ...more];
 }
 const comparedOfFile = (abs) => { const c = siteCompiles.get(abs); return c ? (c.compared ??= comparedTable(c.src, abs)) : null; };
 // the class-field emit mode is the file's own (common.mjs fileClassFieldsDefine, the rule lane A reads from its program):
