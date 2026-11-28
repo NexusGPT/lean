@@ -1455,17 +1455,18 @@ export function worldListChanges(...a) { return reading(() => worldListRead(...a
 function worldListRead(lists, meets, pool, defs) {
   if (broken('hs-typed-lists')) return [];
   const out = [];
-  for (const { path: p, keys, value: xs, of, any } of lists) {
+  for (const { path: p, keys, value: xs, of, any, past: pl } of lists) {
+    const pm = pl ? { pastList: true } : {}; // (design/used-lists.md) a list kept past the cap for a read past reach: its moves are offered there alone
     const admits = (b) => (any ? true : of ? fits(of, b, defs) : xs.length > 0 && typeof b === typeof xs[0]);
     const vals = [], add = (b) => { if (vals.length < LIST_VALUES && b !== null && b !== undefined && meetPrimitive(b) && !vals.some((x) => Object.is(x, b)) && admits(b)) vals.push(b); };
     for (const x of xs) for (const b of meetValues(meets, x, true)) add(b);
     if (!xs.length) for (const m of meets) if (m.empty) add(m.a); // (lane hs-meet-callees) an empty list: first the arguments this run looked up in an empty collection
     for (const b of pool) add(b);
-    for (const v of vals) for (const n of [1, 2]) out.push({ at: ['world', p, ...keys], op: 'world', value: Array(n).fill(v), tier: MEET_TIER + 1, meet: true });
-    if (xs.length && !broken('past-empty')) out.push({ at: ['world', p, ...keys], op: 'world', value: [], tier: MEET_TIER + 1, meet: true, empties: true }); // (design/past-empty.md) the list emptied: offered past reach alone, at a chain a later read reads (searchInputs listFor)
+    for (const v of vals) for (const n of [1, 2]) out.push({ at: ['world', p, ...keys], op: 'world', value: Array(n).fill(v), tier: MEET_TIER + 1, meet: true, ...pm });
+    if (xs.length && !broken('past-empty')) out.push({ at: ['world', p, ...keys], op: 'world', value: [], tier: MEET_TIER + 1, meet: true, empties: true, ...pm }); // (design/past-empty.md) the list emptied: offered past reach alone, at a chain a later read reads (searchInputs listFor)
     // (lane m-hard-ask-typeof-kind) an empty list the untyped menu answered: one element that is an answer of the world
     // (fake.mjs kindSet `items`), so a test the unit makes of its elements (a kind test, a member read) is met in turn
-    if (!xs.length && any && !keys.length && !broken('typeof-kind-meets')) out.push({ at: ['world', p], op: 'world-kind', value: 'items', tier: MEET_TIER + 1, meet: true, climb: true, once: true });
+    if (!xs.length && any && !keys.length && !broken('typeof-kind-meets')) out.push({ at: ['world', p], op: 'world-kind', value: 'items', tier: MEET_TIER + 1, meet: true, climb: true, once: true, ...pm });
   }
   return out;
 }
@@ -1770,6 +1771,10 @@ export function shapeRepairChanges(inputs, shape) {
   return out;
 }
 export const GUARD_CHAINS = new Map();
+// (design/used-lists.md) a world list a statement past a reached target reads: a place a use chain (`<tag>>`, what reads
+// what a changed statement wrote, with its containers: design/past-reach.md) holds whole. run.mjs worldListsOf keeps such
+// a list past its cap, and its moves go only to that read past reach (searchInputs listFor). LEAN_BREAK=used-lists: none
+export const usedListAt = (p, keys) => { if (broken('used-lists') || broken('past-reach') || broken('use-chains')) return false; const used = [...GUARD_CHAINS].filter(([t]) => t.endsWith('>')).flatMap(([, cs]) => cs); if (!used.length) return false; const u = chainMatch(placeSteps(['world', p, ...keys]), used); return u.whole && u.m > 0; };
 const CHAIN_DEPTH = 4;
 const COERCE_CALLS = new Set(['String', 'Number', 'Boolean']), COERCE_FORMS = new Set(['trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase', 'toLocaleLowerCase', 'toLocaleUpperCase', 'toString', 'valueOf']); // (design/creation-gates.md "A coerced read")
 export function guardChains(sf, unit, table, targets, statements = null) { // statements (design/read-chain-order.md "A statement's containers"): the unit's changed statements that are targets, [{ tag, start, end }]
@@ -2605,7 +2610,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     // LEAN_BREAK=kind-turns-in-order: the turns counted in the given order, as idle-moves first made them
     const before = (a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i;
     if (idlePart('kinds') && !broken('kind-turns-in-order')) { const turns = new Map(); for (const x of [...placed].sort(before)) { if (x.c.op === 'only') continue; const kk = `${x.c.tier}|${kindOf(x.c)}`, t = turns.get(kk) ?? 0; turns.set(kk, t + 1); x.km = t; } }
-    return placed.filter((x) => !x.c.empties || !!x.use).sort((a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || (idlePart('kinds') ? a.km - b.km : 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i).map((x) => ({ c: x.c, leaf: x.leaf, done: false, ...(x.use ? { use: true } : {}), ...(x.front ? { front: true } : {}) })); // use (design/past-reach.md): a change at a chain read past reach; front (design/read-chain-order.md "A kept try at a frontier chain")
+    return placed.filter((x) => (!x.c.empties && !x.c.pastList) || !!x.use).sort((a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || (idlePart('kinds') ? a.km - b.km : 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i).map((x) => ({ c: x.c, leaf: x.leaf, done: false, ...(x.use ? { use: true } : {}), ...(x.front ? { front: true } : {}) })); // use (design/past-reach.md): a change at a chain read past reach; front (design/read-chain-order.md "A kept try at a frontier chain")
   };
   // a leaf whose changes moved no branch outcome of the entry (every probe, either side) twice is inert: its other changes
   // wait until every live leaf's are tried
