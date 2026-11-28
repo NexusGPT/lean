@@ -915,6 +915,24 @@ export function inputHandles(args, spied = new Set()) {
   walk(args, 0);
   return other ? null : out;
 }
+// (the lead, design/search-trace.md) the measuring aid: the first argument value inputHandles refuses, in words (the same
+// walk; no decision reads it)
+export function inputHandlesWhy(args, spied = new Set()) {
+  let why = null;
+  const walk = (v, d, at) => {
+    if (why || !v || typeof v !== 'object') return;
+    if (d > 12) { why = `past depth 12 at ${at}`; return; }
+    if (Array.isArray(v)) { v.forEach((x, i) => walk(x, d + 1, `${at}[${i}]`)); return; }
+    if (Object.hasOwn(v, '$fake') && spied.has(v.$fake)) return;
+    if (Object.hasOwn(v, '$fake')) { if (!/^(?:arg|ctor)\d+(?:\.[^.[\]]+|\[\d+\])*$/.test(String(v.$fake))) why = `at ${at}: a handle that is not the input's (${String(v.$fake).slice(0, 80)})`; return; }
+    if (madeSymbol(v)) return;
+    for (const t of ['$fn', '$deep', '$cycle', '$symbol']) if (Object.hasOwn(v, t)) { why = `at ${at}: ${t} ${String(JSON.stringify(v[t]) ?? '').slice(0, 60)}`; return; }
+    if (Object.hasOwn(v, '$promise') && !Object.hasOwn(v, 'settled')) { why = `at ${at}: an unsettled promise`; return; }
+    for (const [k, x] of Object.entries(v)) walk(x, d + 1, `${at}.${k}`);
+  };
+  walk(args, 0, 'args');
+  return why;
+}
 // a request on an input handle: a member read (its value) or a member called (its answers), by its path below the handle
 // (lane w9ec, design/w9ec-handle-lists.md) and a list read of it (fake.mjs listShape): the path's segments below the handle
 // are members by name and elements by index (`[i]` as the iterator yields an element, `.i` as an index read names it), so
@@ -3945,7 +3963,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
     // call's answer, madeHandle) is that literal in the test, the same object the unit returns (asserted as it, toSource
     // `bound`). LEAN_BREAK=hs-http-server: a value of the world, refused here, as before
     const heldMade = handles !== null && !broken('hs-http-server') && !Object.hasOwn(c.outcome, 'threw') && !broken('new-test-drives') && fakesIn(outcome).size > 0 && outcomeWorld(c.bound);
-    if (handles === null || (!heldMade && outcomeWorld(c.bound))) { admit.note = handles === null ? 'an argument holds a value of the world no input stub restates' : `the outcome holds a value of the world: ${String(JSON.stringify(outcome)).slice(0, 110)}`; return outcomeNo(); } // admit.note (design/search-trace.md): which condition refused, for the measuring aid
+    if (handles === null || (!heldMade && outcomeWorld(c.bound))) { admit.note = handles === null ? `an argument holds a value of the world no input stub restates (${inputHandlesWhy([...c.args, ...(c.receiver?.args ?? [])], spied) ?? 'not named'})` : `the outcome holds a value of the world: ${String(JSON.stringify(outcome)).slice(0, 110)}`; return outcomeNo(); } // admit.note (design/search-trace.md): which condition refused, for the measuring aid
     if (broken('new-test-drive-stubs') && c.drives?.length && asksWorld(c, spied)) return no(drivesAsk(c, spied) ? 'driveWorld' : 'driveStubs'); // each lane alone: no case with drives meets the world's stubs
     if (c.worldWhole) { c.world = c.worldWhole; c.drives = c.drivesWhole; c.left = c.leftWhole; } // (lane w9eq) judged afresh: a view an earlier judgement left is no request's
     let w = worldOf(c, { specifiers: specs, dialect, mocks, handles, spied, loads, kinds: specifierKinds });
