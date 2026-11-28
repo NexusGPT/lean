@@ -37,6 +37,8 @@ Since lane hs-literal-redraw such a case was re-drawn on that junk (`"0[object O
    (9499e6cbe7) read drive arguments as unread places and a union member only where every option held it: three.js#35267~m3
    lost its test (untyped 12); f48fa231f3 reads them so and the id keeps its test: the case is dropped as before, counted `reobserved.untyped` (first reason `untypedFirst`).
    The receiver the test builds (`this`) is an object of its fields. LEAN_BREAK=hs-coerced-handles-redraw-types.
+   Since design/reply-places.md (28 Nov) a handle a stub made below one of these places is read at the declared
+   return of what was called (switch `reply-places`); a handle the load made stays a place not read.
 
 ## Point 4 (the masked break row)
 

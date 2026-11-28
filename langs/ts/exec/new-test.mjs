@@ -2866,6 +2866,51 @@ function setValueAt(c, route, v) {
 const PLACE = /^(arg|ctor)(\d+)((?:\.[A-Za-z_$][\w$]*|\.\d+|\[\d+\])*)$/;
 const DRIVE_PLACE = /^drive(#\d+)\.(?:call\d+\.)?arg(\d+)((?:\.[A-Za-z_$][\w$]*|\.\d+|\[\d+\])*)$/;
 const ANY = { kind: 'opaque' };
+// (the lead, design/reply-places.md) the place of a reply: `<place>()#<k>` is the k-th answer of the value called at
+// <place> (fake.mjs names a stub's answer so). Its type is the callee's declared return: a method's, a function type's;
+// a promise's value (the handle stands for what the promise resolves to); of `any`, `unknown` or a type lean cannot
+// resolve, `any`, as a member of one is. LEAN_BREAK=reply-places: a reply is a place the writer has not read, as before
+const REPLY_PLACE = /^(arg|ctor)(\d+)((?:\.[A-Za-z_$][\w$]*|\.\d+|\[\d+\]|\(\)#\d+)*)$/;
+const REPLY_DRIVE_PLACE = /^drive(#\d+)\.(?:call\d+\.)?arg(\d+)((?:\.[A-Za-z_$][\w$]*|\.\d+|\[\d+\]|\(\)#\d+)*)$/;
+const CALLED = Symbol('called'), PLACE_SEGMENT = /\.([A-Za-z_$][\w$]*)|\.(\d+)|\[(\d+)\]|(\(\)#\d+)/y;
+function placeSegments(rest) {
+  const out = []; PLACE_SEGMENT.lastIndex = 0;
+  while (PLACE_SEGMENT.lastIndex < rest.length) { const m = PLACE_SEGMENT.exec(rest); if (!m) return null; out.push(m[4] ? CALLED : m[1] ?? Number(m[2] ?? m[3])); }
+  return out;
+}
+function replySpecOf(spec, defs, d = 0) {
+  if (!spec || d > 12) return null;
+  if (spec.kind === 'ref') return replySpecOf(defs?.[spec.key], defs, d + 1);
+  if (spec.all || (spec.kind === 'opaque' && !spec.narrowed)) return ANY;
+  if (spec.kind === 'union') { const xs = spec.options.map((o) => replySpecOf(o, defs, d + 1)).filter(Boolean); return xs.length ? (xs.length === 1 ? xs[0] : { kind: 'union', options: xs }) : null; }
+  const r = (spec.kind === 'method' || spec.kind === 'function') && spec.returns ? spec.returns : null;
+  return r?.kind === 'promise' ? r.of ?? null : r;
+}
+// the member that is called next: a service's method keeps its declared return (memberSpecOf reads it as a bare function)
+function calleeSpecOf(spec, seg, defs, d = 0) {
+  if (!spec || d > 12) return null;
+  if (spec.kind === 'ref') return calleeSpecOf(defs?.[spec.key], seg, defs, d + 1);
+  if (spec.kind === 'union' && !spec.all) { const xs = spec.options.map((o) => calleeSpecOf(o, seg, defs, d + 1)).filter(Boolean); return xs.length ? (xs.length === 1 ? xs[0] : { kind: 'union', options: xs }) : null; }
+  if (spec.kind === 'service' && typeof seg === 'string' && spec.members?.[seg]?.kind === 'method') return spec.members[seg];
+  return memberSpecOf(spec, seg, defs, d);
+}
+// the type at the end of a place's segments below `sp` (members, elements, replies), or the first one not read (`no`)
+function placeSpec(sp, segs, defs) {
+  for (let i = 0; i < segs.length; i++) { const sg = segs[i], up = sp, upKind = () => (up.kind === 'ref' ? defs?.[up.key]?.kind ?? 'ref' : up.kind);
+    if (sg === CALLED) { sp = replySpecOf(sp, defs); if (!sp) return { no: `the reply of a ${upKind()}` }; continue; }
+    sp = segs[i + 1] === CALLED ? calleeSpecOf(sp, sg, defs) : memberSpecOf(sp, sg, defs); if (!sp) return { no: `member ${sg} of a ${upKind()}` }; }
+  return { sp };
+}
+// (design/reply-places.md part 2) `module:<specifier>.<member>()#k...`: below the reply of a function of a module the
+// unit's file imports (spec.mjs `imports`: the types fake.mjs answers the module's calls by); the longest specifier that
+// fits. A place with no reply (a member of the module itself) and a module the file does not import are not read here
+function importedPlace(p, imports) {
+  if (!p.startsWith('module:')) return null;
+  const rest = p.slice(7); let best = null;
+  for (const k of Object.keys(imports)) if (rest.startsWith(`${k}.`) && (best === null || k.length > best.length)) best = k;
+  const segs = best === null ? null : placeSegments(rest.slice(best.length));
+  return segs && segs.includes(CALLED) ? { spec: imports[best], segs } : null;
+}
 function memberSpecOf(spec, seg, defs, d = 0) {
   if (!spec || d > 12) return null;
   if (spec.kind === 'ref') return memberSpecOf(defs?.[spec.key], seg, defs, d + 1);
@@ -2885,14 +2930,17 @@ function admitsLiteral(spec, shape, defs, d = 0) {
   return shape === 'list' ? spec.kind === 'array' || spec.kind === 'tuple' : ['record', 'service', 'dict'].includes(spec.kind);
 }
 // the first restated object literal whose place does not admit it (its path and why), or null
-function literalPlaceRefused(c, declared) {
+export function literalPlaceRefused(c, declared, imports = null) {
   if (broken('hs-coerced-handles-redraw-types')) return null;
   const decl = c.via && !broken('new-test-through-cases') ? c.via.spec?.declared : declared;
+  const mods = broken('reply-places') ? null : (c.via && !broken('new-test-through-cases') ? c.via.spec?.imports : imports) ?? null; // (design/reply-places.md part 2) the modules the unit's file imports, typed
   for (const [p, shape] of c.restatedObjects ?? []) {
     if (shape === 'primitive') continue; // lean's own answer to its coercion
     if (p === 'this' || p.startsWith('this.')) continue; // the receiver the test builds: an object of its fields
-    const m = PLACE.exec(p), dm = m ? null : DRIVE_PLACE.exec(p);
-    if (!m && !dm) return `${p}: a handle whose place's type the writer has not read`;
+    const replies = !broken('reply-places'), m = (replies ? REPLY_PLACE : PLACE).exec(p), dm = m ? null : (replies ? REPLY_DRIVE_PLACE : DRIVE_PLACE).exec(p);
+    const im = !m && !dm && mods ? importedPlace(p, mods) : null;
+    if (!m && !dm && !im) return `${p}: a handle whose place's type the writer has not read`;
+    if (im) { const w = placeSpec(im.spec, im.segs, decl?.defs); if (w.no) return `${p}: a handle whose place's type the writer has not read (${w.no})`; if (!admitsLiteral(w.sp, shape, decl?.defs)) return `${p}: restated as ${shape === 'list' ? 'a list' : 'an object'} where its declared type (${w.sp.kind}) admits none`; continue; }
     // a drive's argument: the handed-out function's declared parameter (handedBody, as driveAdmitted judged it)
     const dp = dm ? c.drivePlaces?.get(dm[1]) : null, k = Number((m ?? dm)[2]);
     const d = dm ? (dp ? { params: dp.params, defs: dp.defs } : null) : m[1] === 'arg' ? decl : c.receiver?.declared;
@@ -2902,7 +2950,8 @@ function literalPlaceRefused(c, declared) {
     if (!sp && dm && d?.params?.open && k >= d.params.length) sp = ANY; // (lane hs-fn-drive) past the declaration of a value typed Function or any
     const m3 = (m ?? dm)[3];
     if (!sp) return `${p}: a handle whose place's type the writer has not read (${dm && !dp ? 'no declared parameters of the drive' : `parameter ${k} undeclared`})`;
-    for (const sg of m3 ? segmentsOf(m3) ?? [] : []) { const up = sp; sp = memberSpecOf(sp, sg, d?.defs); if (!sp) return `${p}: a handle whose place's type the writer has not read (member ${sg} of a ${up.kind === 'ref' ? d?.defs?.[up.key]?.kind ?? 'ref' : up.kind})`; }
+    const segs = m3 ? (replies ? placeSegments(m3) : segmentsOf(m3)) ?? [] : [];
+    { const w = placeSpec(sp, segs, d?.defs); if (w.no) return `${p}: a handle whose place's type the writer has not read (${w.no})`; sp = w.sp; } // (design/reply-places.md)
     if (!admitsLiteral(sp, shape, d?.defs)) return `${p}: restated as ${shape === 'list' ? 'a list' : 'an object'} where its declared type (${sp.kind}) admits none`;
   }
   return null;
@@ -4215,7 +4264,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   const unprintableTyped = (DIALECT[dialect] ?? DIALECT.vitest).style === 'expect' && !broken('hs-stable-unprintable'); // (lane hs-stable-assertions, shape B)
   const redraw = async (c, built, r) => {
     if (broken('hs-literal-redraw') || needsExport || scripted || !built?.asserts) return false;
-    { const no = literalPlaceRefused(c, declared); if (no) { reobserved.untyped++; reobserved.untypedFirst ??= no.slice(0, 200); return false; } } // (lane hs-coerced-handles) a literal no value of its place
+    { const no = literalPlaceRefused(c, declared, spec?.imports ?? null); if (no) { reobserved.untyped++; reobserved.untypedFirst ??= no.slice(0, 200); return false; } } // (lane hs-coerced-handles) a literal no value of its place
     const saved = { outcome: c.outcome, drives: c.drives, handed: c.handed }, notes = [];
     for (let round = 0; round < REDRAWS && !clock.over(); round++) {
       const o = r.outcomes.find((x) => x.test === built.names[0]);

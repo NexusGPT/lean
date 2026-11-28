@@ -1048,6 +1048,7 @@ async function adviceLabels(add) {
     ['new-difference-cause', scriptRow('runtime', 'new-difference-cause', 'a new difference on an input that ran an open hunk names its causes', [path.join(here, 'new-difference-cause.mjs')], lastLine)],
     ['tparam-answers-held', scriptRow('runtime', 'tparam-answers-held', 'a call place names the answer of a generic method of a value the unit holds', [path.join(here, 'tparam-answers-held.mjs')], lastLine)],
     ['method-kinds', scriptRow('runtime', 'method-kinds', 'a method only one primitive kind has names the kind of its receiver', [path.join(here, 'method-kinds.mjs')], lastLine)],
+    ['reply-places', scriptRow('runtime', 'reply-places', 'the type guard of the re-draw reads the place of a reply', [path.join(here, 'reply-places.mjs')], lastLine)],
     ['reobserved-reach', scriptRow('runtime', 'reobserved-reach', 'the statements only a dropped case completed are searched again', [path.join(here, 'reobserved-reach.mjs')], lastLine)],
     ['handed-instances', scriptRow('runtime', 'handed-instances', 'a callback handed an object of the unit own making is still a spy', [path.join(here, 'handed-instances.mjs')], lastLine)],
     ['parser-input-texts', scriptRow('runtime', 'parser-input-texts', 'a plain string a built-in parser throws on is met by its value', [path.join(here, 'parser-input-texts.mjs')], lastLine)],
