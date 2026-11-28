@@ -740,7 +740,7 @@ export class Environment {
       },
       apply(t, thisArg, args) { return env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'call', path, args }, (entry) => handler.request(t, thisArg, args, entry)) : handler.request(t, thisArg, args); }, // (lane w9al) a quiet model's call is no request: the real module computes the same
       request(t, thisArg, args, entry = null) { // `entry` (lane hs-newcode-callbacks): the writer's record of this call (answerOf), which names the callbacks run
-        const model = env.modelOf(path); let handedRuns = null; // (lane q-world-tests) the promises of the callbacks this call ran (settleAfterHanded)
+        const model = env.modelOf(path); let handedRuns = null, ranHanded = 0; // (lane q-world-tests) the promises of the callbacks this call ran (settleAfterHanded)
         env[model?.quiet ? 'compute' : 'record']('call', path, args.map((x) => render(x)));
         if (model?.call) { // a behavioural fake answers from its state (exec/fakes): the call is recorded as every call is; a call that can fail still faults on its seeded draw, as the model's own failure (a rejected promise, an error handed to the callback)
           const k = (env.calls.get(path) ?? 0) + 1; env.calls.set(path, k);
@@ -768,10 +768,10 @@ export class Environment {
           const cbs = [];
           for (const [at, a] of args.entries()) {
             if (typeof a === 'function' && !a.__isFake) cbs.push([a, '', at]);
-            else if (a && typeof a === 'object' && !a.__isFake && !Array.isArray(a)) for (const k of Object.keys(a)) if (typeof a[k] === 'function' && !a[k].__isFake) cbs.push([a[k], '.' + k, at, k]);
+            else if (a && typeof a === 'object' && !a.__isFake && !Array.isArray(a) && (optionsBag(a) || broken('handed-instances'))) for (const k of Object.keys(a)) if (typeof a[k] === 'function' && !a[k].__isFake) cbs.push([a[k], '.' + k, at, k]); // (the lead, design/handed-instances.md) a plain object alone is an options bag; an instance of a class keeps its fields
           }
           for (const [a, tag] of cbs) if (env.knownCallables && !/^class\s/.test(Function.prototype.toString.call(a))) env.knownCallables.push({ path: path + tag, fn: a }); // a callback handed to the environment: a program may fire it again
-          for (const [a, tag, at, key] of cbs) if (a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) { const r = runHanded(env, path, a, tag, at, key, entry); if (r) (handedRuns ??= []).push(r); }
+          for (const [a, tag, at, key] of cbs) if (a.length <= 2 && !/^class\s/.test(Function.prototype.toString.call(a))) { ranHanded++; const r = runHanded(env, path, a, tag, at, key, entry); if (r) (handedRuns ??= []).push(r); }
         }
         const answer = tspec && tspec.kind === 'method' ? env.typed(`${path}()#${k}`, siteReturns(tspec, args)) : env.answer(`${path}()#${k}`); // the declared return type answers, else the varied answer
         const settled = handedRuns ? settleAfterHanded(answer, handedRuns, !!env.answers) : answer; // (lane m-world-restate) named only on the writer's runs (env.answers)
@@ -785,7 +785,7 @@ export class Environment {
             env.loadAnswers.push({ importCall: path, identity: key, prototype: 'Function.prototype', rawArgs: args });
           }
         }
-        env.callAnswers?.set(`${path}()#${k}`, { value: answer, wrote });
+        env.callAnswers?.set(`${path}()#${k}`, { value: answer, wrote, ran: ranHanded }); // ran (design/handed-instances.md): the handed functions this call ran
         return settled;
       },
       construct(t, args, nt) { const made = env.answers && !env.loading && !env.modelOf(path)?.quiet ? answerOf(env, { op: 'new', path, args }, () => handler.made(t, args)) : handler.made(t, args); return subclassInstance(made, nt, p, args); },
@@ -954,6 +954,8 @@ function handedThen(receiver) {
   const wait = handedSettles.get(receiver); if (!wait) return undefined;
   return (resolve, reject) => wait.then(() => { handedSettles.delete(receiver); resolve(receiver); }, reject);
 }
+// (the lead, design/handed-instances.md) an options bag: a plain object, its prototype the root one (of any realm) or none
+const optionsBag = (o) => { const p = Object.getPrototypeOf(o); return p === null || Object.getPrototypeOf(p) === null; };
 export function runHanded(env, path, a, tag, at, key, entry) {
   if (env.cbDepth >= CB_DEPTH) return;
   env.cbDepth++;

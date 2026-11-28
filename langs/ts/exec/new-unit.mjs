@@ -766,7 +766,8 @@ export function callbackCalls(shown, trace, env, { others = false } = {}) {
   for (const [j, t] of trace.entries()) {
     if (faulted(t.path) && t.op === 'fault' && calls.has(t.path) && trace[j - 1]?.op === 'call' && trace[j - 1].path === t.path) continue; // read with its call, below
     if (t.op !== 'call' || !calls.has(t.path)) { if (others) continue; return null; }
-    if (JSON.stringify(t.args ?? []).includes('"$fn"')) return null; // the unit hands the callback a function: lean's fake runs it, a spy would not
+    const holdsFn = JSON.stringify(t.args ?? []).includes('"$fn"'); // the unit hands the callback a function: lean's fake runs it, a spy would not
+    if (holdsFn && (broken('handed-instances') || env.callAnswers?.get(`${t.path}()#${(seen.get(t.path) ?? 0) + 1}`)?.ran !== 0)) return null; // (the lead, design/handed-instances.md) unless lean's fake ran nothing in this call: then a spy does the same
     const k = (seen.get(t.path) ?? 0) + 1; seen.set(t.path, k);
     if (faulted(t.path) && trace[j + 1]?.op === 'fault' && trace[j + 1].path === t.path) { calls.get(t.path).push({ args: t.args, threw: { $error: 'Error', message: `fault: ${t.path}` } }); continue; } // (lane hs-drive-args) the fake's seeded fault, the spy's throw
     const a = env.callAnswers?.get(`${t.path}()#${k}`);

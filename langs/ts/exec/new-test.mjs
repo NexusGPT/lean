@@ -1104,16 +1104,16 @@ function ownReach(c, aside) {
   if (!Array.isArray(c.reached) || !c.reachedIn || !aside?.size || broken('hs-newunit-world3-drive-reach')) return c.reached;
   return c.reached.filter((t) => (c.reachedIn.get(t) ?? ['']).some((d) => d === '' || !aside.has(d.slice('drive'.length))));
 }
-export function stubRunView({ world, drives, outcome }) {
+export function stubRunView({ world, drives, outcome, spies = null }) { // spies (the lead, design/handed-instances.md): the paths of the case's spied callbacks; with them the view sets aside ONLY the drives of functions handed inside a spied callback's call that ran nothing
   if (broken('hs-world-callbacks') || !world || !drives?.length || !world.driveSpans) return null;
-  const fns = new Set((world.answers ?? []).filter((a) => a.callback && ranByStub(a)).flatMap((a) => a.ran.map((r) => { const v = a.args?.[r.at]; return JSON.stringify(r.key !== undefined ? v?.[r.key] : v); })));
+  const fns = spies ? new Set((world.answers ?? []).filter((a) => a.op === 'call' && spies.has(a.path) && Array.isArray(a.ran) && !a.ran.length).flatMap((a) => (a.args ?? []).flatMap((v) => handedIn(v).map((f) => JSON.stringify(f))))) : new Set((world.answers ?? []).filter((a) => a.callback && ranByStub(a)).flatMap((a) => a.ran.map((r) => { const v = a.args?.[r.at]; return JSON.stringify(r.key !== undefined ? v?.[r.key] : v); })));
   // (lane hs-newunit-world3, design/hs-newunit-world3.md) a function handed to a world call that faulted (its answer a throw
   // or a rejection, the fake running none of what it was handed): the stub throws as lean's fake did, before any run, so
   // lean's later drive of that function is no call the test makes either; set aside so too.
   // LEAN_BREAK=hs-newunit-world3-fault-drives: such a drive stays the case's, its requests refused as before
-  if (!broken('hs-newunit-world3-fault-drives')) for (const a of world.answers ?? []) if (a.callback && ranByStub(a) && !a.ran.length && a.shown && (Object.hasOwn(a.shown, 'throws') || Object.hasOwn(a.shown, 'rejects'))) for (const v of a.args ?? []) for (const f of handedIn(v)) fns.add(JSON.stringify(f));
+  if (!spies && !broken('hs-newunit-world3-fault-drives')) for (const a of world.answers ?? []) if (a.callback && ranByStub(a) && !a.ran.length && a.shown && (Object.hasOwn(a.shown, 'throws') || Object.hasOwn(a.shown, 'rejects'))) for (const v of a.args ?? []) for (const f of handedIn(v)) fns.add(JSON.stringify(f));
   const held = JSON.stringify(outcome ?? null);
-  const aside = new Set(drives.filter((d) => typeof d.$fn === 'string' && ((fns.has(JSON.stringify({ $fn: d.$fn })) && !held.includes(JSON.stringify({ $fn: d.$fn }))) || unfinished(d))).map((d) => d.$fn));
+  const aside = new Set(drives.filter((d) => typeof d.$fn === 'string' && ((fns.has(JSON.stringify({ $fn: d.$fn })) && !held.includes(JSON.stringify({ $fn: d.$fn }))) || (!spies && unfinished(d)))).map((d) => d.$fn));
   if (!aside.size) return null;
   const spans = world.driveSpans, total = spans.reduce((n, x) => n + x.n, 0), own = world.trace.length - total;
   if (own < 0) return null;
@@ -2642,7 +2642,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
   // a value of the world, as before
   const restated = broken('hs-writer-stops-callback-args') ? [] : [...new Set([...(c.handles ?? inputHandles([...c.args, ...(c.receiver?.args ?? [])], new Set(callbacks.map((x) => x.path))) ?? []), ...(c.made ?? [])])];
   for (const cb of callbacks) {
-    const name = shared.spies.get(cb.path), threw = (x) => Object.hasOwn(x, 'threw'), answers = cb.calls.map((x) => (threw(x) ? null : src(x.returned))), argsOf = (x) => { const shown = restated.length ? inputArgs(x.args, restated) : x.args; if (JSON.stringify(shown) !== JSON.stringify(x.args)) Object.defineProperty(c, 'callbackArgsRestated', { value: true, configurable: true, writable: true }); return shown.map((a) => src(a)); };
+    const name = shared.spies.get(cb.path), threw = (x) => Object.hasOwn(x, 'threw'), answers = cb.calls.map((x) => (threw(x) ? null : src(x.returned))), argsOf = (x) => { const shown = restated.length ? inputArgs(x.args, restated) : x.args; if (JSON.stringify(shown) !== JSON.stringify(x.args)) Object.defineProperty(c, 'callbackArgsRestated', { value: true, configurable: true, writable: true }); return shown.map((a) => (expectStyle && !broken('handed-instances') && JSON.stringify(a ?? null).includes('"$fn"') ? 'expect.anything()' : src(a))); }; // (the lead, design/handed-instances.md) an argument that holds a function (an object the unit built) has no literal: any value, in the expect dialects
     const thrown = cb.calls.some(threw), thunks = () => cb.calls.map((x, j) => (threw(x) ? `() => { throw ${answerSource(x.threw)}; }` : `() => ${answers[j]}`)); // (lane hs-drive-args) a call lean's fake faulted throws in the spy
     if (expectStyle) {
       if (c.heldSpies?.has(cb.path) && !broken('held-spies')) { const chain = cb.calls.map((x, j) => (threw(x) ? `.mockImplementationOnce(() => { throw ${answerSource(x.threw)}; })` : `.mockReturnValueOnce(${answers[j]})`)).join(''); if (chain) pre.push(`${name}${chain};`); } else // (design/held-spies.md) declared already: its answers here
@@ -2739,7 +2739,7 @@ function usableCase(c, opts) {
   const spied = new Set((c.callbacks ?? []).map((x) => x.path)); // a drive that asked the world beyond a spied callback's calls: the drive's reason comes first
   if (!opts.stubbed && drivesAsk(c, spied)) return { why: 'driveWorld' };
   if (!opts.stubbed && c.drives?.length && c.worldAnswers?.length) return { why: 'driveStubs' };
-  try { c.handed = handedBody(c, opts); return { ok: true }; } catch (e) { if (e.why) return { why: e.why }; throw e; }
+  try { c.handed = handedBody(c, opts); return { ok: true }; } catch (e) { if (e.why) return { why: e.why, whyText: String(e.message ?? '') }; throw e; } // whyText (design/search-trace.md): the refusal's own detail, for the measuring aid
 }
 // a drive as a mutant's replay compares it: what each call returned or threw and whether it asked the world
 const outOf = (x) => ({ ...(Object.hasOwn(x, 'threw') ? { threw: x.threw } : { returned: x.returned }), ...(x.promise ? { promise: true } : {}), ...(x.steps ? { steps: x.steps } : {}) });
@@ -3936,7 +3936,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   };
   // count false (lane w3d): a searched input judged by the same gates, its refusals not counted among the draws'
   const admit = (c, count = true) => {
-    const no = (why, refused = null) => { admit.why = admit.note ? `${why} (${admit.note})` : why; admit.note = null; if (!count) return false; whys.set(why, (whys.get(why) ?? 0) + 1); if (refused) refusals.push(refused); return false; };
+    const no = (why, refused = null) => { admit.why = (admit.note ? `${why} (${admit.note})` : why) + (typeof refused === 'string' && refused ? `: ${refused.slice(0, 140)}` : ''); admit.note = null; if (!count) return false; whys.set(why, (whys.get(why) ?? 0) + 1); if (refused) refusals.push(refused); return false; };
     const spied = new Set((c.callbacks ?? []).map((x) => x.path));
     // (lane w9bj) a receiver's handles: the constructor's drawn arguments (`ctor<k>`), the plain object's fields (`this`)
     const handles = broken('new-test-world') ? [] : inputHandles([...c.args, ...(c.receiver?.args ?? [])], spied);
@@ -3966,6 +3966,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
     if (handles === null || (!heldMade && outcomeWorld(c.bound))) { admit.note = handles === null ? `an argument holds a value of the world no input stub restates (${inputHandlesWhy([...c.args, ...(c.receiver?.args ?? [])], spied) ?? 'not named'})` : `the outcome holds a value of the world: ${String(JSON.stringify(outcome)).slice(0, 110)}`; return outcomeNo(); } // admit.note (design/search-trace.md): which condition refused, for the measuring aid
     if (broken('new-test-drive-stubs') && c.drives?.length && asksWorld(c, spied)) return no(drivesAsk(c, spied) ? 'driveWorld' : 'driveStubs'); // each lane alone: no case with drives meets the world's stubs
     if (c.worldWhole) { c.world = c.worldWhole; c.drives = c.drivesWhole; c.left = c.leftWhole; } // (lane w9eq) judged afresh: a view an earlier judgement left is no request's
+    if (!broken('handed-instances') && spied.size && c.drives?.length) { const v = stubRunView({ world: c.world, drives: c.drives, outcome: c.outcome, spies: spied }); if (v) { c.world = v.world; c.drives = v.drives; c.reached = ownReach(c, v.aside); } } // (the lead, design/handed-instances.md) a function handed only inside a spied callback's call is no function the test drives
     let w = worldOf(c, { specifiers: specs, dialect, mocks, handles, spied, loads, kinds: specifierKinds });
     if (w.refused && c.methods?.length) { // (lane w9eq) a request a receiver's own method's run made: that method is the test's spy
       const s = methodStubs(c, (seen, made) => worldOf(seen, { specifiers: specs, dialect, mocks, handles: [...handles, ...made], spied, loads, kinds: specifierKinds }));
@@ -3990,7 +3991,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
     // A returned case keeps its rules. LEAN_BREAK=fake-throws: kept, as before
     if (!broken('fake-throws') && Object.hasOwn(c.outcome ?? {}, 'threw') && !c.thrownMade) { const r = (c.world?.trace ?? []).find((a) => typeof a?.path === 'string' && a.path.startsWith('module:') && runnerModulePath(a.path)); if (r) return no('runnerThrow', `${r.op} ${r.path}: the case threw after lean's handle answered the runner's own module`); }
     const u = usableCase(c, { ...optsOf(c), stubbed: !broken('new-test-drive-stubs') });
-    return u.ok || no(u.why);
+    return u.ok || no(u.why, MEASURE_SEARCH && u.whyText ? u.whyText : null);
   };
   let usable = cases.filter((c) => admit(c));
   // (lane w3d, design/w3d-writer-reach.md) the statements the usable cases leave uncompleted: the reach search of the pair
