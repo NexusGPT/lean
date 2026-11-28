@@ -16,6 +16,15 @@ line. The record:
   statement names a package binding";
 - the draws: 30 of 30 threw `ReferenceError: Bun is not defined` before the unit's second statement.
 
+## Bounded to a script's cases (the lead, 28 Nov)
+
+Rule 4 (`output-asserted`) acts on a script's cases only. The whole suite on the joined tree read two pair checks
+red with the rule on every unit (`new_unit_test_console_at_load`, `new_unit_test_runner_surface`; both pass with
+the switch off). In the first, the file keeps a console method as a value at load and the unit calls that value:
+the test loads the file once at its top, so a mock a case defines afterwards is never the function called, the
+case's call count fails, and lean's own check reads the case as reaching the world (passed 0 of 2, world 2). A
+script's case imports the script afresh under its stubs, so its mock is always the function called.
+
 ## The rules
 
 1. **A free name a call meets is held from the load on** (`held-free-at-run`, exec/new-unit.mjs `heldFreeOf`,

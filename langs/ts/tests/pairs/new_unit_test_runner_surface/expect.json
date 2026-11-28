@@ -14,7 +14,8 @@
      "world": {
       "surfaces": [
        "env",
-       "global:fetch"
+       "global:fetch",
+       "output:console.log"
       ]
      },
      "check": {

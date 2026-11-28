@@ -1266,8 +1266,10 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     if (a.op === 'coerce') { const s = inputOf(a, [...handles, ...made]); if (s && !s.refused) answers.push({ ...s, op: 'coerce', path: a.path, via: a.via, args: [], shown: a.shown }); continue; } // (lane hs-coerced-handles) a coercion of a handle the test restates is its literal's (inputsOf); of another, no request, as before
     if (isNavigation(a, w.answers.slice(k + 1))) continue;
     // (lane h28-newfile, design/script-runtime-global.md rule 4) a console line the case wrote is one of its requests where the runner
-    // has mocks: the method defined as a mock for the case, its calls asserted. LEAN_BREAK=output-asserted: it prints unasserted, as before
-    if (isOutput(a) && !broken('output-asserted') && !!runnerRow(dialect)?.mockApi) { answers.push({ kind: 'output', member: a.path.slice('module:console.'.length), op: 'call', path: a.path, args: a.args ?? [], shown: { returns: { $undefined: true } } }); continue; }
+    // has mocks: the method defined as a mock for the case, its calls asserted. LEAN_BREAK=output-asserted: it prints unasserted, as before.
+    // (the lead, 28 Nov) A SCRIPT'S CASES ONLY (c.script): such a case loads the file after its mock is defined. A unit of a
+    // file loaded once at the test's top may call a console method the file kept as a value at load, which no later mock reaches
+    if (isOutput(a) && !!c.script && !broken('output-asserted') && !!runnerRow(dialect)?.mockApi) { answers.push({ kind: 'output', member: a.path.slice('module:console.'.length), op: 'call', path: a.path, args: a.args ?? [], shown: { returns: { $undefined: true } } }); continue; }
     if (isOutput(a) || heldOutput(a)) continue;
     // (lane w9ec) a read below a handle the test restates (an input's, one the world made) is that handle's, before a load
     // stub's or a package's: the handle's literal holds it (LEAN_BREAK=w9ec-made-reads: the package's reading first, as before)
