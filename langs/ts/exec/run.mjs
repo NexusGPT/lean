@@ -3391,7 +3391,8 @@ export async function inUnitRun(f) { const on = !broken('w9bb-runner-late-errors
 // changed runs no unit (ASK); a change the unit makes is the unit's (realmResult)
 // (lane h28-ask, aid) the realm's ASK names what the run itself answered before it (its verdict and words, the
 // environment programs' own ASK): a witness or a failed step the realm's words would hide. LEAN_BREAK=realm-words-sightings: none
-const ownAnswer = (r) => (broken('realm-words-sightings') ? '' : `; the run's own answer: ${r.verdict}${r.reason ? ': ' + String(r.reason).slice(0, 200) : ''}${r.bound?.environmentPrograms?.ask ? '; environment programs: ' + String(r.bound.environmentPrograms.ask).slice(0, 200) : ''}`);
+const ownAnswer = (r) => (!MEASURE_SEARCH || broken('realm-words-sightings') ? '' : // (the lead, 28 Nov) under the measuring setting alone
+  `; the run's own answer: ${r.verdict}${r.reason ? ': ' + String(r.reason).slice(0, 200) : ''}${r.bound?.environmentPrograms?.ask ? '; environment programs: ' + String(r.bound.environmentPrograms.ask).slice(0, 200) : ''}`);
 export function realmResult(r) {
   const hr = realmEnd(); if (!hr || !r || typeof r !== 'object') return r;
   const bound = { ...(r.bound && typeof r.bound === 'object' ? r.bound : {}), hostRealm: hr.key };

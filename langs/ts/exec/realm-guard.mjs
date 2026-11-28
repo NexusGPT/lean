@@ -13,6 +13,7 @@
 //   below the marker it walks with index loops and calls no method of any value (tests/realm-guard.mjs reads this file).
 // LEAN_BREAK=host-realm-guard (read once, here): no fingerprint, no guard, as before.
 import { broken } from '../break.mjs';
+const MEASURING = process.env.LEAN_MEASURE_SEARCH === '1'; // (the lead, 28 Nov) read once at load: the aid below acts under the operator's measuring setting alone
 const OFF = broken('host-realm-guard');
 const deleteProperty = Reflect.deleteProperty, defineProperty = Reflect.defineProperty; // (the phase guards of 22 Nov) a side's additions given back before its next step // (the repair of 22 Nov) a member a side added is taken away at the end of its input
 const ownKeys = Reflect.ownKeys, gopd = Reflect.getOwnPropertyDescriptor, isExtensible = Reflect.isExtensible, getProto = Reflect.getPrototypeOf, apply = Reflect.apply;
@@ -148,7 +149,7 @@ export function realmEnd() {
   // the head of the added value's text; first those at the input the difference was found at, then how many each side
   // had over the unit. LEAN_BREAK=realm-words-sightings: none
   let seenWords = '';
-  if (differs && !broken('realm-words-sightings')) { let k = 0, w = ''; for (let i = 0; i < events.length && k < 8; i++) { const e = events[i]; if (e.path !== differs.path || toStr(e.input) !== differs.input) continue; w += (k ? '; ' : '') + toStr(e.side) + ' at ' + toStr(e.at); k++; } let np = 0, nc = 0, no = 0; for (let i = 0; i < events.length; i++) { const e = events[i]; if (e.path !== differs.path) continue; if (e.side === 'parent') np++; else if (e.side === 'candidate') nc++; else no++; } w += '; over the unit: parent ' + toStr(np) + ', candidate ' + toStr(nc) + ', no side ' + toStr(no); let head = ''; const s = toStr(differs.sig); for (let i = 0; i < s.length && i < 80; i++) head += s[i]; seenWords = ` [sightings: ${w}; added value: ${head}]`; }
+  if (differs && MEASURING && !broken('realm-words-sightings')) { let k = 0, w = ''; for (let i = 0; i < events.length && k < 8; i++) { const e = events[i]; if (e.path !== differs.path || toStr(e.input) !== differs.input) continue; w += (k ? '; ' : '') + toStr(e.side) + ' at ' + toStr(e.at); k++; } let np = 0, nc = 0, no = 0; for (let i = 0; i < events.length; i++) { const e = events[i]; if (e.path !== differs.path) continue; if (e.side === 'parent') np++; else if (e.side === 'candidate') nc++; else no++; } w += '; over the unit: parent ' + toStr(np) + ', candidate ' + toStr(nc) + ', no side ' + toStr(no); let head = ''; const s = toStr(differs.sig); for (let i = 0; i < s.length && i < 80; i++) head += s[i]; seenWords = ` [sightings: ${w}; added value: ${head}]`; }
   const shown = []; for (let i = 0; i < events.length && i < KEPT; i++) { const e = events[i]; shown[shown.length] = { path: e.path, kind: e.kind, side: e.side ?? 'unknown', at: e.at }; }
   const ask = !!(worst || differs);
   const words = worst ? `host realm changed: ${worst.kind} ${worst.path} (by ${worst.side ? 'the ' + worst.side : 'an unattributed phase'}, at ${worst.at}): a builtin of lean's own realm, handed to the program, was changed, and lean cannot compare the two versions in one process once a builtin of its own realm is changed`
