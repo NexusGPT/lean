@@ -1421,7 +1421,7 @@ export function handleMeets(meets, h) {
 // LEAN_BREAK=hs-member-search-parsed-world: none, as before
 // (lane w9g34, design/w9g34-search-reads.md) the search's reading of live values (a draw's inputs, the world's answers) is lean's own: run as a render is (fake.mjs reading)
 export function worldMeetChanges(...a) { return reading(() => worldMeetRead(...a)); }
-function worldMeetRead(leaves, meets, varied = new Set(), parsed = null) {
+function worldMeetRead(leaves, meets, varied = new Set(), parsed = null, texts = null) {
   const out = [], add = (at, b) => { if (!out.some((c) => JSON.stringify(c.at) === JSON.stringify(at) && Object.is(c.value, b))) out.push({ at, op: 'world', value: b, tier: MEET_TIER + 1, meet: true }); };
   for (const m of meets) if (m.at !== undefined && varied.has(m.at)) for (const b of m.bs) add(['world', m.at], b);
   // (lane hs-reach-chains) an object met in a lookup (fake.mjs objectMeetOf): an answer of the world on either side the
@@ -1433,9 +1433,13 @@ function worldMeetRead(leaves, meets, varied = new Set(), parsed = null) {
   // (lane m-hard-ask-typeof-kind) a read a kind test met: the world's answer there of the kind the test names
   if (!broken('typeof-kind-meets')) for (const m of meets) if (m.kind && typeof m.at === 'string' && varied.has(m.at) && KIND_SETS[m.kind] !== undefined && !out.some((c) => c.at[1] === m.at && c.value === KIND_SETS[m.kind])) out.push({ at: ['world', m.at], op: 'world-kind', value: KIND_SETS[m.kind], tier: MEET_TIER + 1, meet: true, ...(KIND_CLIMBS.has(m.kind) ? { climb: true, once: true } : {}) });
   const parsedAt = parsed?.keys?.length && parsed.strings?.length && !broken('hs-member-search-parsed-world') ? new Set(parsed.keys) : null;
+  // (design/text-leaves.md) a string leaf of the world under a key the unit reads as a text (spec.mjs textLeaves) takes
+  // the unit's own texts; the key is the leaf's last key, or the last member of its path. LEAN_BREAK=text-leaves: none
+  const textAt = texts?.keys?.length && texts.strings?.length && !broken('text-leaves') ? new Set(texts.keys) : null;
   for (const { path: p, keys, value } of leaves) {
     const untyped = !keys.length && varied.has(p);
     for (const b of meetValues(meets, value, true)) if (untyped || (typeof b === typeof value && b !== null && value !== null)) add(['world', p, ...keys], b);
+    if (textAt && typeof value === 'string') { const name = keys.length ? keys.at(-1) : /\.([A-Za-z_$][\w$]*)$/.exec(p)?.[1]; if (typeof name === 'string' && textAt.has(name)) for (const s of texts.strings) if (s !== value) add(['world', p, ...keys], s); }
     if (parsedAt && keys.length && typeof keys.at(-1) === 'string' && parsedAt.has(keys.at(-1)) && (typeof value === 'string' || value === null)) for (const s of parsed.strings) if (s !== value) add(['world', p, ...keys], s);
   }
   return out;

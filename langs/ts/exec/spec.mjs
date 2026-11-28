@@ -496,7 +496,8 @@ export function specOf(file, unitName, opts = {}) {
   // function of a local file it calls: the leaves it reads it from take the parser's strings (gen.mjs parsedAt)
   const parsed = broken('w9em-parsed-leaves') ? null : parsedLeaves(u, params, checker);
   if (parsed?.loose) for (const v of [...DATE_STRINGS].reverse()) if (!strings.includes(v)) strings.unshift(v); // a value it reads through no member or parameter: every string may be one
-  const paths = broken('hs-path-literals') ? null : pathLeaves(u, params, checker); // (lane hs-path-literals) the path-like leaves (gen.mjs pathAt)
+  const paths = broken('hs-path-literals') ? null : pathLeaves(u, params, checker);
+  const texts = broken('text-leaves') ? null : textLeaves(u, params, checker); // (design/text-leaves.md) the leaves read as texts, with the unit's own texts (search.mjs worldMeetChanges) // (lane hs-path-literals) the path-like leaves (gen.mjs pathAt)
   // a unit that compares lengths meets strings at those lengths: the boundary of a cut-off is where a change shows
   if (usesLength) for (const v of [...literals]) if (Number.isInteger(v) && v >= 0 && v <= 2000) { const str = 'x'.repeat(v); if (!strings.includes(str)) strings.push(str); }
   // the receiver's fields and methods, and every fake module's imported members, typed the same way
@@ -905,7 +906,7 @@ export function specOf(file, unitName, opts = {}) {
   // with (compared.mjs writerMeets): the test writer's draws answer such a read with that value on some inputs (fake.mjs
   // answer). Not enumerable, as `declared` is. LEAN_BREAK=hs-writer-meets: none
   let meets = null; if (!broken('hs-writer-meets') && u.node) try { meets = writerMeets(u.node, checker); if (!meets.size) meets = null; } catch { meets = null; }
-  return Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, ...(patternsNotRead.length ? { patternsNotRead } : {}), shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), ...(paths ? { paths: { keys: paths.keys, params: jsThis ? paths.params.map((i) => i + 1) : paths.params, strings: PATH_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}), ...(constructed ? { constructed } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }), 'meets', { value: meets }), 'jsonTexts', { value: jsonTextsOf(u) }); // not enumerable: a spec's serialised form (records, caches) is unchanged
+  return Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty(Object.defineProperty({ unit: unitName, ...(patternsNotRead.length ? { patternsNotRead } : {}), shaped, ...(known ? { known } : {}), ...(changed && changed.length ? { changed } : {}), ...(timers ? { timers } : {}), isMethod: !!u.cls, thisParam: tsThis || !!jsThis, ...(freeThis ? { freeThis: true } : {}), className: u.className ?? null, isStatic: !!u.isStatic, accessor: u.accessor ?? null, member: u.method ?? null, isAsync: !!u.isAsync, params, returns, defs: usedDefs, literals: literals.slice(0, 40), strings: strings.slice(0, 40), regexes: regexes.slice(0, 12), ...(parsed && (parsed.keys.length || parsed.params.length) ? { parsed: { keys: parsed.keys, params: parsed.params, strings: DATE_STRINGS } } : {}), ...(paths ? { paths: { keys: paths.keys, params: jsThis ? paths.params.map((i) => i + 1) : paths.params, strings: PATH_STRINGS } } : {}), receiver, imports, ...(metadataReaders.length ? { metadataReaders } : {}), ...(branded ? { branded } : {}), ...(constructed ? { constructed } : {}) }, 'declared', { value: { params: declaredParams, returns, defs } }), 'handedParams', { value: handedParams }), 'proposed', { value: proposed }), 'meets', { value: meets }), 'jsonTexts', { value: jsonTextsOf(u) }), 'texts', { value: texts }); // texts: not enumerable either // not enumerable: a spec's serialised form (records, caches) is unchanged
 }
 export const HANDED_CALL = Symbol('a call of the handed-out function'); // a step of a handedParams route
 export const HANDED_OWN = Symbol('the handed-out function\'s own declaration'); // (m-hard-ask, design/handed-out.md) handedParams(HANDED_OWN, fn)
@@ -1162,6 +1163,33 @@ export function pathLeaves(u, params, checker) {
     return [];
   });
   return r && (r.keys.length || r.params.length) ? r : null;
+}
+// (design/text-leaves.md) the leaves of a unit's input that are texts by their reads: a member or a parameter that the
+// unit, or a function of a local file it is handed to, reads as a text: a method only a string has (`startsWith`,
+// `charCodeAt`, ...), or an index, `.slice`, `.indexOf` and the like on a value the checker types a string. Followed
+// through local callees as parsedLeaves follows a date string. The texts such a leaf takes are the unit's own string
+// literals, shortest first (TEXT_SINGLES), then two of them joined (TEXT_JOINS): a drawn text holds none of the
+// delimiters a callee scans it for, so every run leaves at the callee's refusal. LEAN_BREAK=text-leaves: none
+const TEXT_ONLY = new Set(['startsWith', 'endsWith', 'charAt', 'charCodeAt', 'codePointAt', 'substring', 'substr', 'trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase', 'padStart', 'padEnd', 'localeCompare', 'normalize', 'split', 'match', 'matchAll', 'replace', 'replaceAll', 'search', 'repeat']);
+const TEXT_SHARED = new Set(['slice', 'indexOf', 'lastIndexOf', 'includes', 'at', 'concat']); // a list has these too: read as a text only on a value typed a string
+const TEXT_SINGLES = 8, TEXT_JOINS = 8, TEXT_PARTS = 4, TEXT_LONGEST = 24;
+export function textLeaves(u, params, checker) {
+  if (!u.body) return null;
+  const strict = (e) => { try { const t = checker.getTypeAtLocation(e); if (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return false; return [t, ...(t.isUnion() ? t.types : [])].some((x) => x.flags & ts.TypeFlags.StringLike); } catch { return false; } };
+  const r = sinkLeaves(u, checker, (n) => {
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) { const m = n.expression.name.text, o = n.expression.expression; if (TEXT_ONLY.has(m) || (TEXT_SHARED.has(m) && strict(o))) return [o]; }
+    if (ts.isElementAccessExpression(n) && !ts.isStringLiteralLike(n.argumentExpression) && strict(n.expression)) return [n.expression];
+    return [];
+  });
+  if (!r || (!r.keys.length && !r.params.length)) return null;
+  const own = [];
+  const walk = (n) => { if ((ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) && n.text.length <= TEXT_LONGEST && !own.includes(n.text)) own.push(n.text); ts.forEachChild(n, walk); };
+  walk(u.body);
+  if (!own.length) return null;
+  const singles = own.map((t, i) => [t, i]).sort((a, b) => a[0].length - b[0].length || a[1] - b[1]).map(([t]) => t).slice(0, TEXT_SINGLES);
+  const parts = singles.filter((t) => t.length).slice(0, TEXT_PARTS), joins = [];
+  for (const a of parts) for (const b of parts) if (a !== b && joins.length < TEXT_JOINS && !singles.includes(a + b) && !joins.includes(a + b)) joins.push(a + b);
+  return { keys: r.keys, params: r.params, strings: [...singles, ...joins] };
 }
 export const CONVERTED_TEXT = ['', ' ', '1.5', '12px', '0x1A', '1e3', 'Infinity', '0b11', '.5', '-0', '1_000'];
 // (lane w9cl3, design/w9cl3-forin-reach.md) one reading of a for-in over a parameter: the reach rule's record of the

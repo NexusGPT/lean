@@ -1068,6 +1068,7 @@ async function adviceLabels(add) {
     ['reobserved-reach', scriptRow('runtime', 'reobserved-reach', 'the statements only a dropped case completed are searched again', [path.join(here, 'reobserved-reach.mjs')], lastLine)],
     ['handed-instances', scriptRow('runtime', 'handed-instances', 'a callback handed an object of the unit own making is still a spy', [path.join(here, 'handed-instances.mjs')], lastLine)],
     ['parser-input-texts', scriptRow('runtime', 'parser-input-texts', 'a plain string a built-in parser throws on is met by its value', [path.join(here, 'parser-input-texts.mjs')], lastLine)],
+    ['text-leaves', scriptRow('runtime', 'text-leaves', 'a member the unit or a callee reads as a text takes the unit own texts', [path.join(here, 'text-leaves.mjs')], lastLine)],
     ['common-world', scriptRow('runtime', 'common-world', 'one world for the two sides of an input: the first asker draws, the other side takes it', [path.join(here, 'common-world.mjs')], lastLine)],
     ['cpu-cut-inputs', scriptRow('runtime', 'cpu-cut-inputs', 'read input cost and size from the existing processor-cut record', [path.join(here, 'cpu-cut-inputs.mjs')], lastLine)],
     ['replay-history-stop', scriptRow('runtime', 'replay-history-stop', 'keep the completed comparison when history stops', [path.join(here, 'replay-history-stop.mjs')], lastLine)],
