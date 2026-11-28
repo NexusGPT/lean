@@ -491,10 +491,27 @@ const FREE_PASSES = 12; // (lane w9cs) the free names one load may be answered, 
 // freeNameAnswered accepts), held from the load on in every later load of this unit's child (heldFreeOf).
 // LEAN_BREAK=held-free-at-run: none held, a call's ReferenceError stays its outcome, as before
 const runFreeHeld = new Set();
+// (lane h28-newfile, design/script-runtime-global.md rule 1) only a name the compiler's own table names a runtime's global
+// (a bare name, no lib, no types, reported "Cannot find name 'X'. Do you need to install type definitions for ...?"); a
+// misspelt name (TS2304, TS2552) keeps its ReferenceError. LEAN_BREAK=held-free-typo-guard: every name freeNameAnswered accepts
+const RUNTIME_FAMILY = new Set(Object.entries(ts.Diagnostics).filter(([key]) => /^Cannot_find_name_0_Do_you_need_to_install_type_definitions/.test(key)).map(([, d]) => d.code));
+const runtimeNames = new Map();
+function runtimeGlobal(name) {
+  if (broken('held-free-typo-guard')) return true;
+  if (runtimeNames.has(name)) return runtimeNames.get(name);
+  let known = false;
+  try {
+    const file = '/lean-runtime-probe.ts', text = `${name};\n`, sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+    const host = { getSourceFile: (f) => (f === file ? sf : undefined), getDefaultLibFileName: () => 'lib.d.ts', writeFile: () => {}, getCurrentDirectory: () => '/', getCanonicalFileName: (f) => f, useCaseSensitiveFileNames: () => true, getNewLine: () => '\n', fileExists: (f) => f === file, readFile: (f) => (f === file ? text : undefined) };
+    known = ts.createProgram([file], { noLib: true, types: [], noEmit: true }, host).getSemanticDiagnostics(sf).some((d) => d.start === 0 && RUNTIME_FAMILY.has(d.code));
+  } catch { known = false; }
+  runtimeNames.set(name, known);
+  return known;
+}
 function heldFreeOf(thrown) {
   if (broken('held-free-at-run')) return null;
   let m; try { m = thrown && thrown.name === 'ReferenceError' && /^([A-Za-z_$][\w$]*) is not defined$/.exec(String(thrown.message)); } catch { m = null; }
-  return m && !runFreeHeld.has(m[1]) && runFreeHeld.size < FREE_PASSES && freeNameAnswered(m[1]) ? m[1] : null;
+  return m && !runFreeHeld.has(m[1]) && runFreeHeld.size < FREE_PASSES && freeNameAnswered(m[1]) && runtimeGlobal(m[1]) ? m[1] : null;
 }
 // (lane p-reach-load, design/meta-env-runner.md) `import.meta.env` is a bundler's: vite writes it into the build. Under
 // vitest it is the runner's own object at test time: the variables of `process.env` (vitest loads the .env files of the

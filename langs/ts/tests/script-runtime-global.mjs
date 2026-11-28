@@ -8,13 +8,14 @@
 //   function-constant-body (exec/new-unit.mjs graphWorld initMentions) a function-valued constant is not tainted by its body
 //   held-global-members    (exec/new-test.mjs surfaceOf) a member called of a held free global is stubbed on a stand-in object
 //   output-asserted        (exec/new-test.mjs worldOf) a console line the case wrote is asserted
+//   held-free-typo-guard   (exec/new-unit.mjs runtimeGlobal) a misspelt free name (typo.ts) is not held: its ReferenceError stays
 //   node tests/script-runtime-global.mjs                 green
 //   node tests/script-runtime-global.mjs --break         every switch above (red)
 //   node tests/script-runtime-global.mjs --break=<name>  that switch alone (red)
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-const SWITCHES = ['held-free-at-run', 'function-constant-body', 'held-global-members', 'output-asserted'];
+const SWITCHES = ['held-free-at-run', 'function-constant-body', 'held-global-members', 'output-asserted', 'held-free-typo-guard'];
 const arg = process.argv.find((a) => a === '--break' || a.startsWith('--break='));
 const BREAK = !arg ? [] : arg === '--break' ? SWITCHES : arg.slice('--break='.length).split(',');
 const env = {...process.env, ...(BREAK.length ? {LEAN_BREAK: [process.env.LEAN_BREAK, ...BREAK].filter(Boolean).join(',')} : {})};
@@ -22,8 +23,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const fx = path.join(here, 'fixtures', 'script-runtime-global');
 let checks = 0; const failed = [];
 const ok = (c, m) => { checks++; if (!c) failed.push(m); };
-const run = (file) => {
-  const r = spawnSync(process.execPath, [path.join(here, '..', 'check.mjs'), '--candidate', file, '--unit', 'pack', '--n', '30', '--no-project', '--json'], {encoding: 'utf8', env, maxBuffer: 1 << 27});
+const run = (file, unit = 'pack') => {
+  const r = spawnSync(process.execPath, [path.join(here, '..', 'check.mjs'), '--candidate', file, '--unit', unit, '--n', '30', '--no-project', '--json'], {encoding: 'utf8', env, maxBuffer: 1 << 27});
   let f = null; try { f = JSON.parse(r.stdout); } catch { f = {verdict: `unparsed (exit ${r.status}): ${String(r.stderr).slice(-200)}`}; }
   const recs = f.certificate?.newUnit?.records ?? [];
   return {f, recs, t: recs.find((x) => x.kind === 'new:proposed-test') ?? null, draws: recs.find((x) => x.kind === 'new:draws') ?? null, stop: recs.find((x) => x.kind === 'new:coverage' && x.phase === 'test') ?? null};
@@ -47,6 +48,9 @@ ok(!!pr.t && re.dropped === 0, `the re-observation keeps every case (${said})`);
 // the planted version (the console line removed): lean writes another test, one that asserts no console line
 const ptext = planted.t?.text ?? '';
 ok(!!planted.t && !ptext.includes('console_warnStub') && ptext.replace(/\s+/g, ' ') !== text.replace(/\s+/g, ' '), `the planted version's written test differs and asserts no console line (${ptext.slice(-500)})`);
+// held-free-typo-guard: a free name the compiler reports as plain "Cannot find name" (no runtime's global) is not held
+const typo = run(path.join(fx, 'typo.ts'), 'probe');
+ok(!!typo.draws && typo.draws.drawn > 0 && typo.draws.faults === typo.draws.drawn, `a misspelt global is not held: every draw keeps its ReferenceError (${JSON.stringify(typo.draws ? {drawn: typo.draws.drawn, faults: typo.draws.faults, first: typo.draws.firstThrow?.message} : typo.f.verdict)})`);
 for (const m of failed) console.log(`FAIL ${m}`);
 console.log(`script-runtime-global: ${checks} checks, ${failed.length} failed${BREAK.length ? ` (--break ${BREAK.join(',')}: expected to fail)` : ''}`);
 process.exit(failed.length ? 1 : 0);

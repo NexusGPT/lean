@@ -26,6 +26,14 @@ line. The record:
    the writer's re-observations and the mutants. It is set as the load sets one (hostGlobal: `global:<name>`, kept in
    heldGlobals, so the written test's preamble states it), and the same input is drawn again. At most FREE_PASSES names
    are held per unit. The pair path already does the same for a name both versions read (design/search-free-globals.md).
+   **Only a runtime's global is held** (`held-free-typo-guard`, exec/new-unit.mjs `runtimeGlobal`). A misspelt global
+   is a bridge name too, and new code has no parent to agree on the name. So the name must be one the vendored
+   compiler, checking the bare name with no lib and no types, reports in the "Cannot find name 'X'. Do you need to
+   install type definitions for ...?" family (2580, 2581, 2582, 2591, 2592, 2593, 2867, 2868, read off its table).
+   - Measured: Bun 2868, process 2591, describe 2593 are held; Bumm, Deno, chrome, jQuery, `__DEV__` (2304) are not.
+   - A name not held keeps its ReferenceError and the coverage that names the global.
+   - A global only a project's own declaration file declares is not held at run. The load's own retry answers it at
+     load, as before.
 2. **A function-valued constant is not tainted by its body** (`function-constant-body`, exec/new-unit.mjs graphWorld
    `initMentions`). graphWorld taints a module constant whose initialiser names a package binding, because it may hold a
    world value read later without a trap. A function's body runs when it is called, as a function declaration's does,
@@ -62,9 +70,11 @@ global's stand-in holds nothing the case did not ask.
 | 1, 2, 3 | a test (1 case, 5 of 6 statements); the console line printed unasserted, so its removal is not confirmed |
 | 1-4 | a test (1 case, 5 of 6 statements, 10 of 11 mutants killed); `console.warn` asserted with its text; its removal killed, confirmed; re-observed 1 of 1 kept |
 
-`tests/script-runtime-global.mjs`: 9 checks, green with the rules. It is red under `--break` (9 failed) and under each
-switch alone: held-free-at-run 8 failed, function-constant-body 8, held-global-members 7, output-asserted 3. The planted
-copy's written test asserts no console line, so it differs from the script's.
+`tests/script-runtime-global.mjs` (rules 1-4, commit 8e826f632f): 9 checks, green with the rules. It is red under
+`--break` (9 failed) and under each switch alone: held-free-at-run 8 failed, function-constant-body 8,
+held-global-members 7, output-asserted 3. The planted copy's written test asserts no console line, so it differs from
+the script's. A tenth check (typo.ts, an exported unit reading a misspelt global) is red under held-free-typo-guard
+alone. Its figures are in the commit that adds it.
 
 ## Limits
 

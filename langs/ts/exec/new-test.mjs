@@ -1265,7 +1265,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     if (a.op === 'coerce') { const s = inputOf(a, [...handles, ...made]); if (s && !s.refused) answers.push({ ...s, op: 'coerce', path: a.path, via: a.via, args: [], shown: a.shown }); continue; } // (lane hs-coerced-handles) a coercion of a handle the test restates is its literal's (inputsOf); of another, no request, as before
     if (isNavigation(a, w.answers.slice(k + 1))) continue;
     // (lane h28-newfile, design/script-runtime-global.md rule 4) a console line the case wrote is one of its requests where the runner
-    // has mocks: spied, printed, asserted. LEAN_BREAK=output-asserted: it prints unasserted, as before
+    // has mocks: the method defined as a mock for the case, its calls asserted. LEAN_BREAK=output-asserted: it prints unasserted, as before
     if (isOutput(a) && !broken('output-asserted') && !!runnerRow(dialect)?.mockApi) { answers.push({ kind: 'output', member: a.path.slice('module:console.'.length), op: 'call', path: a.path, args: a.args ?? [], shown: { returns: { $undefined: true } } }); continue; }
     if (isOutput(a) || heldOutput(a)) continue;
     // (lane w9ec) a read below a handle the test restates (an input's, one the world made) is that handle's, before a load
@@ -2179,14 +2179,11 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
         targets.push({ expr: v, answers: as }); used.add('reset'); continue;
       }
       if (a0.kind === 'random') { before.push(`${D}.spyOn(Math, 'random')${as.map((a) => onceOf(a.shown)).join('')};`); targets.push({ expr: 'Math.random', answers: as }); used.add('restore'); continue; }
-      // (lane w9cs) a member of a host global: a call spied with lean's answers; a value set to what lean answered the
-      // first time and put back however the case ends (the member is defined on the object, so a host's own accessor
-      // or non-writable field takes the value too)
-      // (lane h28-newfile) a held free global's member: the global is a plain stand-in object for the case (once per
-      // global), put back however the case ends; the member on it a mock with lean's answers in call order
       // (lane h28-newfile) a console method the case wrote through: defined as a mock for the case (it answers nothing, as
       // lean's console does), the descriptor before it put back however the case ends, its calls asserted
       if (a0.kind === 'output') { if (plain) continue; const v = `console_${a0.member}Stub`, was = `console_${a0.member}Before`, key = JSON.stringify(a0.member); before.push(`const ${was} = Object.getOwnPropertyDescriptor(console, ${key});`, `const ${v} = ${D}.fn();`, `Object.defineProperty(console, ${key}, { value: ${v}, configurable: true, writable: true, enumerable: true });`); restore.push(`if (${was}) Object.defineProperty(console, ${key}, ${was}); else Reflect.deleteProperty(console, ${key});`); targets.push({ expr: v, answers: as }); used.add('reset'); continue; }
+      // (lane h28-newfile) a held free global's member: the global is a plain stand-in object for the case (once per
+      // global), put back however the case ends; the member on it a mock with lean's answers in call order
       if (a0.kind === 'member' && a0.held) {
         const G = JSON.stringify(a0.global), was = `${a0.global}_heldBefore`, holder = `${typed ? '(globalThis as any)' : 'globalThis'}[${G}]`, v = `${a0.global}_${a0.member}Stub`;
         const open = `const ${was} = Object.getOwnPropertyDescriptor(globalThis, ${G});`;
@@ -2194,6 +2191,9 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
         if (plain) { before.push(`const ${v} = { calls: [], answers: [${as.map((a) => thunkOf(a.shown)).join(', ')}] };`, `${holder}[${JSON.stringify(a0.member)}] = (...args${typed ? ': unknown[]' : ''}) => { ${v}.calls.push(args); const next = ${v}.answers.shift(); if (!next) throw new Error(${JSON.stringify(`${a0.global}.${a0.member}: called past the answers the test holds`)}); return next(); };`); targets.push({ plain: v, answers: as }); continue; }
         before.push(`const ${v} = ${D}.fn()${as.map((a) => onceOf(a.shown, a, typed)).join('')};`, `${holder}[${JSON.stringify(a0.member)}] = ${v};`); targets.push({ expr: v, answers: as }); used.add('reset'); continue;
       }
+      // (lane w9cs) a member of a host global: a call spied with lean's answers; a value set to what lean answered the
+      // first time and put back however the case ends (the member is defined on the object, so a host's own accessor
+      // or non-writable field takes the value too)
       if (a0.kind === 'member') {
         const v = `${a0.global}_${a0.member}Stub`, before_ = `${a0.global}_${a0.member}Before`, define = (value) => `Object.defineProperty(${a0.global}, ${JSON.stringify(a0.member)}, { value: ${value}, configurable: true, writable: true, enumerable: true });`;
         before.push(`const ${before_} = Object.getOwnPropertyDescriptor(${a0.global}, ${JSON.stringify(a0.member)});`);
