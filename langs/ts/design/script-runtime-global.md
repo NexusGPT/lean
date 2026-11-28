@@ -57,6 +57,19 @@ line. The record:
    spy was never called there. This was measured: re-observation dropped 6 of 7 cases. A defined member is the fake's
    own from then on (fake.mjs defineProperty trap). node:test and mocha keep the line unasserted.
 
+6. **A script's test lets the body settle before it asserts** (the code comments' rule 6; rule 5 is the typo guard under rule 1) (`script-body-settle`, exec/new-test.mjs, the script
+   case, `SCRIPT_SETTLE_TURNS`). A script's top level often starts its work without awaiting it (`main().catch(...)`).
+   The module's evaluation ends at `main`'s first await, and the rest of the body runs on later turns.
+   - lean's body run waits until the body settles, so a case holds every request the body made.
+   - The written test awaited only `import('./script')`, and its assertions ran while the body was still between its
+     awaits.
+   - Measured on tests/fixtures/script-runtime-global/settle.ts: the runner model's run read the global after the
+     test's own `finally` had put it back (`define module:console.warn; delete module:console.warn; get
+     global:Bun.which`). Re-observation dropped 19 of 20 cases.
+   - Now, after the import of a script that completes, the test drains the microtask queue for SCRIPT_SETTLE_TURNS
+     turns. Every request of a case is a stub that answers at once, so the rest of the body runs in microtasks. A
+     microtask drain needs no timer, so it holds under fake timers too.
+
 Soundness: no process-spawning call runs. The package's `$` is lean's handle and, in the test, the package's mock. The
 global's stand-in holds nothing the case did not ask.
 
@@ -75,6 +88,18 @@ global's stand-in holds nothing the case did not ask.
 held-global-members 7, output-asserted 3. The planted copy's written test asserts no console line, so it differs from
 the script's. A tenth check (typo.ts, an exported unit reading a misspelt global) is red under held-free-typo-guard
 alone. Its figures are in the commit that adds it.
+
+Rule 6, measured (`check.mjs --candidate tests/fixtures/script-runtime-global/settle.ts --unit shrink --n 30`):
+
+| | statements | re-observed / dropped | mutants killed |
+|---|---|---|---|
+| with the rule | 4 of 4 | 1 / 0 | 8 of 8 |
+| LEAN_BREAK=script-body-settle | 1 of 4 | 20 / 19 | 6 of 8 |
+
+On a wider stand-in in the case's own shape (my text: an environment-or-`rustc` target, a `.cwd` chain, a helper
+module reading the environment, two helpers, the catch writing `process.exitCode`), all rules on, the result went from
+no test to a test with 1 case, 5 of 6 statements and 10 of 11 mutants killed. The console line's removal is killed and
+confirmed.
 
 ## Limits
 

@@ -797,6 +797,7 @@ export function stubPrintable(v, depth = 0) {
 // nothing; a trace entry has no answer, an answer must be the nothing a console method returns.
 // LEAN_BREAK=new-test-output: a console call is a request no stub answers, as before
 const OUTPUT = /^module:console\.(?:log|info|warn|error|debug|trace)$/;
+const SCRIPT_SETTLE_TURNS = 1000; // (lane h28-newfile) the microtask turns a script's written test drains after its import
 const isOutput = (a) => !broken('new-test-output') && a.op === 'call' && OUTPUT.test(a.path) && (!a.shown || Object.hasOwn(a.shown.returns ?? {}, '$undefined'));
 // (lane hs-runner-manifest, design/hs-runner-manifest.md) a member of the output read as a value (`log = console.log`, a default
 // the unit calls later or never) is the runner's own console in the test, as its call is (isOutput): the read needs no stub, and a
@@ -2471,6 +2472,10 @@ export function testText({ unit, binding, publicMember = null, defaultExport, im
       pre.unshift(`    ${D}.resetModules();`); async = true;
       name = nameOf(threw ? `the script rejects${message ? `: ${short(message, 60)}` : ''}` : 'the script completes');
       body.push(threw ? `    await expect(${imp}).rejects.toThrow(${thrownMatcher(err).expect});` : `    await ${imp};`); stated.push(null);
+      // (lane h28-newfile, design/script-runtime-global.md rule 6) the body's own continuations (a `main()` the top level does not
+      // await) settle before the case asserts: every stub answers at once, so a microtask drain runs them, timers faked or not.
+      // LEAN_BREAK=script-body-settle: the import alone, as before
+      if (!threw && !broken('script-body-settle')) body.push(`    for (let turn = 0; turn < ${SCRIPT_SETTLE_TURNS}; turn++) await Promise.resolve();`);
     } else if (c.handed) { name = nameOf(c.handed.name); async = awaits || c.handed.async; body.push(...c.handed.body.map((l) => `    ${l}`)); stated.push(...(c.handed.asserts ?? [])); } // (lane w9am) handedBody; (lane w9as) under the case's stubs
     else {
       c.shared = { defs: [], ...(c.bound?.size ? { bound: c.bound } : {}), ...(located?.classOf && located.classOk ? { classOf: (ctor) => located.classOf(c, ctor) } : {}) }; // (lane w9cq) a handle the load stubs made prints as its binding; (lane m-tail-proof) a class by its import

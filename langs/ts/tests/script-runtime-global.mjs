@@ -9,13 +9,14 @@
 //   held-global-members    (exec/new-test.mjs surfaceOf) a member called of a held free global is stubbed on a stand-in object
 //   output-asserted        (exec/new-test.mjs worldOf) a console line the case wrote is asserted
 //   held-free-typo-guard   (exec/new-unit.mjs runtimeGlobal) a misspelt free name (typo.ts) is not held: its ReferenceError stays
+//   script-body-settle     (exec/new-test.mjs the script case) the body's continuations settle before the case asserts (settle.ts)
 //   node tests/script-runtime-global.mjs                 green
 //   node tests/script-runtime-global.mjs --break         every switch above (red)
 //   node tests/script-runtime-global.mjs --break=<name>  that switch alone (red)
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-const SWITCHES = ['held-free-at-run', 'function-constant-body', 'held-global-members', 'output-asserted', 'held-free-typo-guard'];
+const SWITCHES = ['held-free-at-run', 'function-constant-body', 'held-global-members', 'output-asserted', 'held-free-typo-guard', 'script-body-settle'];
 const arg = process.argv.find((a) => a === '--break' || a.startsWith('--break='));
 const BREAK = !arg ? [] : arg === '--break' ? SWITCHES : arg.slice('--break='.length).split(',');
 const env = {...process.env, ...(BREAK.length ? {LEAN_BREAK: [process.env.LEAN_BREAK, ...BREAK].filter(Boolean).join(',')} : {})};
@@ -51,6 +52,11 @@ ok(!!planted.t && !ptext.includes('console_warnStub') && ptext.replace(/\s+/g, '
 // held-free-typo-guard: a free name the compiler reports as plain "Cannot find name" (no runtime's global) is not held
 const typo = run(path.join(fx, 'typo.ts'), 'probe');
 ok(!!typo.draws && typo.draws.drawn > 0 && typo.draws.faults === typo.draws.drawn, `a misspelt global is not held: every draw keeps its ReferenceError (${JSON.stringify(typo.draws ? {drawn: typo.draws.drawn, faults: typo.draws.faults, first: typo.draws.firstThrow?.message} : typo.f.verdict)})`);
+// script-body-settle: a body whose top level does not await its work (settle.ts: five awaited requests, the unit reached
+// twice) keeps its cases: the test drains the body's continuations before it asserts
+const settle = run(path.join(fx, 'settle.ts'), 'shrink'), sre = settle.t?.reobserved ?? {};
+ok(!!settle.t && settle.t.check?.passed === settle.t.cases && (sre.tried ?? 0) > 0 && sre.dropped * 2 < sre.tried && (settle.t.statements?.reached ?? 0) === (settle.t.statements?.listed ?? -1), `a script whose body runs past its import keeps its cases and completes the unit (${JSON.stringify({cases: settle.t?.cases ?? null, check: settle.t?.check ?? null, reobserved: {tried: sre.tried, dropped: sre.dropped}, statements: settle.t?.statements ? {reached: settle.t.statements.reached, listed: settle.t.statements.listed} : null, stop: settle.stop?.reason?.slice(0, 200) ?? null})})`);
+ok(/for \(let turn = 0; turn < \d+; turn\+\+\) await Promise\.resolve\(\);/.test(settle.t?.text ?? ''), 'the script case drains the body before it asserts');
 for (const m of failed) console.log(`FAIL ${m}`);
 console.log(`script-runtime-global: ${checks} checks, ${failed.length} failed${BREAK.length ? ` (--break ${BREAK.join(',')}: expected to fail)` : ''}`);
 process.exit(failed.length ? 1 : 0);
