@@ -296,6 +296,18 @@ export function absentMeetChanges(side, pairs) {
   for (const { o, k } of side.env.siteState.held ?? []) {
     if (!isPlainValue(o) || Object.hasOwn(o, k)) continue;
     const [at] = inputPathsOf(side.inputs, [o]);
+    if (!at && !broken('copy-source')) { // (design/copy-source.md) a copy no input holds: the member of the value it spread, a handle's member at its path, an input object's at its place
+      let s = side.env.siteState.copies?.get(o), n = 0; while (s && n++ < 3 && !s.__isFake && side.env.siteState.copies?.has(s) && !Object.hasOwn(s, k)) s = side.env.siteState.copies.get(s);
+      const sat = s && !s.__isFake && isPlainValue(s) && !Object.hasOwn(s, k) ? inputPathsOf(side.inputs, [s])[0] : null;
+      // a spread copies own keys only: the place of the source the world answered (a handle's path, or the path whose
+      // answer it is) takes a plain record holding the member, with the primitives the source held
+      const wp = !s ? null : s.__isFake === true ? String(s.__fakePath) : isPlainValue(s) && !sat ? (() => { for (const [p, v] of side.env.cache) if (v === s && typeof p === 'string' && !(p.startsWith('module:') && !p.includes('('))) return p; return null; })() : null;
+      const held = {}; if (s && !s.__isFake && isPlainValue(s)) for (const kk of Object.keys(s).slice(0, 16)) { const v = s[kk]; if (v === null || ['string', 'number', 'boolean'].includes(typeof v)) held[kk] = v; }
+      if (wp) for (const b of bs.slice(0, MEET_ABSENT)) if (b === null || ['string', 'number', 'boolean'].includes(typeof b)) out.push({ at: ['world', wp], op: 'world-kind', value: `lit:${JSON.stringify({ ...held, [k]: b })}`, tier: MEET_TIER, meet: true, copy: true });
+      if (wp) continue;
+      if (sat) for (const b of bs.slice(0, MEET_ABSENT)) out.push({ at: [...sat, k], op: 'set', value: b, tier: MEET_TIER, meet: true, copy: true });
+      continue;
+    }
     if (at) for (const b of bs.slice(0, MEET_ABSENT)) out.push({ at: [...at, k], op: 'set', value: b, tier: MEET_TIER, meet: true, ...(joins.some((x) => Object.is(x, b)) ? { join: true } : {}) }); // join (design/past-reach.md "An absent key"): the value a later lookup looked up
   }
   return out.slice(0, 2 * MEET_ABSENT);
@@ -1614,6 +1626,10 @@ export function sandbox(env, root) {
   env.siteState.mw = (file, k, v, names, member) => { const S = env.siteState; if (S.meets && !quietMeets() && !broken('new-read-keep')) (S.metSites ??= new Set()).add(`${file}:listed:${k}`);
     if (S.meets && !quietMeets() && (v === undefined || v === null) && typeof member === 'string') { const o = S.listOf?.get(`${file}:${k}`); if (o && typeof o === 'object' && !o.__isFake && isPlainValue(o) && !Array.isArray(o)) { const la = (S.listedAbsent ??= []); if (la.length < 8 && !la.some((x) => x.o === o && x.k === member)) la.push({ o, k: member }); } } // an absent member of a plain record: its place takes a list (listedMeetChanges)
  if (S.meets && !quietMeets() && v && typeof v === 'object' && !v.__isFake) { if (Array.isArray(v)) { if (!v.length) { const es = (S.empties ??= []); if (es.length < 8 && !es.includes(v)) es.push(v); } else { const hs = (S.held ??= []); for (const e of v.slice(0, 4)) for (const key of names) if (hs.length < 16 && e && typeof e === 'object' && !e.__isFake && !hs.some((h) => h.o === e && h.k === key)) hs.push({ o: e, k: key, member: true }); } } else if (isPlainValue(v)) { const ls = (S.listed ??= []); if (ls.length < 8 && !ls.includes(v)) ls.push(v); } } return v; }; // (the lead, design/list-receivers.md) the receiver of a list method with a callback (search.mjs meetTable 'listed'): an empty list is a loop's empty list, a list's elements hold the names the callback unpacks, a plain record is kept by identity (listedMeetChanges)
+  // (design/copy-source.md) an object literal that spreads a value: the value spread (cs), then the copy made (cp),
+  // held copy -> source by identity (siteState.copies), the run's own record. LEAN_BREAK=copy-source: no such site
+  env.siteState.cs = (file, k, v) => { (env.siteState.spreads ??= new Map()).set(`${file}:${k}`, v); return v; };
+  env.siteState.cp = (file, k, o) => { const s = env.siteState.spreads?.get(`${file}:${k}`); env.siteState.spreads?.delete(`${file}:${k}`); if (o && typeof o === 'object' && s && (typeof s === 'object' || typeof s === 'function') && s !== o) (env.siteState.copies ??= new WeakMap()).set(o, s); return o; };
   env.siteState.mk = (file, k, v, key) => { const hs = env.siteState.meets && !quietMeets() && (env.siteState.held ??= []); if (hs && hs.length < 16 && v && typeof v === 'object' && !v.__isFake && !hs.some((h) => h.o === v && h.k === key)) hs.push({ o: v, k: key }); return v; }; // (lane hs-meet-callees) the receiver of an argument `o.k` (search.mjs meetTable 'held')
   // (lane hs-meet-kinds, design/hs-meet-kinds.md) an order compare (search.mjs meetTable 'bound'): its operands with their
   // signs in L - R (`ro`), then its left (`rl`) and its right (`rr`), each value back unchanged; the boundary's pairs
@@ -4376,7 +4392,7 @@ async function runPairOnce(opts) {
   // (design/kind-placed.md) whether a try's last change set a kind the program tested (a world-kind set: a record, a
   // list) and its run compared, through the object so made, a member a handle answers (a meetPairOf pair at a path
   // under the changed path) that its base's run had no pair at: the next meet is in this run alone. LEAN_BREAK=kind-placed: never
-  const placedOf = (recipe) => { if (!recipe.changes.length || broken('kind-placed')) return false; const c = recipe.changes.at(-1); if (c?.op !== 'world-kind' || !Array.isArray(c.at) || c.at[0] !== 'world' || c.at.length !== 2 || typeof c.at[1] !== 'string') return false; const under = (p) => typeof p === 'string' && p.startsWith(`${c.at[1]}.`); const now = (meetsBy.get(meetKey(recipe))?.pairs ?? []).filter((m) => under(m.at)); if (!now.length) return false; const prev = new Set((meetsBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) }))?.pairs ?? []).map((m) => m.at)); return now.some((m) => !prev.has(m.at)); };
+  const placedOf = (recipe) => { if (!recipe.changes.length || broken('kind-placed')) return false; const c = recipe.changes.at(-1); if (c?.op !== 'world-kind' || !Array.isArray(c.at) || c.at[0] !== 'world' || c.at.length !== 2 || typeof c.at[1] !== 'string') return false; const under = (p) => typeof p === 'string' && p.startsWith(`${c.at[1]}.`); const now = (meetsBy.get(meetKey(recipe))?.pairs ?? []).filter((m) => under(m.at)); const prevBy = meetsBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); const prev = new Set((prevBy?.pairs ?? []).map((m) => m.at)); if (now.some((m) => !prev.has(m.at))) return true; if (broken('copy-source')) return false; const copied = (x) => (x?.absent ?? []).filter((m) => m.copy && m.at?.[0] === 'world' && (m.at[1] === c.at[1] || under(m.at[1]))).map((m) => `${m.at[1]}|${m.value}`); const was = new Set(copied(prevBy)); return copied(meetsBy.get(meetKey(recipe))).some((p) => !was.has(p)); }; // (design/copy-source.md) or a copy's member of the object it made
   const deeperOf = (recipe) => { if (!recipe.changes.length || broken('hs-meet-callees')) return false; const now = blockBy.get(meetKey(recipe)), prev = blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && now.ran > prev.ran; };
   // (lane hs-proposal-reach) the places the run's read sites took (siteState.pr), by the site's text: changesOf `reads`
   const readsBy = new Map();

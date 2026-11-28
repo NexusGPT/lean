@@ -1046,6 +1046,7 @@ async function adviceLabels(add) {
     ['diff-steps', scriptRow('runtime', 'diff-steps', 'a try whose two sides differ through another hunk is still a step of the climb', [path.join(here, 'diff-steps.mjs')], lastLine)],
     ['past-reach', scriptRow('runtime', 'past-reach', 'the search goes on past reach, aimed at what reads what the changed statement wrote', [path.join(here, 'past-reach.mjs')], lastLine)],
     ['past-empty', scriptRow('runtime', 'past-empty', 'past reach, a list a later read loops over may be empty', [path.join(here, 'past-empty.mjs')], lastLine)],
+    ['copy-source', scriptRow('runtime', 'copy-source', 'a member absent on a spread copy is a member of what was spread', [path.join(here, 'copy-source.mjs')], lastLine)],
     ['kind-placed', scriptRow('runtime', 'kind-placed', 'a kind set whose run compares a member of the object it made is a step', [path.join(here, 'kind-placed.mjs')], lastLine)],
     ['new-difference-cause', scriptRow('runtime', 'new-difference-cause', 'a new difference on an input that ran an open hunk names its causes', [path.join(here, 'new-difference-cause.mjs')], lastLine)],
     ['tparam-answers-held', scriptRow('runtime', 'tparam-answers-held', 'a call place names the answer of a generic method of a value the unit holds', [path.join(here, 'tparam-answers-held.mjs')], lastLine)],
