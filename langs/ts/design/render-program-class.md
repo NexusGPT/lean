@@ -7,9 +7,9 @@ tests/render-program-class.mjs on tests/fixtures/render-program-class.
 ## What was read
 
 A hard-set pair (run h108f76, 28 Nov; a stream pipe of a runtime's own web streams, untyped JavaScript) read ASK:
-"what lane B compares holds WritableStreamDefaultWriter, which lean cannot read without changing it: no same is
+"what lane B compares holds <the writer's class>, which lean cannot read without changing it: no same is
 claimed" (exec/run.mjs, the render-total rule). The writer is a class of the code under check: its prototype holds a
-`Symbol.toStringTag` data property, its state is symbol-keyed own fields (`this[kState] = {...}`), it declares no
+`Symbol.toStringTag` data property, its state is symbol-keyed own fields (`this[<a symbol>] = {...}`), it declares no
 private name. exec/fake.mjs gave every object whose tag is not `[object Object]`, and that is no box, no view, no weak
 collection and no label-only record, the mark `{ $unreadable: <tag> }`, so the kind of a built-in with internal slots
 (no reading) and the kind of an ordinary object a class of the program made (its tag a label only) were one.
