@@ -52,7 +52,7 @@ export function argsFor(signature, drawn) {
 }
 
 // (lane hs-typed-world) the project files whose package imports are typed, and the shape nodes they may take
-const REACHED_FILES = 200, REACHED_BUDGET = 8000, REACHED_DEPTH = 3, SITES = 24;
+const REACHED_FILES = 200, REACHED_BUDGET = 8000, REACHED_DEPTH = 3, SITES = 24, SITES_BUDGET = 4000; // SITES_BUDGET (the lead, design/tparam-answers-held.md): the shape nodes the sites' walk may read of its own
 export function specOf(file, unitName, opts = {}) {
   const { sf, checker, program } = opts.loaded ?? loadProgram(file, { project: opts.project ?? true });
   const fns = topLevelFunctions(sf);
@@ -582,7 +582,9 @@ export function specOf(file, unitName, opts = {}) {
     // (the lead, design/tparam-answers-held.md) the holder of a call on a value the unit holds (a member of its receiver, a
     // parameter: `this.client.request<Resp>('update', q)`): the spec of the type of the expression the method is called on.
     // LEAN_BREAK=tparam-answers-held: an imported binding's calls only, as before
-    const heldHolder = (X) => { let t = null; try { t = checker.getTypeAtLocation(X); } catch { t = null; } if (!t || (t.flags & (TF.Any | TF.Unknown))) return null; let s = null; try { s = spec(t, 1); } catch { s = null; } return holderOf(s); };
+    const heldHolder = (X) => { let t = null; try { t = checker.getTypeAtLocation(X); } catch { t = null; } if (!t || (t.flags & (TF.Any | TF.Unknown))) return null;
+      if (!broken('sites-own-budget')) { let key = null; try { key = checker.typeToString(t); } catch { key = null; } const known = key === null ? null : seen.get(key) ?? defs[key]; if (known) return holderOf(known); } // (the lead) the spec lean read for the type already: no node of the budget
+      let s = null; try { s = spec(t, 1); } catch { s = null; } return holderOf(s); };
     const w = (n) => {
       if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && (ts.isIdentifier(n.expression.expression) || !broken('tparam-answers-held'))) {
         const X = n.expression.expression;
@@ -594,7 +596,7 @@ export function specOf(file, unitName, opts = {}) {
       }
       ts.forEachChild(n, w);
     };
-    w(sf);
+    { const saved = budget; if (!broken('sites-own-budget')) budget = Math.max(budget, SITES_BUDGET); w(sf); budget = Math.min(saved, budget); } // (the lead, design/tparam-answers-held.md) the sites' return types in a budget of their own: a unit whose own shapes spent the budget still reads them
   }
   const returns = spec(rt);
   // an answer the unit casts: where a callee's declared answer names no shape (any, unknown), the unit's own cast is the
