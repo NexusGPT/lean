@@ -22,6 +22,15 @@ A try that completes a fresh target has a ninth part: the first 700 characters o
 
 No verdict reads it. Without the setting the summary has no such key and the search is the same.
 
+## A later window (helper h29-clock, 28 Nov)
+
+A search that runs out its time past try 300 kept nothing of its end: on a missed hard-set case of 566 tries the first
+300 were the same tries with and without two rules, and what the other 266 did could not be read. Under the same
+setting the summary now also holds `traceTail`: the last 300 tries past the first 300 (one entry a try, the same
+form; absent when the search made 300 tries or fewer). The row's reach words carry it beside `trace`. Measured on
+the pair tests/fixtures/copy-source/spread_member with `LEAN_BREAK=copy-source --n 80`: tried 1040, `trace` 300
+entries (tries 1 to 300), `traceTail` 300 entries (tries 741 to 1040), verdict PASS-bounded as without the setting.
+
 ## Test
 
 tests/search-trace.mjs: the pair url_callee2 run with and without the setting, each in a process of its own.
