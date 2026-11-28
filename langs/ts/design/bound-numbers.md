@@ -27,6 +27,17 @@ and taken back: two steps, and the search against a surviving mutant goes one st
   argument, written inside its literal: it passes the fence. A field of the receiver and a place of a package stay
   fenced.
 
+## Not on the pair path
+
+The compare probe is shared with the path that compares two versions. There the rule changed four suite checks
+(28 Nov, whole suite on the first tree that held it): pairs `observed_none`, `observed_opaque` and `fake_fetch` read
+WITNESS where PASS-bounded was pinned, and tests/w9cz-inputs-from-observation.mjs lost its witness on the observed
+call (the test's own values) to a witness on lean's handle that the search finds earlier. All four pass at the
+commit before the rule, and `observed_none` passes on the head with the switch off. A witness on a handle where
+an observed call exists is a weaker thing to show a reader, and the rule has no measured gain on that path. So
+the probe adds the meet only on a run that keeps the writer's record (`env.answers`). Open: the order in which a
+pair tries its observed inputs and its handle changes; with the observed ones first the rule could act there too.
+
 Syntax and identity only: no repository, package, unit or member name is read.
 
 ## Measured on the stand-in
