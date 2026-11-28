@@ -1289,15 +1289,27 @@ export function replyChanges(env) {
 // next), the records on the way made when absent. READ_TEXTS at most per body; a text that parses to no record starts
 // from an empty one
 const READ_TEXTS = 4;
+// (design/reply-member-texts.md) a key segment TEXT_SEG: the member before it holds a JSON text, whose parse the keys after
+// it walk (run.mjs memberText); a read noted `text` (the member was handed to a parser and held no text) takes the
+// parser's text. LEAN_BREAK=reply-member-texts: neither
+export const TEXT_SEG = '\u0000text';
+const recordOf = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? x : {});
+const parsedOf = (t) => { try { return recordOf(JSON.parse(t)); } catch { return {}; } };
+// the record `node` (a copy) with `k` set to `v` below `keys`, or null when it holds `k` already
+function setIn(node, keys, k, v, text) {
+  if (!keys.length) { if (text ? typeof node[k] === 'string' : Object.hasOwn(node, k)) return null; node[k] = v; return node; }
+  const [h, ...rest] = keys;
+  if (rest[0] === TEXT_SEG) { if (broken('reply-member-texts')) return null; const inner = setIn(typeof node[h] === 'string' ? parsedOf(node[h]) : {}, rest.slice(1), k, v, text); if (!inner) return null; node[h] = JSON.stringify(inner); return node; }
+  node[h] = recordOf(node[h]);
+  return setIn(node[h], rest, k, v, text) ? node : null;
+}
 export function readTexts(p, now, reads) {
-  let base = {}; try { const v = JSON.parse(now); if (v && typeof v === 'object' && !Array.isArray(v)) base = v; } catch { /* no JSON text: an empty record */ }
-  const out = [];
-  for (const { keys, k } of reads) for (const value of [true, {}]) {
+  const base = parsedOf(now), out = [];
+  for (const { keys, k, text } of reads) for (const value of text ? (broken('reply-member-texts') ? [] : [PARSERS.json.text]) : [true, {}]) {
     if (out.length >= READ_TEXTS) return out;
-    const r = JSON.parse(JSON.stringify(base)); let o = r;
-    for (const key of keys) { if (!o[key] || typeof o[key] !== 'object' || Array.isArray(o[key])) o[key] = {}; o = o[key]; }
-    if (Object.hasOwn(o, k)) continue;
-    o[k] = value; const t = JSON.stringify(r);
+    const r = setIn(JSON.parse(JSON.stringify(base)), keys, k, value, !!text);
+    if (!r) continue;
+    const t = JSON.stringify(r);
     if (t !== now && !out.includes(t)) out.push(t);
   }
   return out;

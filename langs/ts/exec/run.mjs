@@ -82,7 +82,7 @@ import { factMarks, factHook, notCallableIn } from './callee-trace.mjs'; // the 
 import { noteSource, testStandIns } from './called.mjs';
 import { readMarks } from './hunk-proposals.mjs';
 import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) class meets
-import { MEASURE_SEARCH, KIND_SETS, searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, parseMeetInput, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, usedListAt, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
+import { MEASURE_SEARCH, KIND_SETS, searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, parseMeetInput, TEXT_SEG, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, usedListAt, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
 import { keepDifference, siteKey, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow, cpuMs as threadCpuMilliseconds } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { TARGET_LIMIT, noteTargetObservation, moduleGuard, throwClass, collectCallNames } from './target-facts.mjs';
@@ -1740,12 +1740,20 @@ export function sandbox(env, root) {
   const watchReply = (v, at, keys) => {
     if (!v || typeof v !== 'object' || Array.isArray(v) || !isPlainValue(v) || keys.length > 6) return v;
     if (watchedReply.has(v)) return watchedReply.get(v);
-    const w = new Proxy(v, { get(t, k, r) { const x = Reflect.get(t, k, r); if (x === undefined && !unread(k) && !(k in t) && !env.loading) { const S = env.siteState, list = ((env.replyReads ??= new Map()).get(at) ?? []); if (S?.meets && !S.meetOnly && list.length < 8 && !list.some((n) => n.k === k && JSON.stringify(n.keys) === JSON.stringify(keys))) { list.push({ keys, k }); env.replyReads.set(at, list); } } return x && typeof x === 'object' ? watchReply(x, at, [...keys, k]) : x; } });
+    const w = new Proxy(v, { get(t, k, r) { const x = Reflect.get(t, k, r); if (x === undefined && !unread(k) && !(k in t) && !env.loading) noteRead(at, keys, k, false); const y = x && typeof x === 'object' ? watchReply(x, at, [...keys, k]) : x; if (!unread(k) && !broken('reply-member-texts')) lastRead = { at, keys, k, v: y }; return y; } });
     watchedReply.set(v, w); return w;
   };
-  env.parsedReply = (at, v) => { const S = env.siteState; return broken('reply-parse-reads') || !S?.meets || S.meetOnly ? v : watchReply(v, at, []); };
+  env.parsedReply = (at, v, keys = []) => { const S = env.siteState; return broken('reply-parse-reads') || !S?.meets || S.meetOnly ? v : watchReply(v, at, keys); };
+  // a read noted once per body, keys and member, 16 per body at most; `text`: the member was handed to a parser
+  const noteRead = (at, keys, k, text) => { const S = env.siteState, list = ((env.replyReads ??= new Map()).get(at) ?? []); if (S?.meets && !S.meetOnly && list.length < 16 && !list.some((n) => n.k === k && !!n.text === text && JSON.stringify(n.keys) === JSON.stringify(keys))) { list.push(text ? { keys, k, text } : { keys, k }); env.replyReads.set(at, list); } };
+  // (design/reply-member-texts.md) a member of a watched parse handed to JSON.parse as the value just read from it (the
+  // last read of a watched view, by identity) is a text: noted as a text read (search.mjs readTexts gives it the parser's
+  // text), and the parse of a text it holds is watched below it (keys, the member, TEXT_SEG).
+  // LEAN_BREAK=reply-member-texts: no member is a text, as before
+  let lastRead = null;
+  const memberText = (s) => { const L = lastRead; lastRead = null; if (!L || !Object.is(L.v, s) || broken('reply-member-texts') || broken('reply-parse-reads') || env.loading) return null; if (typeof s !== 'string') noteRead(L.at, L.keys, L.k, true); return typeof s === 'string' ? L : null; };
   const P = !parsing ? { JSON, Number, RegExp, parseInt, parseFloat } : {
-    JSON: new Proxy(JSON, { get(t, p) { return p === 'parse' ? (s, ...r) => { parseSeen(s, 'json'); const v = JSON.parse(s, ...r); const at = replyOfText(s); return at ? env.parsedReply(at, v) : v; } : Reflect.get(t, p); } }), // (design/reply-parse-reads.md) the parse of a reply body is watched
+    JSON: new Proxy(JSON, { get(t, p) { return p === 'parse' ? (s, ...r) => { parseSeen(s, 'json'); const m = memberText(s); const v = JSON.parse(s, ...r); const at = replyOfText(s); return at ? env.parsedReply(at, v) : m ? env.parsedReply(m.at, v, [...m.keys, m.k, TEXT_SEG]) : v; } : Reflect.get(t, p); } }), // (design/reply-parse-reads.md) the parse of a reply body is watched; (design/reply-member-texts.md) so is the parse of a member text
     Number: new Proxy(Number, { apply(t, self, args) { if (args.length) parseSeen(args[0], 'number'); return Reflect.apply(t, self, args); }, get(t, p) { return p === 'parseInt' ? pInt : p === 'parseFloat' ? pFloat : Reflect.get(t, p); } }),
     RegExp: new Proxy(RegExp, { construct(t, args, nt) { if (args.length) parseSeen(args[0], 'regexp'); return Reflect.construct(t, args, nt); }, apply(t, self, args) { if (args.length) parseSeen(args[0], 'regexp'); return Reflect.apply(t, self, args); } }),
     parseInt: pInt, parseFloat: pFloat,
