@@ -3359,7 +3359,7 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed, veri
   const run = async (recipe) => {
     const a = await searchOwn.run(recipe);
     if (!a?.case || callAsks(a.case)) return { status: 'skip', ...endOf(null, a?.case ? 'skip: the call is left pending' : 'skip: no case') }; // a call left pending is no case of the search
-    if (![...a.hits].some((h) => T.has(h) && !got.has(h))) return { status: 'equal', hits: a.hits, further: !!searchOwn.further?.(recipe), ...endOf(a.case) }; // nothing new: a step of the climb, no case (lane hs-writer-reach: an unblock move that took it further is climbed)
+    if (![...a.hits].some((h) => T.has(h) && !got.has(h))) return { status: 'equal', hits: a.hits, further: !!searchOwn.further?.(recipe), ...(searchOwn.newRead?.(recipe) ? { newRead: true } : {}), ...endOf(a.case) }; // nothing new: a step of the climb, no case (lane hs-writer-reach: an unblock move that took it further is climbed)
     const b = await searchOwn.run(recipe); replays++;
     if (!b?.case || caseKey(a.case) !== caseKey(b.case)) { unsettled++; return { status: 'skip', ...endOf(null, 'skip: not the same case twice') }; } // not the same case twice: never kept
     const fresh = (a.case.reached ?? []).filter((t) => missed.includes(t) && !done.has(t));
