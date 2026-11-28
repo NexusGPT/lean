@@ -2334,17 +2334,21 @@ const listedPaths = (answers) => { if (broken('hs-newcode-tests-empty-list')) re
 const emptyListChanges = (paths) => paths.map((p) => ({ at: ['world', p], op: 'world-kind', value: 'list', tier: MEET_TIER, emptyList: true }));
 const ownFieldsOf = (picked) => { try { const r = picked?.receiver; return typeof r?.__own === 'function' ? r.__own() : null; } catch { return null; } }; // (the lead, design/collection-holds.md)
 const searchMeets = () => {
-  const by = new Map(), blocks = new Map(), lists = new Map(), key = (recipe) => JSON.stringify(recipeText(recipe));
+  const by = new Map(), blocks = new Map(), lists = new Map(), sites = new Map(), key = (recipe) => JSON.stringify(recipeText(recipe)); // sites (design/new-unit-read-steps.md): the compared sites each recipe's run read
   return {
     arm(env) { env.siteState.meets = []; env.siteState.meetHeld = null; env.siteState.meetCall = {}; env.siteState.meetHolds = 0; env.siteState.answered0 = env.answered.length; }, // meetCall: this call's stamp (run.mjs siteOf)
     keep(recipe, env, threw = false, answers = null, own = null) { // own: the receiver's own fields (a constructed receiver keeps them real), for holdsChanges // answers: the run's writer record (env.answers, taken off the environment before the keep)
       const pairs = env.siteState.meets ?? []; env.siteState.meets = null; const world = [...worldMeetChanges(worldLeavesOf(env), pairs, env.untyped ?? new Set(), env.shapes?.parsed ?? null), ...holdsChanges(env, pairs, own)]; /* (the lead, design/collection-holds.md) a collection of the world or of the receiver takes the looked-up object */ if ((pairs.length || world.length) && !this.blockOnly) by.set(key(recipe), { pairs, world }); // blockOnly: a start's own run (its unblock moves) keeps no meets: a start's meets are the draw's (startMeets), as before
+      if (!broken('new-unit-read-steps')) sites.set(key(recipe), new Set(env.siteState.metSites ?? []));
       if (!broken('hs-writer-reach')) blocks.set(key(recipe), { threw: !!threw, answered: env.answered.slice(env.siteState.answered0 ?? 0).map(({ path, kind, alts }) => ({ path, kind, ...(alts ? { alts } : {}) })) });
       { const ls = listedPaths(answers).filter((p) => !(recipe.changes ?? []).some((c) => c.op === 'world-kind' && c.value === 'list' && c.at[1] === p)); if (ls.length) lists.set(key(recipe), ls); }
     },
     of(recipe) { return by.get(key(recipe)) ?? null; },
     start(from, mt) { const k = key({ from, changes: [] }); if (mt && !by.has(k)) by.set(k, mt); },
     known(recipe) { return blocks.has(key(recipe)); },
+    // (design/new-unit-read-steps.md) a recipe one change further compared at a site the recipe it extends never compared at
+    // (the pair path's newRead, run.mjs newReadOf). LEAN_BREAK=new-unit-read-steps: never
+    newRead(recipe) { if (!recipe.changes.length || broken('new-unit-read-steps')) return false; const now = sites.get(key(recipe)), prev = sites.get(key({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && [...now].some((x) => !prev.has(x)); },
     further(recipe) { if (!recipe.changes.length) return false; const now = blocks.get(key(recipe)), prev = blocks.get(key({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && prev.threw && (!now.threw || now.answered.length > prev.answered.length); },
     changes(recipe, inputs, spec, literals) { const mt = this.of(recipe), bl = blocks.get(key(recipe)); return [...(bl && !broken('hs-writer-reach-unblock') ? unblockChanges(bl.answered, bl.threw) : []), ...emptyListChanges(lists.get(key(recipe)) ?? []), ...(mt?.world ?? []), ...changesOf(inputs, spec.params, spec.defs, literals, { lists: true, meets: mt?.pairs ?? null, paths: spec.paths ?? null })]; },
   };
@@ -2383,6 +2387,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       return { targets: [...missed, ...b.targets.map((t) => `C:${t}`)], literals: { ...b.literals, loops: b.loops } };
     },
     further: (recipe) => meets.further(recipe),
+    newRead: (recipe) => meets.newRead(recipe), // (design/new-unit-read-steps.md)
     startMeets: (from, mt) => meets.start(from, mt), // (m-hard-ask, design/new-unit-starts.md) a drawn case's own meets, its search's first changes
     async changes(recipe, literals, { blocks = false } = {}) {
       if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) { meets.blockOnly = true; try { await this.run(recipe); } finally { meets.blockOnly = false; } } // (lane hs-writer-reach) a start's own run: what it consumed of the world and whether it threw (its unblock moves), no meets
@@ -2450,6 +2455,7 @@ function memberSearch({ candidate, spec, decl, declared, reading, project, optio
       return { targets: [...missed, ...b.targets.map((t) => `C:${t}`)], literals: { ...b.literals, loops: b.loops } };
     },
     further: (recipe) => meets.further(recipe),
+    newRead: (recipe) => meets.newRead(recipe), // (design/new-unit-read-steps.md)
     async changes(recipe, literals, { blocks = false } = {}) {
       if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) { meets.blockOnly = true; try { await this.run(recipe); } finally { meets.blockOnly = false; } } // (lane hs-writer-reach) a start's own run (its unblock moves), no meets
       const i = drawOf(recipe.from), env = Environment.writer(seed, i); env.shapes = spec;

@@ -1053,6 +1053,7 @@ async function adviceLabels(add) {
     ['held-refs', scriptRow('runtime', 'held-refs', 'two places the search made one object are one object in the written test', [path.join(here, 'held-refs.mjs')], lastLine)],
     ['answer-holds', scriptRow('runtime', 'answer-holds', 'a looked-up plain object the world answered is named by its place', [path.join(here, 'answer-holds.mjs')], lastLine)],
     ['bound-numbers', scriptRow('runtime', 'bound-numbers', 'an order compare of a handle with a number is separated', [path.join(here, 'bound-numbers.mjs')], lastLine)],
+    ['new-unit-read-steps', scriptRow('runtime', 'new-unit-read-steps', 'a new unit\'s search keeps a step that first reads a compared site', [path.join(here, 'new-unit-read-steps.mjs')], lastLine)],
     ['reobserved-reach', scriptRow('runtime', 'reobserved-reach', 'the statements only a dropped case completed are searched again', [path.join(here, 'reobserved-reach.mjs')], lastLine)],
     ['handed-instances', scriptRow('runtime', 'handed-instances', 'a callback handed an object of the unit own making is still a spy', [path.join(here, 'handed-instances.mjs')], lastLine)],
     ['parser-input-texts', scriptRow('runtime', 'parser-input-texts', 'a plain string a built-in parser throws on is met by its value', [path.join(here, 'parser-input-texts.mjs')], lastLine)],
