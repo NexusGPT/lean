@@ -487,6 +487,15 @@ function memberNames(sf) {
 // outside every function), or null: the module evaluates up to there before it waits on anything
 const BODY_TURNS = 8;
 const FREE_PASSES = 12; // (lane w9cs) the free names one load may be answered, one per pass
+// (lane h28-newfile, design/held-free-at-run.md) the free names a call of the unit met (its ReferenceError, a name
+// freeNameAnswered accepts), held from the load on in every later load of this unit's child (heldFreeOf).
+// LEAN_BREAK=held-free-at-run: none held, a call's ReferenceError stays its outcome, as before
+const runFreeHeld = new Set();
+function heldFreeOf(thrown) {
+  if (broken('held-free-at-run')) return null;
+  let m; try { m = thrown && thrown.name === 'ReferenceError' && /^([A-Za-z_$][\w$]*) is not defined$/.exec(String(thrown.message)); } catch { m = null; }
+  return m && !runFreeHeld.has(m[1]) && runFreeHeld.size < FREE_PASSES && freeNameAnswered(m[1]) ? m[1] : null;
+}
 // (lane p-reach-load, design/meta-env-runner.md) `import.meta.env` is a bundler's: vite writes it into the build. Under
 // vitest it is the runner's own object at test time: the variables of `process.env` (vitest loads the .env files of the
 // test mode into it) with the five keys vite states, MODE 'test', DEV true, PROD false, SSR true outside a browser
@@ -1322,6 +1331,7 @@ async function loadCandidateMarked(file, env, options, ms, sources = new Map(), 
   env.loadAnswers = broken('w9do-load-answers') ? null : [];
   env.loadCoercions = []; // (lane m-tail-proof, design/load-coercions.md) the handles this load coerced, with lean's primitive
   const retry = (name) => { g[name] = hostGlobal(name); cache.clear(); edges.length = 0; env.trace.length = traceMark; env.pending.length = pendingMark; if (env.loadAnswers) env.loadAnswers.length = 0; };
+  for (const name of runFreeHeld) if (!Object.prototype.hasOwnProperty.call(g, name)) g[name] = hostGlobal(name); // (lane h28-newfile) a name a call met, held before the module evaluates
   const originalFiles = new Set(), metUnmocked = new Set(); let inOriginal = false; // (lane m-mock-factory)
   async function originalOf(specifier) {
     const referencing = moduleFor(file);
@@ -1539,7 +1549,7 @@ function realHeldRecord() {
   return { kind: 'new:real-held', modules: all.slice(0, REAL_HELD_MAX), ...(all.length > REAL_HELD_MAX ? { more: all.length - REAL_HELD_MAX } : {}), claim: 'the packages this second attempt with the real graph still answered with lean\'s handle, each with why; no claim about the unit' };
 }
 export async function runNew(opts) {
-  lastEnvironment = null; resetNoted(); realHeldSeen.clear();
+  lastEnvironment = null; resetNoted(); realHeldSeen.clear(); runFreeHeld.clear();
   oldSide = oldSideOf(opts.oldTree); bothSeen.clear(); // (lane m-hard-survivors-both-unresolved)
   setUnitShare(opts.shareSeconds ?? null); walkStoreDir = walkStoreOn() && typeof opts.walkStore === 'string' ? opts.walkStore : null; walkRegistry.length = 0; walkStats = { taken: 0, kept: 0 }; // (lane m-speed, design/verdict-first.md) the unit's CPU share, its mutants bounded by what is left of it
   if (stageClock.on) { stageClock.take(); stageClock.enter('start'); }
@@ -1769,6 +1779,9 @@ async function runNewInner(opts) {
     const ownMeets = broken('new-unit-meet-starts') ? null : drawMeets(); if (ownMeets) { ownMeets.arm(env); env.siteState.meetOnly = new Set(newProbes.entry.meets.filter((m) => m.kind === 'keyed' || m.kind === 'lookup').map((m) => `${newProbes.abs}:${m.k}`)); }
     const observation = injectedCut('candidate', i) ?? await observe({ env, unit: picked }, spec, inputs, ms); // (m-hard-ask) the tests' injected cut first
     const answers = env.answers ?? []; env.answers = null;
+    // (lane h28-newfile) a call that threw the ReferenceError of a free name the host sets: the name is held from the
+    // load on, and this input is drawn again under it (heldFreeOf)
+    { const free = heldFreeOf(observation.raw?.threw); if (free) { runFreeHeld.add(free); if (ownMeets) env.siteState.meetOnly = null; i--; continue; } }
     if (ownMeets) { const h = env.siteState.meetHolds ?? 0; bound.meetHolds = { draws: (bound.meetHolds?.draws ?? 0) + 1, max: Math.max(bound.meetHolds?.max ?? 0, h), total: (bound.meetHolds?.total ?? 0) + h }; } // (m-hard-ask, design/new-unit-starts.md) the values the draws' meet sites held, per call at most
     if (ownMeets) { env.siteState.meetOnly = null; ownMeets.keep({ from: i, changes: [] }, env, !!observation.outcome && Object.hasOwn(observation.outcome, 'threw'), answers); } // (m-merge-lean, candidate 37) a harness stop (a clock cut) carries no outcome
     const withMeets = (w) => { if (ownMeets) Object.defineProperty(w, 'meets', { value: ownMeets.of({ from: i, changes: [] }), enumerable: false }); return w; };
@@ -4352,7 +4365,10 @@ function graphWorld(loaded, sources, runner = new Set()) {
     const mentions = (node) => { let hit = false; const w = (n) => { if (hit) return; if (decoratorList(n)) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !(runner.size && classOperand(n)) && !heritageUse(n)) hit = true; else ts.forEachChild(n, w); }; if (node) w(node); return hit; };
     // (lane hs-newunit-world4) a decorated class is emitted as `let C = class C { ... }`: its body runs when called, as a class
     // declaration's (skipped below), so only its heritage taints the binding
-    const initMentions = (e) => (decoratorList.on && e && ts.isClassExpression(e) ? !!e.heritageClauses?.some((h) => mentions(h)) : mentions(e));
+    // (lane h28-newfile, design/function-constant-body.md) a function's body runs when it is called, as a function
+    // declaration's: an initialiser that is a function taints nothing. LEAN_BREAK=function-constant-body: its body taints
+    const fnValue = (e) => { let x = e; while (x && (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isSatisfiesExpression?.(x) || ts.isNonNullExpression(x))) x = x.expression; return !!x && (ts.isArrowFunction(x) || ts.isFunctionExpression(x)); };
+    const initMentions = (e) => (!broken('function-constant-body') && fnValue(e) ? false : decoratorList.on && e && ts.isClassExpression(e) ? !!e.heritageClauses?.some((h) => mentions(h)) : mentions(e));
     if (tainted.size) for (let grew = true; grew;) { grew = false; for (const st of sf.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && !tainted.has(d.name.text) && initMentions(d.initializer)) { tainted.add(d.name.text); grew = true; } }
     // a binding the package reaches, exported, is read by its importers, whose uses this file's walk does not see
     if (tainted.size) for (const st of sf.statements) {

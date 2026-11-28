@@ -16,7 +16,7 @@ import { HOST_GLOBAL_SPECS } from './load-builtins.mjs'; // (m-merge-lean, desig
 import { kidsOf } from '../patch.mjs'; // (m-hard-ask) an element's children read one way (tests/children-shapes.mjs)
 import { isComponent, RENDERED, renderEntryOf } from '../components.mjs'; import { RENDER_RUNTIMES, HOOK_MODULES, hookNamed } from './render-runtimes.mjs'; // (m-hard-ask, design/component-source.md); (lane m-reach) the render-runtime table
 import { realGraph } from './fakes/lib/installed.mjs'; // (lane m-hard-ask) the real graph's attempt (design/new-unit-installed.md)
-import { memberStub, HOST_ROWS, freeNameAnswered } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
+import { memberStub, HOST_ROWS, freeNameAnswered, globalKind } from './world.mjs'; // (lane w9cs) a member of a host global read or called: the member stub (design/w9cs-world-model.md); (lane w9es) the rows' stub kinds
 import { platformMember } from './fakes/web/platform.mjs'; // (lane hs-world-globals) a platform object's member typed a primitive
 import { runTests, ofRunner, TEST_MODULES } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the loader's readers
 import { environmentOf, runnerHasPage, ownRun, namingRun, siblingRun, readsAs, aliasTarget } from './environment.mjs'; // (lane w9cs3) the runner's globals, read off the test configuration; (lane hs-runner-manifest) the repository's run of a file
@@ -869,6 +869,9 @@ function surfaceOf(a, specifiers, kinds = null) {
   // (`navigator.userAgent`, `document.title`): the test defines it on the runner's object to lean's drawn value and puts
   // it back, as a host global's member (memberStub below)
   { const m = typeof a.shown?.returns !== 'object' || a.shown.returns === null ? platformMember(a) : null; if (m) return m; }
+  // (lane h28-newfile, design/held-global-members.md) a member called of a free global the load held as lean's handle
+  // (a bridge name): a member of a stand-in object the case defines. LEAN_BREAK=held-global-members: a global read as a value
+  { const m = a.op === 'call' && !broken('held-global-members') ? /^global:([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/.exec(a.path) : null; if (m && globalKind(m[1]) === 'bridge') return { kind: 'member', global: m[1], member: m[2], op: 'call', held: true }; }
   if (a.path.startsWith('global:')) { const name = a.path.slice(7); return (a.op === 'call' || (a.op === 'new' && constructs())) && /^[A-Za-z_$][\w$]*$/.test(name) ? { kind: 'global', name, ...(a.op === 'new' ? { ctor: true } : {}) } : refuse('a global read as a value'); }
   // (lane w9cs) a member of a host global the sandbox models (`process.platform` read, `process.cwd()` called): the test
   // sets the member to lean's value (and puts it back), or spies the call. LEAN_BREAK=w9cs-world-member: as before
@@ -1261,6 +1264,9 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     if (c.thrownMade && typeof a.path === 'string' && a.path.startsWith(`new ${c.thrownMade.path}#`)) continue; // (lane hs-thrown-class) lean's own reads of the thrown instance, after the call
     if (a.op === 'coerce') { const s = inputOf(a, [...handles, ...made]); if (s && !s.refused) answers.push({ ...s, op: 'coerce', path: a.path, via: a.via, args: [], shown: a.shown }); continue; } // (lane hs-coerced-handles) a coercion of a handle the test restates is its literal's (inputsOf); of another, no request, as before
     if (isNavigation(a, w.answers.slice(k + 1))) continue;
+    // (lane h28-newfile, design/output-asserted.md) a console line the case wrote is one of its requests where the runner
+    // has mocks: spied, printed, asserted. LEAN_BREAK=output-asserted: it prints unasserted, as before
+    if (isOutput(a) && !broken('output-asserted') && !!runnerRow(dialect)?.mockApi) { answers.push({ kind: 'output', member: a.path.slice('module:console.'.length), op: 'call', path: a.path, args: a.args ?? [], shown: { returns: { $undefined: true } } }); continue; }
     if (isOutput(a) || heldOutput(a)) continue;
     // (lane w9ec) a read below a handle the test restates (an input's, one the world made) is that handle's, before a load
     // stub's or a package's: the handle's literal holds it (LEAN_BREAK=w9ec-made-reads: the package's reading first, as before)
@@ -1800,7 +1806,7 @@ export function stubMemberExpr(p, loads, dialect) {
   const viaDefault = runnerRow(dialect)?.interop === true && !broken('handle-protocols') && !broken('default-member-expr');
   return { spec, expr: `${aliasOf(spec)}${viaDefault ? '.default' : ''}.${segs.join('.')}` };
 }
-const keyOf = (a) => (a.kind === 'module' ? `module ${a.spec} ${a.member}` : a.kind === 'global' ? `global ${a.name}` : a.kind === 'member' ? `member ${a.global} ${a.member} ${a.op}` : a.kind === 'method' ? `method ${a.name}` : a.kind);
+const keyOf = (a) => (a.kind === 'output' ? `output ${a.member}` : a.kind === 'module' ? `module ${a.spec} ${a.member}` : a.kind === 'global' ? `global ${a.name}` : a.kind === 'member' ? `member ${a.global} ${a.member} ${a.op}` : a.kind === 'method' ? `method ${a.name}` : a.kind);
 
 // (design/stated-collections.md) the input literals in an order where each one another literal holds by name (`$input`
 // in an answer of its reads printed as a value: a receiver's Set that holds an argument, `new Set([input_arg0])`) is declared first; the
@@ -1974,7 +1980,7 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
   // a name it lacks fails the import (`does not provide an export named …`). LEAN_BREAK=hs-load-closers-2-mock-names: the
   // unit's file's names alone, as before
   const boundBy = (spec) => (broken('hs-load-closers-2-mock-names') ? [] : [...(links.get(spec) ?? [])].filter((x) => x !== 'default' && ident(x)));
-  for (const c of kept) for (const a of c.worldAnswers ?? []) { out.surfaces.add(a.kind === 'module' ? `module:${a.spec}` : a.kind === 'global' ? `global:${a.name}` : a.kind === 'member' ? `member:${a.global}.${a.member}` : a.kind === 'clock' ? 'clock' : a.kind === 'input' ? 'input' : a.kind === 'env' ? 'env' : a.kind === 'method' ? `method this.${a.name}` : 'Math.random'); if (a.kind === 'module') { const m = modules.get(a.spec) ?? new Set([...(imported.get(a.spec) ?? []), ...boundBy(a.spec)]); m.add(a.member); modules.set(a.spec, m); } }
+  for (const c of kept) for (const a of c.worldAnswers ?? []) { out.surfaces.add(a.kind === 'module' ? `module:${a.spec}` : a.kind === 'global' ? `global:${a.name}` : a.kind === 'member' ? `member:${a.global}.${a.member}` : a.kind === 'clock' ? 'clock' : a.kind === 'input' ? 'input' : a.kind === 'env' ? 'env' : a.kind === 'output' ? `output:console.${a.member}` : a.kind === 'method' ? `method this.${a.name}` : 'Math.random'); if (a.kind === 'module') { const m = modules.get(a.spec) ?? new Set([...(imported.get(a.spec) ?? []), ...boundBy(a.spec)]); m.add(a.member); modules.set(a.spec, m); } }
   // (lane w9cq) a package stubbed at load (loadsOf): handles of lean's kind for every name its importers bind, a mock for
   // each member a case calls; its alias is imported when a case calls a member or a bound handle is a member of it
   const loaded = new Set(kept.flatMap((c) => [...(c.loads ?? [])]));
@@ -2176,6 +2182,18 @@ export function stubsOf(kept, dialect, imported = new Map(), { typed = false, li
       // (lane w9cs) a member of a host global: a call spied with lean's answers; a value set to what lean answered the
       // first time and put back however the case ends (the member is defined on the object, so a host's own accessor
       // or non-writable field takes the value too)
+      // (lane h28-newfile) a held free global's member: the global is a plain stand-in object for the case (once per
+      // global), put back however the case ends; the member on it a mock with lean's answers in call order
+      // (lane h28-newfile) a console method the case wrote through: defined as a mock for the case (it answers nothing, as
+      // lean's console does), the descriptor before it put back however the case ends, its calls asserted
+      if (a0.kind === 'output') { if (plain) continue; const v = `console_${a0.member}Stub`, was = `console_${a0.member}Before`, key = JSON.stringify(a0.member); before.push(`const ${was} = Object.getOwnPropertyDescriptor(console, ${key});`, `const ${v} = ${D}.fn();`, `Object.defineProperty(console, ${key}, { value: ${v}, configurable: true, writable: true, enumerable: true });`); restore.push(`if (${was}) Object.defineProperty(console, ${key}, ${was}); else Reflect.deleteProperty(console, ${key});`); targets.push({ expr: v, answers: as }); used.add('reset'); continue; }
+      if (a0.kind === 'member' && a0.held) {
+        const G = JSON.stringify(a0.global), was = `${a0.global}_heldBefore`, holder = `${typed ? '(globalThis as any)' : 'globalThis'}[${G}]`, v = `${a0.global}_${a0.member}Stub`;
+        const open = `const ${was} = Object.getOwnPropertyDescriptor(globalThis, ${G});`;
+        if (!before.includes(open)) { before.push(open, `Object.defineProperty(globalThis, ${G}, { value: {}, configurable: true, writable: true, enumerable: true });`); restore.push(`if (${was}) Object.defineProperty(globalThis, ${G}, ${was}); else Reflect.deleteProperty(globalThis, ${G});`); }
+        if (plain) { before.push(`const ${v} = { calls: [], answers: [${as.map((a) => thunkOf(a.shown)).join(', ')}] };`, `${holder}[${JSON.stringify(a0.member)}] = (...args${typed ? ': unknown[]' : ''}) => { ${v}.calls.push(args); const next = ${v}.answers.shift(); if (!next) throw new Error(${JSON.stringify(`${a0.global}.${a0.member}: called past the answers the test holds`)}); return next(); };`); targets.push({ plain: v, answers: as }); continue; }
+        before.push(`const ${v} = ${D}.fn()${as.map((a) => onceOf(a.shown, a, typed)).join('')};`, `${holder}[${JSON.stringify(a0.member)}] = ${v};`); targets.push({ expr: v, answers: as }); used.add('reset'); continue;
+      }
       if (a0.kind === 'member') {
         const v = `${a0.global}_${a0.member}Stub`, before_ = `${a0.global}_${a0.member}Before`, define = (value) => `Object.defineProperty(${a0.global}, ${JSON.stringify(a0.member)}, { value: ${value}, configurable: true, writable: true, enumerable: true });`;
         before.push(`const ${before_} = Object.getOwnPropertyDescriptor(${a0.global}, ${JSON.stringify(a0.member)});`);
