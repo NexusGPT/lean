@@ -12,9 +12,10 @@
   answer is read with no `get`).
 
 ## The rule (`LEAN_BREAK=typed-member-places`, exec/search.mjs)
-1. guardChains: a chain whose first step is `name()`, where `name` is a function the file imports by name (neither a
-   parameter nor a local of the unit), carries, non-enumerable (`world`), the world path of the call's first answer:
-   `module:<specifier>.<imported name>()#1` (fake.mjs request names it so). The steps are unchanged, so every other
+1. guardChains: a chain whose root is a binding the file imports by name (neither a parameter nor a local of the
+   unit), called directly (`f()`, `a`) or through members (`svc.read()`, `a`), carries, non-enumerable, `world =
+   { path, keys }`: the world path of that call's first answer, `module:<specifier>.<imported name>[.<member>...]()#1`
+   (fake.mjs request names it so), and the chain's steps past the call. The steps are unchanged, so every other
    reader of the chains reads what it read before.
 2. searchInputs listFor: for each frontier chain (a target not reached whose other outcome the entry took, or an
    unreached statement target) that carries a place and whose keys hold no element or call step, a world change
@@ -28,10 +29,22 @@ Stand-in tests/fixtures/typed-member-places/pick (written for this rule; `--proj
   false branch`, 0 of 300 traced tries name the member (the record's own line of the real case: the member's gate is
   never turned).
 - rule on: WITNESS at the first search try, change `world module:./hooks/useChooser.js.useChooser()#1.chosenId = null`.
-- tests/typed-member-places.mjs: 5 checks, 0 failed, exit 0; `--break`: 3 failed, exit 1.
+Stand-in tests/fixtures/typed-member-places/pager (JSX; the gate before an imported list component, the changed compare
+inside the `renderItem` callback handed to it, on the answer of the hook's other member):
+- rule off: PASS-bounded, `no input completes line 22 (...): the condition at line 20 (step.id === 'end') never took
+  its false branch`: the form of the real case's line (the callback's own guard never turned, because no input passed
+  the member's gate and the callback was never driven).
+- rule on: WITNESS in 43 search tries (input: a fault taken back, then `...useChooser()#1.chosenId = null`); the
+  callback is driven and the meets of `countsOf()#1.added` find the boundary.
+Stand-in typed2svc (probe, a method of an imported object, `chooser.read(plan)`): switch off PASS-bounded with the same
+line; on WITNESS, change `world module:./hooks/useChooser.js.chooser.read()#1.chosenId = null`.
+Taken back: a namespace import (`import * as ns`; `ns.f(x)`). On its stand-in the world answers the call from the
+untyped menu, not a typed record (the base is a WITNESS already, with the rule on and off): no gain, so no place.
+- tests/typed-member-places.mjs: see the helper's handoff for the counts (no args exit 0; `--break` exit 1).
 - The real case: see the helper's handoff (trace trials hs400a onward).
 
 ## Limits
 - Only the first call's answer (`#1`); a hook called twice in one run has its later answers unchanged.
 - Only named imports; a default or namespace import (`ns.f(x)`) gives no place.
+- A world answer the call makes past the first call step (`f().g()`, `a`) gives no place.
 - One value (null); a member that must be a particular truthy value is the meets' work (a compare records a pair).
