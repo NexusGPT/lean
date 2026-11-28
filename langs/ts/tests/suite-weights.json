@@ -35,6 +35,7 @@
   "runtime/held-refs": 2,
   "runtime/answer-holds": 2,
   "runtime/bound-numbers": 2,
+  "runtime/failure-place": 1,
   "runtime/new-unit-read-steps": 2,
   "runtime/tparam-answers-held": 2,
   "runtime/reobserved-reach": 2,

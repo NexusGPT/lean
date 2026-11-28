@@ -3588,6 +3588,14 @@ function killsMore(first, second) {
   const a = killedSites(first), b = killedSites(second);
   return b.size > a.size && [...a].every((k) => b.has(k));
 }
+// (the lead, 28 Nov) a failure of the writer names its place: the first frame of the error's stack that lies in lean's
+// own folder, as `file:line` (no folder: the record of one tree is the same on every machine). A reason that holds the
+// message alone cannot be traced from a record (measured 28 Nov: 3 rows of a whole hard-set run ended so).
+const OWN_FOLDER = new URL('.', import.meta.url).pathname;
+export function failurePlace(e, own = OWN_FOLDER) {
+  for (const l of String(e?.stack ?? '').split('\n').slice(1)) { const i = l.indexOf(own); if (i < 0) continue; const m = /^([\w.-]+\.mjs):(\d+):\d+\)?\s*$/.exec(l.slice(i + own.length)); if (m) return ` (at ${m[1]}:${m[2]})`; }
+  return '';
+}
 export async function writeNewTest(args) {
   const selected = await chooseWrittenRoute(args);
   if (!selected?.exampleSearch && !selected?.loadObservation) return selected;
@@ -3620,7 +3628,7 @@ async function chooseWrittenRoute(args) {
   const left = rec ? { inputs: rec.inputs.length, summary: rec.summary } : null;
   let second = null;
   try { second = await writeRoute(args, { route: pick.other, through: pick.through, other: null, attempt: 1, firstReason: first.reason ?? null }); }
-  catch (e) { second = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}` }; }
+  catch (e) { second = { kind: 'new:coverage', phase: 'test', reason: `the test writer failed: ${String(e?.message ?? e).slice(0, 200)}${failurePlace(e)}` }; }
   if (second?.kind === 'new:proposed-test') return { ...second, route: { taken: pick.other, first: { route: was, reason: String(first.reason ?? '').slice(0, 400) } } };
   if (rec) { rec.inputs.length = left.inputs; rec.summary = left.summary; }
   return { ...first, otherRoute: { route: pick.other, reason: String(second?.reason ?? '').slice(0, 400) } };
