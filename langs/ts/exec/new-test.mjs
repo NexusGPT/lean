@@ -869,7 +869,7 @@ function surfaceOf(a, specifiers, kinds = null) {
   // (`navigator.userAgent`, `document.title`): the test defines it on the runner's object to lean's drawn value and puts
   // it back, as a host global's member (memberStub below)
   { const m = typeof a.shown?.returns !== 'object' || a.shown.returns === null ? platformMember(a) : null; if (m) return m; }
-  // (lane h28-newfile, design/held-global-members.md) a member called of a free global the load held as lean's handle
+  // (lane h28-newfile, design/script-runtime-global.md rule 3) a member called of a free global the load held as lean's handle
   // (a bridge name): a member of a stand-in object the case defines. LEAN_BREAK=held-global-members: a global read as a value
   { const m = a.op === 'call' && !broken('held-global-members') ? /^global:([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/.exec(a.path) : null; if (m && globalKind(m[1]) === 'bridge') return { kind: 'member', global: m[1], member: m[2], op: 'call', held: true }; }
   if (a.path.startsWith('global:')) { const name = a.path.slice(7); return (a.op === 'call' || (a.op === 'new' && constructs())) && /^[A-Za-z_$][\w$]*$/.test(name) ? { kind: 'global', name, ...(a.op === 'new' ? { ctor: true } : {}) } : refuse('a global read as a value'); }
@@ -1264,7 +1264,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     if (c.thrownMade && typeof a.path === 'string' && a.path.startsWith(`new ${c.thrownMade.path}#`)) continue; // (lane hs-thrown-class) lean's own reads of the thrown instance, after the call
     if (a.op === 'coerce') { const s = inputOf(a, [...handles, ...made]); if (s && !s.refused) answers.push({ ...s, op: 'coerce', path: a.path, via: a.via, args: [], shown: a.shown }); continue; } // (lane hs-coerced-handles) a coercion of a handle the test restates is its literal's (inputsOf); of another, no request, as before
     if (isNavigation(a, w.answers.slice(k + 1))) continue;
-    // (lane h28-newfile, design/output-asserted.md) a console line the case wrote is one of its requests where the runner
+    // (lane h28-newfile, design/script-runtime-global.md rule 4) a console line the case wrote is one of its requests where the runner
     // has mocks: spied, printed, asserted. LEAN_BREAK=output-asserted: it prints unasserted, as before
     if (isOutput(a) && !broken('output-asserted') && !!runnerRow(dialect)?.mockApi) { answers.push({ kind: 'output', member: a.path.slice('module:console.'.length), op: 'call', path: a.path, args: a.args ?? [], shown: { returns: { $undefined: true } } }); continue; }
     if (isOutput(a) || heldOutput(a)) continue;

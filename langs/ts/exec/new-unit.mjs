@@ -487,7 +487,7 @@ function memberNames(sf) {
 // outside every function), or null: the module evaluates up to there before it waits on anything
 const BODY_TURNS = 8;
 const FREE_PASSES = 12; // (lane w9cs) the free names one load may be answered, one per pass
-// (lane h28-newfile, design/held-free-at-run.md) the free names a call of the unit met (its ReferenceError, a name
+// (lane h28-newfile, design/script-runtime-global.md rule 1) the free names a call of the unit met (its ReferenceError, a name
 // freeNameAnswered accepts), held from the load on in every later load of this unit's child (heldFreeOf).
 // LEAN_BREAK=held-free-at-run: none held, a call's ReferenceError stays its outcome, as before
 const runFreeHeld = new Set();
@@ -4365,7 +4365,7 @@ function graphWorld(loaded, sources, runner = new Set()) {
     const mentions = (node) => { let hit = false; const w = (n) => { if (hit) return; if (decoratorList(n)) return; if (ts.isIdentifier(n) && tainted.has(n.text) && !(runner.size && classOperand(n)) && !heritageUse(n)) hit = true; else ts.forEachChild(n, w); }; if (node) w(node); return hit; };
     // (lane hs-newunit-world4) a decorated class is emitted as `let C = class C { ... }`: its body runs when called, as a class
     // declaration's (skipped below), so only its heritage taints the binding
-    // (lane h28-newfile, design/function-constant-body.md) a function's body runs when it is called, as a function
+    // (lane h28-newfile, design/script-runtime-global.md rule 2) a function's body runs when it is called, as a function
     // declaration's: an initialiser that is a function taints nothing. LEAN_BREAK=function-constant-body: its body taints
     const fnValue = (e) => { let x = e; while (x && (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isSatisfiesExpression?.(x) || ts.isNonNullExpression(x))) x = x.expression; return !!x && (ts.isArrowFunction(x) || ts.isFunctionExpression(x)); };
     const initMentions = (e) => (!broken('function-constant-body') && fnValue(e) ? false : decoratorList.on && e && ts.isClassExpression(e) ? !!e.heritageClauses?.some((h) => mentions(h)) : mentions(e));
