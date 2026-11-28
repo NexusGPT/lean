@@ -24,6 +24,7 @@
   "runtime/replay-world-choices": 1,
   "runtime/common-world": 1,
   "runtime/parser-input-texts": 1,
+  "runtime/new-difference-cause": 3,
   "runtime/past-reach": 3,
   "runtime/search-trace": 1,
   "runtime/list-receivers": 1,

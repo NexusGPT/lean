@@ -25,6 +25,22 @@ and the second (the fault) has no comment at its lines.
   `where.causes` lists the others. A block that is a cause is a witnessed block in the unit's record.
 - The checker writes one record per cause (harness/da/record.py), each at its block.
 
+## A new difference (the lead, 28 Nov)
+
+The causes are read on the first four differing inputs of a unit. In a unit whose result differs on every input
+through one block (a pull request's own change), those four are the first draws. An input the search builds far
+later, on which ANOTHER block also changes the same result, shows a second difference inside the same returned
+value, behind the field's first difference: the site is already held, its block is the first one's, and the
+difference is dropped. Read on a real trace with the measuring aid (28 Nov) and on the pair `behind_first`.
+
+- A differing input whose difference is NEW for the unit (its sites, and the paths inside the outcome at which the
+  two sides differ, never seen together on an earlier differing input) and that ran a block with no witness yet has
+  its every cause read too: at most NEW_CAUSE_INPUTS such inputs a unit, each within the reversions' own bound.
+- A difference at a site already held that names a block with no witness yet (its block or one of its causes) is a
+  site of its own (`where.opens`: those blocks), and past the sites' cap it is held as a block's first site is.
+
+Switch `LEAN_BREAK=new-difference-cause`. Test `tests/new-difference-cause.mjs`.
+
 ## Promises and their tests (tests/every-cause.mjs)
 
 | Promise | Test |

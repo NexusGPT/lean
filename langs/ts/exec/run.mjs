@@ -83,7 +83,7 @@ import { noteSource, testStandIns } from './called.mjs';
 import { readMarks } from './hunk-proposals.mjs';
 import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) class meets
 import { MEASURE_SEARCH, searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, parseMeetInput, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
-import { keepDifference, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
+import { keepDifference, siteKey, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow, cpuMs as threadCpuMilliseconds } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { TARGET_LIMIT, noteTargetObservation, moduleGuard, throwClass, collectCallNames } from './target-facts.mjs';
 import { completingFloor } from '../reach-row.mjs';
@@ -4202,6 +4202,10 @@ async function runPairOnce(opts) {
   // ran one hunk of the unit needs no reversion; one that ran none leaves the difference unattributed. The reversions
   // are at most REVERTED_HUNKS single-side runs per input, once per input. LEAN_BREAK=hunk-attribution: none
   const REVERTED_HUNKS = 8;
+  // (the lead, design/every-cause.md "A new difference") the differences seen on the unit's differing inputs (their sites and
+  // the paths inside the outcome at which the two sides differ), and the inputs whose causes were read for a new one
+  const NEW_CAUSE_INPUTS = 4, causeSigs = new Set(); let newCauses = 0;
+  const outcomePaths = (a, b, at = '', out = [], d = 0) => { if (out.length >= 8 || d > 12 || a === b) return out; const plain = (v) => v !== null && typeof v === 'object'; if (!plain(a) || !plain(b) || Array.isArray(a) !== Array.isArray(b)) { if (JSON.stringify(a) !== JSON.stringify(b)) out.push(at); return out; } for (const k of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) { if (out.length >= 8) break; outcomePaths(a[k], b[k], at ? `${at}.${k}` : k, out, d + 1); } return out; };
   const CAUSE_INPUTS = 4, causeInputs = new Set(); // (the lead, every-cause) the differing inputs of the unit whose every cause is read
   const revertedTexts = new Map();
   const revertedText = (id) => {
@@ -4272,7 +4276,10 @@ async function runPairOnce(opts) {
     // lines. The first CAUSE_INPUTS differing inputs of the unit, at most REVERTED_HUNKS runs each.
     // LEAN_BREAK=every-cause: one hunk per difference, as before
     const everyKey = JSON.stringify([run.i, run.recipe ? recipeText(run.recipe) : null, run.world ?? null]);
-    const every = unitRan.length > 1 && !broken('every-cause') && (causeInputs.has(everyKey) || causeInputs.size < CAUSE_INPUTS);
+    const firstFew = causeInputs.has(everyKey) || causeInputs.size < CAUSE_INPUTS;
+    let newCause = false; // ("A new difference") a difference new for the unit, on an input that ran a hunk with no witness yet
+    if (run.oP && unitRan.length > 1 && !broken('new-difference-cause') && !broken('every-cause')) { const sig = JSON.stringify([wheres.map(siteOf), outcomePaths(run.oP.outcome, run.oC?.outcome)]), fresh = !causeSigs.has(sig); causeSigs.add(sig); if (fresh && !firstFew && newCauses < NEW_CAUSE_INPUTS) { const open = new Set(unwitnessedHunks()); if (unitRan.some((h) => open.has(h))) { newCause = true; newCauses++; } } }
+    const every = unitRan.length > 1 && !broken('every-cause') && (firstFew || newCause);
     if (every) causeInputs.add(everyKey);
     const reverted = unitRan.length > 1 && (every || wheres.some((x) => siteHunk(x) < 0 || notCause(x))) ? await causeByReversion(run, unitRan) : null;
     const pick = (where) => {
@@ -4311,7 +4318,8 @@ async function runPairOnce(opts) {
   // own bounds. `extra.full` says the cap is held and no hunk is left. A file pair with no hunk plan, or under the
   // break, stops at the cap as before. LEAN_BREAK=w9ey-hunk-sites: the cap ends lane B whatever the hunks
   const hunksLeft = () => !!hunkPlan && !broken('w9ey-hunk-sites') && !broken('hunk-objective') && unwitnessedHunks().length > 0;
-  const holdSite = (w) => { const id = w.where?.hunk?.id; return id !== undefined && id !== null && !witnessedHunks().has(id); };
+  const openOf = (w) => { const won = witnessedHunks(); return [w.where?.hunk?.id, ...(broken('new-difference-cause') ? [] : (w.where?.causes ?? []).map((c) => c.id))].filter((id) => id !== undefined && id !== null && !won.has(id)); }; // the hunks with no witness yet that a difference names: its hunk, and its other causes (design/every-cause.md "A new difference")
+  const holdSite = (w) => openOf(w).length > 0;
   // (m-hard-ask, design/phase-keeps.md) the draws-only hold (holdDraws below) stands only while no run differs: a site kept, or a
   // later phase's run whose sides differ (before its replay), withdraws it, so a kill after that reads ASK as before
   // LEAN_BREAK=phase-keeps-withdraw: a later run that differs leaves the hold standing (tests/phase-keeps.mjs: a kill before
@@ -4321,7 +4329,7 @@ async function runPairOnce(opts) {
   // Partial results lack the final two-sided completion account for a common-domain comparison.
   const holdCompared = make => { if (!plan.signature?.domain) tellHeld(make); };
   let drawsHeldOut = false, pastDraws = false; const withdrawDraws = () => { if (drawsHeldOut && !broken('phase-keeps-withdraw')) { drawsHeldOut = false; holdCompared(() => ({ withdrawn: 'a later phase saw the two sides differ' })); } if (pastDraws && process.env.LEAN_PHASE_KEEPS_TEST === 'stop-after-difference') { crumb.seen = (crumb.seen ?? 0) + 1; tellCrumb(); } };
-  const keepSite = (w, sameInput = false) => { withdrawDraws(); const atCap = keepDifference(diffs, w, sameInput, hunksLeft() ? holdSite : null); return atCap && !hunksLeft(); };
+  const keepSite = (w, sameInput = false) => { withdrawDraws(); if (!broken('new-difference-cause') && w.where?.causes?.length && diffs.sites?.has(siteKey(w.where))) { const opens = openOf(w); if (opens.length) w = { ...w, where: { ...w.where, opens } }; } /* ("A new difference") a difference at a site already held that names a hunk with no witness yet is a site of its own */ const atCap = keepDifference(diffs, w, sameInput, hunksLeft() ? holdSite : null); return atCap && !hunksLeft(); };
   // (lane hs-unit-cost, design/hs-unit-cost.md) what a search past a witness may still buy: a witness for a hunk of the
   // unit that has none. Once every hunk of the unit holds one, the input search and the unreached targets' turns end (the
   // world search and the hunk sequences already ran only for such hunks); the draws past the witness keep their own bound
@@ -4886,7 +4894,7 @@ async function runPairOnce(opts) {
       const base = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(r.sides), parent: r.oP, candidate: r.oC, source: 'search', replayed: true, reached: reachedOf(r.hits) };
       replayOf.set(JSON.stringify(base.input), { recipe, world: null }); if (!broken('witness-recipe-data')) base.recipeData = recipeDataOf(recipe, null);
       if (base.record) base.record.search = recipeText(recipe); // the record's input is draw `from` with these changes, not the plain draw
-      const wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, oC: r.oC }, wheres);
+      const wheres = fieldDifferences(r.oP, r.oC), at = await attributionFor(r.sides, { i: recipe.from, recipe, oC: r.oC, oP: r.oP }, wheres); // oP (design/every-cause.md "A new difference"): the search's differing inputs are read for a new difference
       if (wheres.some((where, j) => keepSite(at({ ...base, where: { ...where, source: 'search' } }), j > 0))) { extra.full = true; return true; }
       if (!searchLeft()) return 'every hunk witnessed'; // (lane hs-unit-cost) nothing left to buy past the witnesses
       if (goals && !broken('hs-unit-cost-witnessed')) { const un = new Set(unwitnessedHunks()); for (const t of [...goals]) if (!sPlan.hunksOfTarget(t).some((h) => un.has(h))) goals.delete(t); } // the goals stay the targets of the hunks with no witness yet (a live set, searchInputs)
