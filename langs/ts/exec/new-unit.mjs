@@ -30,7 +30,7 @@ import { bootstrapGlobal, definingFile } from './repo-map.mjs'; // (lane w9cp) a
 import { admitted, member, mismatch, declaration, declaredThrow, edgePlan, edgeInput, refusalAt, freshInput, standInShape } from './declared.mjs';
 export { freshInput };
 import { runTests, TEST_MODULES, ofRunner, runnerBlock, collectedBy, runnerGlobalsFor, collectedByEntry } from './new-tests.mjs'; // (lane w9dj) ofRunner: the runner's own surface, shared with the writer
-import { specOf, argsFor, HANDED_CALL } from './spec.mjs';
+import { specOf, argsFor, HANDED_CALL, lastSiteNotes } from './spec.mjs';
 import { inputsFor, changedTurn } from './gen.mjs';
 import { classOperands, giveInstances, instanceTestsOf, instanceInput, standIns } from './instances.mjs'; // (design/guard-targets.md) the pair path's instance draws, on the new path too
 import { MEASURE_SEARCH, branchTable, reachTable, probeKeys, branchMarks, unitBranches, changesOf, unblockChanges, applyRecipe, SEARCH_SHARE, meetTable, meetMarks, worldMeetChanges, recipeText, MEET_TIER } from './search.mjs';
@@ -1649,10 +1649,10 @@ async function runNewInner(opts) {
     }
   } catch (e) { const r = loadFailure(base, e, 0, bound); return { ...r, records: [coverage('load', r.reason)] }; }
   stageClock.leave(); stageClock.enter('reading');
-  let spec, reading, decl, nullable = false, exactOptional = false;
+  let spec, reading, decl, nullable = false, exactOptional = false, aidSites = null;
   try {
     reading = typeof opts.loaded === 'function' ? opts.loaded() : opts.loaded ?? loadProgram(candidate, { project });
-    spec = attachFixtures(specOf(candidate, unit, { project, loaded: reading, packageValues: 'stand-in', guardTargets: true }), fixtureModules, unit, { project }); // (design/guard-targets.md)
+    spec = attachFixtures(specOf(candidate, unit, { project, loaded: reading, packageValues: 'stand-in', guardTargets: true }), fixtureModules, unit, { project }); if (MEASURE_SEARCH) aidSites = lastSiteNotes().slice(); // (design/guard-targets.md); aidSites: the measuring aid
   } catch (e) { return { ...base, verdict: 'ASK', reason: `spec: ${e.message}`, loaded: true, inputs: 0, bound, records: [coverage('spec', `the declaration could not be read: ${e.message}`)] }; }
   try {
     decl = declaration(reading.sf, unit, reading.checker);
@@ -1994,7 +1994,7 @@ async function runNewInner(opts) {
   const guardLines = [...new Set((spec?.changed ?? []).flatMap((t) => t.lines ?? []))].sort((a, b) => a - b);
   const madeFromGuard = (madeInputs.size || twinInputs) && !broken('guard-targets') ? { made: madeInputs.size, returned: madeReturned, ...(twinInputs ? { twins: twinInputs } : {}), ...(guardLines.length ? { lines: guardLines } : {}), ...(instancesSeen.size ? { instances: [...instancesSeen.values()] } : {}) } : null;
   const madeSaid = madeFromGuard ? `; ${madeFromGuard.made} input(s) made from the guard${guardLines.length ? (guardLines.length > 1 ? 's at lines ' : ' at line ') + guardLines.join(', ') : 's'}, ${madeFromGuard.returned} returned` : '';
-  if (!broken('hs-new-draws')) book.add({ kind: 'new:draws', drawn: n, refused: refused.length, faults, returned: returnedDraws, ...(firstThrow ? { firstThrow } : {}), ...(written ? { written } : {}), ...(madeFromGuard ? { madeFromGuard } : {}), claim: `of ${n} drawn inputs, ${refused.length} skipped (the module's evaluation refused their world), ${faults} threw, the rest returned${madeSaid}${writtenSaid}${spec?.patternsNotRead?.length ? `; not read: the guard's pattern ${spec.patternsNotRead.map((p) => `${p.pattern} (imported as ${p.name})`).join(', ')} holds a construct the pattern sampler does not read` : ''}` }, 'draws');
+  if (!broken('hs-new-draws')) book.add({ kind: 'new:draws', ...(MEASURE_SEARCH && aidSites?.length ? { aidSites } : {}), drawn: n, refused: refused.length, faults, returned: returnedDraws, ...(firstThrow ? { firstThrow } : {}), ...(written ? { written } : {}), ...(madeFromGuard ? { madeFromGuard } : {}), claim: `of ${n} drawn inputs, ${refused.length} skipped (the module's evaluation refused their world), ${faults} threw, the rest returned${madeSaid}${writtenSaid}${spec?.patternsNotRead?.length ? `; not read: the guard's pattern ${spec.patternsNotRead.map((p) => `${p.pattern} (imported as ${p.name})`).join(', ')} holds a construct the pattern sampler does not read` : ''}` }, 'draws');
   if (harnessStops) { bound.harnessStops = { inputs: harnessStops, first: harnessFirst }; book.add(coverage('draw', `${harnessStops} of ${n} inputs stopped by the harness's wall guard (the machine kept the call from a core, under its CPU bound): no observation (first, ${harnessFirst})`)); }
   if (refused.length) { bound.refusedWorlds = { inputs: refused.length, first: refused[0], reason: refusedReason }; book.add(coverage('load', `${refused.length} of ${n} inputs skipped: the module's evaluation refused their drawn world (first, input ${refused[0]}: ${refusedReason})`)); }
   { const rows = mergeWorldRows(worldAll); if (rows) book.add({ kind: 'new:world', rows: rows.sort((a, b) => b.n - a.n).slice(0, 48), claim: 'the world values this unit\'s inputs met, by provenance kind, name, when (load, run) and what lean answered; no claim about the unit' }, 'world'); } // (lane w9cs, design/w9cs-world-model.md rule 5)

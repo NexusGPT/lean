@@ -53,6 +53,9 @@ export function argsFor(signature, drawn) {
 
 // (lane hs-typed-world) the project files whose package imports are typed, and the shape nodes they may take
 const REACHED_FILES = 200, REACHED_BUDGET = 8000, REACHED_DEPTH = 3, SITES = 24, SITES_BUDGET = 4000; // SITES_BUDGET (the lead, design/tparam-answers-held.md): the shape nodes the sites' walk may read of its own
+// (design/search-trace.md) the measuring aid: what the sites' walk of the last spec saw (LEAN_MEASURE_SEARCH=1); no decision reads it
+const AID_SITES = process.env.LEAN_MEASURE_SEARCH === '1'; let aidSiteNotes = [];
+export const lastSiteNotes = () => aidSiteNotes;
 export function specOf(file, unitName, opts = {}) {
   const { sf, checker, program } = opts.loaded ?? loadProgram(file, { project: opts.project ?? true });
   const fns = topLevelFunctions(sf);
@@ -589,13 +592,16 @@ export function specOf(file, unitName, opts = {}) {
       if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && (ts.isIdentifier(n.expression.expression) || !broken('tparam-answers-held'))) {
         const X = n.expression.expression;
         const m = (ts.isIdentifier(X) && byLocal.has(X.text) ? holderOf(byLocal.get(X.text)) : broken('tparam-answers-held') ? null : heldHolder(X))?.members?.[n.expression.name.text];
+        const aidNote = AID_SITES && aidSiteNotes.length < 8 ? (() => { let sig = null, ht = null, key = null; try { sig = checker.getResolvedSignature(n); ht = checker.getTypeAtLocation(X); key = checker.typeToString(ht); } catch { /* the note says what it could read */ } if (!sig?.declaration?.typeParameters?.length) return null; const known = key === null ? null : seen.get(key) ?? defs[key]; const note = { line: sf.getLineAndCharacterOfPosition(n.getStart()).line + 1, member: n.expression.name.text, holder: String(key).slice(0, 60), holderFlags: ht?.flags ?? null, known: known?.kind ?? null, knownMembers: known?.members ? Object.keys(known.members).length : null, memberKind: m?.kind ?? null, returns: m?.returns?.kind ?? null, of: m?.returns?.of?.kind ?? null, sites: null }; aidSiteNotes.push(note); return note; })() : null; // the measuring aid
         if (m && m.kind === 'method' && bare(m.returns) && (m.sites?.length ?? 0) < SITES) {
           const args = keyedArgs(n), key = JSON.stringify(args), r = args.length ? resolvedReturn(n) : null;
           if (r && !(r.flags & TF.TypeParameter) && !m.sites?.some((x) => x.file === null && JSON.stringify(x.args) === key)) (m.sites ??= []).push({ file: null, args, returns: spec(r, 1), exact: true });
         }
+        if (aidNote) { aidNote.sites = m?.sites?.length ?? 0; aidNote.last = m?.sites?.length ? m.sites[m.sites.length - 1].returns?.kind ?? null : null; }
       }
       ts.forEachChild(n, w);
     };
+    if (AID_SITES) aidSiteNotes = [];
     { const saved = budget; if (!broken('sites-own-budget')) budget = Math.max(budget, SITES_BUDGET); w(sf); budget = Math.min(saved, budget); } // (the lead, design/tparam-answers-held.md) the sites' return types in a budget of their own: a unit whose own shapes spent the budget still reads them
   }
   const returns = spec(rt);
