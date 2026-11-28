@@ -27,6 +27,8 @@
   "runtime/handed-instances": 2,
   "runtime/method-kinds": 2,
   "runtime/reply-places": 2,
+  "runtime/render-program-class": 2,
+  "runtime/idle-climb-own": 2,
   "runtime/member-holds-stated": 2,
   "runtime/held-refs": 2,
   "runtime/answer-holds": 2,
