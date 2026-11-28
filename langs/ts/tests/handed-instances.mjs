@@ -47,6 +47,22 @@ ok(!!t2 && /assert\.strictEqual\(\w+Calls\.length, 1\);\s+assert\.strictEqual\(\
   ok(on.listed > 0 && on.reached === on.listed, `a function nested in the object the callback is handed: the written test reaches every statement (reached ${on.reached} of ${on.listed})`);
   ok(BREAK || (off.listed > 0 && off.reached < off.listed), `the same with the functions read one level deep: the nested function's drive refuses the case (reached ${off.reached} of ${off.listed})`);
 }
+// (part 7) the view itself, on a hand-made world: the spied callback's call holds the functions #0 and #2; lean drove #0, #2
+// and, later, #3, whose one request is below the argument lean drew for drive #2 (a member of that argument shown as a
+// function); #4 asks the world's own surface and stays.
+{
+  const { stubRunView } = await import('../exec/new-test.mjs');
+  const world = { trace: [{ op: 'call', path: 'arg0#fn' }, { op: 'call', path: 'this.cache.release' }, { op: 'call', path: 'drive#2.arg0.indexOf' }, { op: 'call', path: 'this.cache.count' }],
+    answers: [{ op: 'call', path: 'arg0#fn', args: [{ id: 1, onDispose: { $fn: '#0' }, toPath: { $fn: '#2' } }], ran: [], callback: true }, { op: 'call', path: 'this.cache.release', drive: 'drive#0' }, { op: 'list', path: 'drive#2.arg0', size: 2, drive: 'drive#4' }, { op: 'call', path: 'drive#2.arg0.indexOf', drive: 'drive#3' }, { op: 'call', path: 'this.cache.count', drive: 'drive#4' }],
+    pending: [], driveSpans: [{ fn: '#0', n: 1 }, { fn: '#2', n: 0 }, { fn: '#3', n: 1 }, { fn: '#4', n: 1 }] };
+  const drives = [{ $fn: '#0' }, { $fn: '#2' }, { $fn: '#3' }, { $fn: '#4' }];
+  const prior = process.env.LEAN_BREAK; if (BREAK) process.env.LEAN_BREAK = [prior, 'handed-instances-deep'].filter(Boolean).join(',');
+  const v = stubRunView({ world, drives, outcome: { returned: { $undefined: true } }, spies: new Set(['arg0#fn']) });
+  if (BREAK) { if (prior === undefined) delete process.env.LEAN_BREAK; else process.env.LEAN_BREAK = prior; }
+  const aside = v ? [...v.aside].sort().join(',') : 'no view', kept = v ? v.drives.map((d) => d.$fn).join(',') : '', left = v ? v.world.answers.map((a) => a.path).join(' ') : '';
+  ok(aside === '#0,#2,#3' && kept === '#4', `the view sets aside the drive whose every request lies on an argument of a set-aside drive (aside ${aside}, kept ${kept})`);
+  ok(!!v && !/drive#2\./.test(left) && /this\.cache\.count/.test(left), `no request below a set-aside drive's argument stays; the kept drive's request stays (${left})`);
+}
 for (const m of failed) console.log(`FAIL ${m}`);
 console.log(`handed-instances: ${checks} checks, ${failed.length} failed${BREAK ? ' (--break handed-instances: expected to fail)' : ''}`);
 process.exit(failed.length ? 1 : 0);

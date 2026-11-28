@@ -1120,6 +1120,10 @@ export function stubRunView({ world, drives, outcome, spies = null }) { // spies
   if (!aside.size) return null;
   const spans = world.driveSpans, total = spans.reduce((n, x) => n + x.n, 0), own = world.trace.length - total;
   if (own < 0) return null;
+  // (the lead, design/handed-instances.md part 7) a drive whose every request lies on an argument lean drew for a set-aside
+  // drive (a handle's method shown as a function while that drive ran, driven later on its own) is that drive's: no test
+  // makes it either. Until none is added. LEAN_BREAK=handed-instances-deep: the chosen drives alone
+  if (spies && !broken('handed-instances-deep')) { for (let grew = true; grew;) { grew = false; const pre = [...aside].map((f) => `drive${f}.`); let at2 = own; for (const x of spans) { const part = world.trace.slice(at2, at2 + x.n); at2 += x.n; if (aside.has(x.fn) || !part.length) continue; if (part.every((q) => typeof q?.path === 'string' && pre.some((y) => q.path.startsWith(y)))) { aside.add(x.fn); grew = true; } } } }
   const trace = world.trace.slice(0, own); let at = own;
   for (const x of spans) { if (!aside.has(x.fn)) trace.push(...world.trace.slice(at, at + x.n)); at += x.n; }
   const pendTotal = spans.reduce((n, x) => n + (x.pending ?? 0), 0), pendOwn = (world.pending ?? []).length - pendTotal, pending = (world.pending ?? []).slice(0, Math.max(0, pendOwn)); let p = Math.max(0, pendOwn);

@@ -43,6 +43,13 @@ for the callback's handle; stand-in: tests/fixtures/handed-instances):
    stood, is that drive's: it is set aside with it. Read with the measuring aid on a trace of the hard set (28 Nov):
    the view set aside two of five drives, and the case was refused for the argument of one of the two.
 
+7. A DRIVE OF A SET-ASIDE DRIVE'S ARGUMENT (under `handed-instances-deep`, 28 Nov). While lean drives a function, a
+   member of the argument it drew for it can be shown as a function (a handle's method read as a value); lean
+   drives that one later, as a drive of its own. When the first drive is set aside, a drive whose span holds
+   requests and every one of them is below `drive<k>.` of a set-aside drive joins it, until none is added. Read
+   with the measuring aid on a trace of the hard set (28 Nov): three of five drives were set aside and the case
+   was refused for a call on the argument of one of them, made by a fourth drive.
+
 Syntax and identity only: no repository, package, unit or member name is read. Switch `LEAN_BREAK=handed-instances`.
 
 ## Test
