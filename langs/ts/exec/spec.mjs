@@ -588,12 +588,25 @@ export function specOf(file, unitName, opts = {}) {
     const heldHolder = (X) => { let t = null; try { t = checker.getTypeAtLocation(X); } catch { t = null; } if (!t || (t.flags & (TF.Any | TF.Unknown))) return null;
       if (!broken('sites-own-budget')) { let key = null; try { key = checker.typeToString(t); } catch { key = null; } const known = key === null ? null : seen.get(key) ?? defs[key]; if (known) return holderOf(known); } // (the lead) the spec lean read for the type already: no node of the budget
       let s = null; try { s = spec(t, 1); } catch { s = null; } return holderOf(s); };
+    // (the lead, design/tparam-answers-held.md "The declared answer") the answer the resolved signature's DECLARATION names:
+    // one of its own type parameters, or a Promise of one. The member's spec may hold an opaque leaf there (the depth or
+    // budget bound cut it where lean first met the type). LEAN_BREAK=sites-declared-answer: the spec alone, as before
+    const declaredBare = (call) => {
+      if (broken('sites-declared-answer')) return false;
+      try {
+        const d = checker.getResolvedSignature(call)?.declaration; if (!d || !d.typeParameters?.length) return false;
+        const own = (x) => !!x && !!(x.flags & TF.TypeParameter) && (x.symbol?.declarations ?? []).some((y) => d.typeParameters.includes(y));
+        const rt = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(d)); if (own(rt)) return true;
+        const inner = rt?.symbol?.name === 'Promise' ? checker.getTypeArguments(rt) : [];
+        return inner.length === 1 && own(inner[0]);
+      } catch { return false; }
+    };
     const w = (n) => {
       if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && (ts.isIdentifier(n.expression.expression) || !broken('tparam-answers-held'))) {
         const X = n.expression.expression;
         const m = (ts.isIdentifier(X) && byLocal.has(X.text) ? holderOf(byLocal.get(X.text)) : broken('tparam-answers-held') ? null : heldHolder(X))?.members?.[n.expression.name.text];
         const aidNote = AID_SITES && aidSiteNotes.length < 8 ? (() => { let sig = null, ht = null, key = null; try { sig = checker.getResolvedSignature(n); ht = checker.getTypeAtLocation(X); key = checker.typeToString(ht); } catch { /* the note says what it could read */ } if (!sig?.declaration?.typeParameters?.length) return null; const known = key === null ? null : seen.get(key) ?? defs[key]; const note = { line: sf.getLineAndCharacterOfPosition(n.getStart()).line + 1, member: n.expression.name.text, holder: String(key).slice(0, 60), holderFlags: ht?.flags ?? null, known: known?.kind ?? null, knownMembers: known?.members ? Object.keys(known.members).length : null, memberKind: m?.kind ?? null, returns: m?.returns?.kind ?? null, of: m?.returns?.of?.kind ?? null, sites: null }; aidSiteNotes.push(note); return note; })() : null; // the measuring aid
-        if (m && m.kind === 'method' && bare(m.returns) && (m.sites?.length ?? 0) < SITES) {
+        if (m && m.kind === 'method' && (bare(m.returns) || (!ts.isIdentifier(X) || !byLocal.has(X.text)) && declaredBare(n)) && (m.sites?.length ?? 0) < SITES) {
           const args = keyedArgs(n), key = JSON.stringify(args), r = args.length ? resolvedReturn(n) : null;
           if (r && !(r.flags & TF.TypeParameter) && !m.sites?.some((x) => x.file === null && JSON.stringify(x.args) === key)) (m.sites ??= []).push({ file: null, args, returns: spec(r, 1), exact: true });
         }

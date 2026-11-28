@@ -45,6 +45,21 @@ ok(!!t && t.check?.passed === t.cases && t.check?.world === 0, `the written test
   ok(BREAK || (off.listed > 0 && off.reached < off.listed), `the same class with the sites' own budget off: the reply is lean's handle again (reached ${off.reached} of ${off.listed})`);
   fs.rmSync(big, { recursive: true, force: true });
 }
+// (sites-declared-answer, design/tparam-answers-held.md "The declared answer") fixtures/tparam-answers-held/deep: the same
+// unit, where lean first meets the client's type deep in another field's type (the receiver's set holds objects that
+// hold the same client through two more records). The client's spec is read there, and the depth bound cuts the answer
+// of its generic method to an opaque leaf: by the spec alone no call is a site (3 of 8 statements).
+{
+  const statementsOf = (extra) => {
+    const e = {...env, ...(extra ? {LEAN_BREAK: [env.LEAN_BREAK, extra].filter(Boolean).join(',')} : {})};
+    const rr = spawnSync(process.execPath, [path.join(here, '..', 'check.mjs'), '--candidate', path.join(here, 'fixtures', 'tparam-answers-held', 'deep', 'candidate.ts'), '--unit', 'Api.runWith', '--n', '30', '--no-project', '--json'], {encoding: 'utf8', env: e, maxBuffer: 1 << 27});
+    let g = null; try { g = JSON.parse(rr.stdout); } catch { g = {}; }
+    return ((g.certificate?.newUnit?.records ?? []).find((x) => x.kind === 'new:proposed-test') ?? null)?.statements ?? {};
+  };
+  const on = statementsOf(null), off = statementsOf('sites-declared-answer');
+  ok(on.listed > 0 && on.reached === on.listed, `a client first met deep in another field's type: the written test still reaches every statement (reached ${on.reached} of ${on.listed})`);
+  ok(BREAK || (off.listed > 0 && off.reached < off.listed), `the same with the declared answer off: the cut spec names no type parameter and the reply is lean's handle (reached ${off.reached} of ${off.listed})`);
+}
 for (const m of failed) console.log(`FAIL ${m}`);
 console.log(`tparam-answers-held: ${checks} checks, ${failed.length} failed${BREAK ? ' (--break tparam-answers-held: expected to fail)' : ''}`);
 process.exit(failed.length ? 1 : 0);
