@@ -1765,6 +1765,7 @@ export function shapeRepairChanges(inputs, shape) {
 }
 export const GUARD_CHAINS = new Map();
 const CHAIN_DEPTH = 4;
+const COERCE_CALLS = new Set(['String', 'Number', 'Boolean']), COERCE_FORMS = new Set(['trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase', 'toLocaleLowerCase', 'toLocaleUpperCase', 'toString', 'valueOf']); // (design/creation-gates.md "A coerced read")
 export function guardChains(sf, unit, table, targets, statements = null) { // statements (design/read-chain-order.md "A statement's containers"): the unit's changed statements that are targets, [{ tag, start, end }]
   const u = (broken('implicit-ctor-plan') ? topLevelFunctions(sf).get(unit) : unitNamed(sf, unit)), node = u && (u.node ?? u.fn), out = new Map();
   if (!node) return out;
@@ -1792,6 +1793,14 @@ export function guardChains(sf, unit, table, targets, statements = null) { // st
     e = strip(e); if (!e || d > CHAIN_DEPTH) return null;
     if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) { const c = chainOf(e.expression, d); return c ? [...c, e.name.text] : null; }
     if (ts.isElementAccessExpression(e)) { const c = chainOf(e.expression, d); return c ? [...c, '[]'] : null; }
+    // (design/creation-gates.md "A coerced read") a value the unit coerces before it tests it is read where the coerced
+    // value comes from: `String(x)`, `Number(x)`, `Boolean(x)`; a text form of it (`x.trim()`, `x.toLowerCase()`); the
+    // left of `x ?? d` / `x || d`. `const id = String(args?.id ?? '').trim()` reads `args.id`. LEAN_BREAK=coerced-chains: none
+    if (!broken('coerced-chains')) {
+      if (ts.isBinaryExpression(e) && (e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || e.operatorToken.kind === ts.SyntaxKind.BarBarToken)) return chainOf(e.left, d);
+      if (ts.isCallExpression(e) && e.arguments.length === 1 && ts.isIdentifier(e.expression) && COERCE_CALLS.has(e.expression.text)) return chainOf(e.arguments[0], d);
+      if (ts.isCallExpression(e) && !e.arguments.length && ts.isPropertyAccessExpression(e.expression) && ts.isIdentifier(e.expression.name) && COERCE_FORMS.has(e.expression.name.text)) return chainOf(e.expression.expression, d);
+    }
     if (ts.isCallExpression(e)) { const c = chainOf(e.expression, d); return c && c.length ? [...c.slice(0, -1), `${c[c.length - 1]}()`] : null; }
     if (ts.isConditionalExpression(e)) return chainOf(e.whenTrue, d) ?? chainOf(e.whenFalse, d);
     if (e.kind === ts.SyntaxKind.ThisKeyword) return ['this'];
@@ -1824,8 +1833,20 @@ export function guardChains(sf, unit, table, targets, statements = null) { // st
   // up to the unit. LEAN_BREAK=statement-chains: none
   if (!broken('statement-chains')) for (const s of statements ?? []) {
     let at = null; const find = (n) => { if (n.getStart(sf) <= s.start && n.end >= s.end) { at = n; ts.forEachChild(n, find); } }; find(node);
+    // (design/creation-gates.md) a statement inside a function the unit makes (a callback it hands to a call or puts in a
+    // prop) runs only when that function was made: the conditions on the way from where it is made up to the function
+    // that makes it are containers too (an `if` or a conditional it lies in, the left of `&&` / `||` / `??` it is the
+    // right of, and each earlier `if` of a block it lies in whose branch always exits). LEAN_BREAK=creation-gates: none
+    const exits = (st) => { if (!st) return false; if (ts.isReturnStatement(st) || ts.isThrowStatement(st)) return true; if (ts.isBlock(st)) return exits(st.statements[st.statements.length - 1]); if (ts.isIfStatement(st)) return !!st.elseStatement && exits(st.thenStatement) && exits(st.elseStatement); return false; };
+    const gatesInto = (fn, chains) => { for (let c = fn, a = fn.parent; a && a !== node && !ts.isFunctionLike(a) && !ts.isSourceFile(a); c = a, a = a.parent) {
+      if (ts.isIfStatement(a) && c !== a.expression) readsInto(a.expression, chains);
+      else if (ts.isConditionalExpression(a) && c !== a.condition) readsInto(a.condition, chains);
+      else if (ts.isBinaryExpression(a) && a.right === c && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(a.operatorToken.kind)) readsInto(a.left, chains);
+      else if (ts.isBlock(a) || ts.isCaseClause(a) || ts.isDefaultClause(a)) for (const st of a.statements) { if (st === c) break; if (ts.isIfStatement(st) && exits(st.thenStatement)) readsInto(st.expression, chains); }
+    } };
     const containersInto = (from, chains) => { for (let n = from; n && n !== node && n.parent; n = n.parent) {
       const p = n.parent;
+      if ((ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && !broken('creation-gates')) gatesInto(n, chains);
       if ((ts.isForOfStatement(p) || ts.isForInStatement(p)) && p.statement === n) readsInto(p.expression, chains);
       else if ((ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && ts.isCallExpression(p) && p.arguments.includes(n) && ts.isPropertyAccessExpression(p.expression) && ts.isIdentifier(p.expression.name) && LIST_CALLBACKS.has(p.expression.name.text)) readsInto(p.expression.expression, chains);
     } return chains; };
@@ -2543,6 +2564,22 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   // leaf spends the budget before every other leaf had its first value
   const listFor = async (e) => {
     const all = (await changes(e.recipe) ?? null)?.filter((c) => !c.proposal || (proposing && ranHunk(e, c))); if (!all) return [];
+    // (design/creation-gates.md "An absent key on the way") a frontier chain into a parameter's record whose last key the
+    // record lacks (the read sits past a gate the entry's run never passed, so it is no leaf of the entry) takes a text
+    // at that key when the entry sets a sibling key of the same record to a text. LEAN_BREAK=chain-absent-keys: none
+    if (!broken('read-chain-order') && !broken('chain-absent-keys') && GUARD_CHAINS.size) {
+      const front = [...T].filter((t) => !reached.has(t) && /:s\d+$/.test(t) && GUARD_CHAINS.has(t)).flatMap((t) => GUARD_CHAINS.get(t));
+      for (const ch of front) {
+        if (ch.length < 2 || !/^param:\d+$/.test(ch[0]) || ch.slice(1).some((k) => k === '[]' || k.endsWith('()'))) continue;
+        const at = [Number(ch[0].slice(6)), ...ch.slice(1)], key = JSON.stringify(at), up = JSON.stringify(at.slice(0, -1));
+        if (all.some((c) => JSON.stringify(c.at) === key)) continue;
+        const sib = all.find((c) => c.op === 'set' && !c.also && Array.isArray(c.at) && c.at.length === at.length && JSON.stringify(c.at.slice(0, -1)) === up && typeof c.value === 'string' && c.value.length > 0);
+        if (sib) { all.push({ ...sib, at, climb: true, gate: true }); continue; }
+        if (all.some((c) => Array.isArray(c.at) && c.at[0] === at[0] && c.at.length > 1)) continue; // the record is there: its own keys are the entry's leaves
+        const text = all.find((c) => c.op === 'set' && !c.also && typeof c.value === 'string' && c.value.length > 0);
+        if (text) { let v = text.value; for (const k of at.slice(1).reverse()) v = { [k]: v }; all.push({ ...text, at: [at[0]], value: v, climb: true, gate: true }); }
+      }
+    }
     const leaves = [...new Set(all.map((c) => JSON.stringify(c.at)))];
     const turn = leaves.length ? Math.floor(rng() * leaves.length) : 0;
     const rank = new Map(leaves.map((l, i) => [l, (i - turn + leaves.length) % leaves.length]));
@@ -2645,7 +2682,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     const onceKey = o.c.once && !broken('kind-climb-once') ? `${e.root}|${JSON.stringify(o.c.at)}|${o.c.value}` : null, climbOnce = !onceKey || !climbedOnce.has(onceKey); // (lane m-hard-ask-kind-climb-once) a kind change is climbed once per start and leaf; past that it is tried, not climbed
     const repairStep = !!r.repair && repairSteps < REPAIR_STEPS; // (the lead, design/list-receivers.md "A repair is a step") the run holds a list repair its base's did not
     const useStep = !!past && ((!!o.use && (!!r.deeper || !!r.newRead)) || !!o.c.join); // (design/past-reach.md) past reach, a change at a chain the later read touches that ran more statements or read a new compared site; a join of a later lookup is a step too: the later read may need it AND a place it touches in one input
-    const idle = idleOn && r.status === 'equal' && !fresh.length && !r.further && !r.newRead && !moved && !repairStep && !useStep; // (m-hard-ask, idle-moves)
+    const idle = idleOn && r.status === 'equal' && !fresh.length && !r.further && !r.newRead && !moved && !repairStep && !useStep && !o.c.gate; // (m-hard-ask, idle-moves); (design/creation-gates.md) a gate change is no idle move
     // (lane h28-ask, design/idle-climb-own.md) a change marked `climb` (an own-methods instance, fake.mjs classAnswer
     // `~own`; a reply or a kind its own run first consumed) brings leaves no run had: what its methods answer. Its own run
     // reads equal and new nowhere (the answers are the world's plain ones), so it was an idle move and was never climbed,
