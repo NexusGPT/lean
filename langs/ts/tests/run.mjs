@@ -1045,6 +1045,7 @@ async function adviceLabels(add) {
     ['list-receivers', scriptRow('runtime', 'list-receivers', 'what a list method with a callback is called on is a list; the names its callback unpacks are members of its elements', [path.join(here, 'list-receivers.mjs')], lastLine)],
     ['diff-steps', scriptRow('runtime', 'diff-steps', 'a try whose two sides differ through another hunk is still a step of the climb', [path.join(here, 'diff-steps.mjs')], lastLine)],
     ['past-reach', scriptRow('runtime', 'past-reach', 'the search goes on past reach, aimed at what reads what the changed statement wrote', [path.join(here, 'past-reach.mjs')], lastLine)],
+    ['kind-placed', scriptRow('runtime', 'kind-placed', 'a kind set whose run compares a member of the object it made is a step', [path.join(here, 'kind-placed.mjs')], lastLine)],
     ['new-difference-cause', scriptRow('runtime', 'new-difference-cause', 'a new difference on an input that ran an open hunk names its causes', [path.join(here, 'new-difference-cause.mjs')], lastLine)],
     ['tparam-answers-held', scriptRow('runtime', 'tparam-answers-held', 'a call place names the answer of a generic method of a value the unit holds', [path.join(here, 'tparam-answers-held.mjs')], lastLine)],
     ['method-kinds', scriptRow('runtime', 'method-kinds', 'a method only one primitive kind has names the kind of its receiver', [path.join(here, 'method-kinds.mjs')], lastLine)],

@@ -35,6 +35,7 @@
   "runtime/reobserved-reach": 2,
   "runtime/new-difference-cause": 3,
   "runtime/past-reach": 3,
+  "runtime/kind-placed": 2,
   "runtime/search-trace": 1,
   "runtime/list-receivers": 1,
   "runtime/diff-steps": 3,
