@@ -1772,6 +1772,21 @@ export function shapeRepairChanges(inputs, shape) {
 export const GUARD_CHAINS = new Map();
 const CHAIN_DEPTH = 4;
 const COERCE_CALLS = new Set(['String', 'Number', 'Boolean']), COERCE_FORMS = new Set(['trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase', 'toLocaleLowerCase', 'toLocaleUpperCase', 'toString', 'valueOf']); // (design/creation-gates.md "A coerced read")
+// (design/typed-member-places.md) the world path of the first answer of a call the chain's steps up to `j` (the call
+// step, `f()`) make, rooted at `name`, a binding the file imports from a module by name (`import { name } from 'm'`,
+// `import { other as name } from 'm'`: `module:m.other`), then the member steps (`name.read()`), then `()#1`; null when
+// the root is no such import or a step on the way is an element or a call
+function importedCallPath(sf, steps, j) {
+  const name = /^([A-Za-z_$][\w$]*)(\(\))?$/.exec(steps[0] ?? '')?.[1]; if (!name) return null;
+  const mid = steps.slice(1, j + 1).map((s, i) => (i === j - 1 ? s.slice(0, -2) : s));
+  if (mid.some((s) => !/^[A-Za-z_$][\w$]*$/.test(s))) return null;
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || st.importClause?.isTypeOnly) continue;
+    const nb = st.importClause?.namedBindings, m = st.moduleSpecifier.text; if (!nb || !ts.isNamedImports(nb)) continue;
+    for (const el of nb.elements) if (!el.isTypeOnly && el.name.text === name) return `module:${[m, el.propertyName?.text ?? name, ...mid].join('.')}()#1`;
+  }
+  return null;
+}
 export function guardChains(sf, unit, table, targets, statements = null) { // statements (design/read-chain-order.md "A statement's containers"): the unit's changed statements that are targets, [{ tag, start, end }]
   const u = (broken('implicit-ctor-plan') ? topLevelFunctions(sf).get(unit) : unitNamed(sf, unit)), node = u && (u.node ?? u.fn), out = new Map();
   if (!node) return out;
@@ -1873,6 +1888,15 @@ export function guardChains(sf, unit, table, targets, statements = null) { // st
       const used = []; for (const u of uses) { readsInto(u, used); containersInto(u, used); }
       if (used.length) out.set(`${s.tag}>`, used.slice(0, 16));
     }
+  }
+  // (design/typed-member-places.md) a chain that starts at the answer of a call of a function the file imports by name
+  // (`f()`, `a`: the name neither a parameter nor a local of the unit) reads a member of what the world answered that
+  // call, at `module:<specifier>.<name>()#<n>` (fake.mjs request): the chain carries that place for the first call,
+  // non-enumerable (`world`), its steps unchanged. LEAN_BREAK=typed-member-places: none
+  if (!broken('typed-member-places')) for (const cs of out.values()) for (const c of cs) {
+    const j = c.findIndex((s) => typeof s === 'string' && s.endsWith('()')), root = typeof c[0] === 'string' ? c[0].replace(/\(\)$/, '') : '';
+    if (j < 0 || c.world || params.has(root) || binds.has(root)) continue;
+    const w = importedCallPath(sf, c, j); if (w) Object.defineProperty(c, 'world', { value: { path: w, keys: c.slice(j + 1) } });
   }
   return out;
 }
@@ -2584,6 +2608,20 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
         if (all.some((c) => Array.isArray(c.at) && c.at[0] === at[0] && c.at.length > 1)) continue; // the record is there: its own keys are the entry's leaves
         const text = all.find((c) => c.op === 'set' && !c.also && typeof c.value === 'string' && c.value.length > 0);
         if (text) { let v = text.value; for (const k of at.slice(1).reverse()) v = { [k]: v }; all.push({ ...text, at: [at[0]], value: v, climb: true, gate: true }); }
+      }
+    }
+    // (design/typed-member-places.md) a frontier chain into the world's answer of an imported function's call (guardChains
+    // `world`) names a place in that answer: the answer's path, then the chain's keys (fake.mjs edited sets a member of a
+    // plain answer, a typed record's). It takes null there, in the meets' tier: the absent value turns a truth test of
+    // it and takes a nullish arm, which no draw of a typed answer whose member is always truthy gives.
+    // LEAN_BREAK=typed-member-places: none
+    if (!broken('read-chain-order') && !broken('typed-member-places') && GUARD_CHAINS.size) {
+      const front = [...T].filter((t) => !reached.has(t) && GUARD_CHAINS.has(t) && (other(t) ? e.hits?.has?.(other(t)) : /:s\d+$/.test(t) && !broken('statement-chains'))).flatMap((t) => GUARD_CHAINS.get(t));
+      for (const ch of front) {
+        if (!ch.world || !ch.world.keys.length || ch.world.keys.some((k) => k === '[]' || String(k).endsWith('()'))) continue;
+        const at = ['world', ch.world.path, ...ch.world.keys], key = JSON.stringify(at);
+        if (all.some((c) => c.op === 'world' && c.value === null && JSON.stringify(c.at) === key)) continue;
+        all.push({ at, op: 'world', value: null, tier: MEET_TIER, gate: true, memberPlace: true });
       }
     }
     const leaves = [...new Set(all.map((c) => JSON.stringify(c.at)))];
