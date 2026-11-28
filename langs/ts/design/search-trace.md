@@ -31,6 +31,16 @@ form; absent when the search made 300 tries or fewer). The row's reach words car
 the pair tests/fixtures/copy-source/spread_member with `LEAN_BREAK=copy-source --n 80`: tried 1040, `trace` 300
 entries (tries 1 to 300), `traceTail` 300 entries (tries 741 to 1040), verdict PASS-bounded as without the setting.
 
+## What an order compare held (the lead, 28 Nov)
+
+Read on a real case (trace trial hs400a): the search reached the callback that holds the planted order compare, the
+two sides still agreed, and the trace could not say what the compared value was (a text, a number, lean's handle: three
+different missing rules). Under the setting the end words of a try now end with `; compares: @L left ~ right ; ...`:
+for each order compare the candidate's run passed, by the compare's line, one word per side at its last pass (the kind
+and, for a primitive, the value; lean's handle by its path), at most 12 lines a run and 700 characters. The compare's
+table entry holds its line and its right probe is handed that line only under the setting; without it nothing is
+emitted, kept or printed.
+
 ## Test
 
 tests/search-trace.mjs: the pair url_callee2 run with and without the setting, each in a process of its own.

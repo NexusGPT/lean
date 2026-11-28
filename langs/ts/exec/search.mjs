@@ -949,7 +949,7 @@ export function meetTable(sf, spans) {
       else if (ts.isBinaryExpression(n) && BOUND_OPS.has(n.operatorToken.kind) && !broken('hs-meet-bound')) {
         const ops = [];
         for (const [side, sign] of [[n.left, 1], [n.right, -1]]) { const e = unparen(side); if (ts.isBinaryExpression(e) && [ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken].includes(e.operatorToken.kind)) { ops.push({ node: e.left, sign }); ops.push({ node: e.right, sign: e.operatorToken.kind === ts.SyntaxKind.MinusToken ? -sign : sign }); } else ops.push({ node: side, sign }); }
-        out.push({ k: out.length, key: keyOf(n), kind: 'bound', operands: ops.map((o) => ({ key: keyOf(o.node), sign: o.sign })) });
+        out.push({ k: out.length, key: keyOf(n), kind: 'bound', operands: ops.map((o) => ({ key: keyOf(o.node), sign: o.sign })), ...(MEASURE_SEARCH ? { line: sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1 } : {}) }); /* line (design/search-trace.md "What an order compare held"): the measuring aid alone */
       }
       // (lane m-reach, design/m-reach-class-meets.md) a class test `x instanceof C` whose two sides are names: the probe
       // `state.mr` (run.mjs) is handed both before the test runs, and a handle that is no object of the class meets it
@@ -1205,7 +1205,7 @@ export function meetMarks(sites, abs, stateName) {
       const inChain = (x) => !!x && !broken('meet-chain') && !!(x.flags & ts.NodeFlags.OptionalChain);
       if (e.kind === 'keyed' && ts.isElementAccessExpression(o) && inChain(o.expression)) return n;
       if (e.kind === 'lookup' && ts.isCallExpression(o) && ts.isPropertyAccessExpression(o.expression) && inChain(o.expression.expression)) return n;
-      if (e.kind === 'bound' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('rl', e.k, n.left), n.operatorToken, call('rr', e.k, n.right));
+      if (e.kind === 'bound' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('rl', e.k, n.left), n.operatorToken, e.line ? f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'rr'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n.right, f.createNumericLiteral(e.line)]) : call('rr', e.k, n.right)); /* e.line: the measuring aid's (the right probe is handed the compare's line) */
       if (e.kind === 'compare' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ml', e.k, n.left), n.operatorToken, call('m', e.k, n.right));
       if (e.kind === 'class' && ts.isBinaryExpression(n)) return f.createParenthesizedExpression(f.createCommaListExpression([f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mr'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n.left, n.right]), n])); // (lane m-reach) a class test: its two names to the probe, then the test, whole
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
