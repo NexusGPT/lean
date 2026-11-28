@@ -1205,6 +1205,29 @@ function settleWeak(seen, share) { // an entry's value may reach a key or a map 
   }
 }
 const labelOnly = (v) => { try { const d = Object.getOwnPropertyDescriptor(v, Symbol.toStringTag), p = Object.getPrototypeOf(v); return !!d && 'value' in d && typeof d.value === 'string' && (p === null || Object.getPrototypeOf(p) === null); } catch { return false; } };
+// (lane h28-ask, design/render-program-class.md) an object whose tag a class OF THE PROGRAM names (a Symbol.toStringTag
+// its prototype holds: a stream writer, a reader, a controller written in the code under check) has no internal slots:
+// every constructor on its prototype chain, up to a realm's Object.prototype, is a function of a sandbox realm (its
+// prototype chain reaches a sandbox's Function.prototype, bindRealm), not native code, and its text declares no private
+// name (`#x`, a field reflection cannot read; the loader emits ES2020, where it is a WeakMap reached through the
+// compiler's `__classPrivateFieldGet`/`__classPrivateFieldSet`, so that emit is read as a private name too). Its state is then what lean already renders of any instance of a class
+// (its own properties, the hidden and symbol-keyed ones included, and its prototypes' data), so it is read whole: the
+// tag as `$tag`, never the mark { $unreadable }. A built-in, a class that extends one, a fake, or a class with a private
+// name keeps the mark (no same is claimed). LEAN_BREAK=render-program-class: the mark, as before
+const PRIVATE_NAME = /(^|[^\w$])#[A-Za-z_$]|__classPrivateField(Get|Set|In)\b/;
+const sandboxFunction = (f) => { try { for (let q = Object.getPrototypeOf(f), i = 0; q && i < 16; q = Object.getPrototypeOf(q), i++) if (realmEnvs.has(q)) return true; } catch { return false; } return false; };
+const programClassOnly = (v) => {
+  if (broken('render-program-class')) return false;
+  try {
+    let p = Object.getPrototypeOf(v), levels = 0;
+    for (; p && Object.getPrototypeOf(p) !== null && levels < 16; p = Object.getPrototypeOf(p), levels++) {
+      const d = Object.getOwnPropertyDescriptor(p, 'constructor');
+      if (!d || !('value' in d) || typeof d.value !== 'function' || d.value.__isFake || nativeText(d.value) || !sandboxFunction(d.value)) return false;
+      if (PRIVATE_NAME.test(Function.prototype.toString.call(d.value))) return false;
+    }
+    return levels > 0 && !!p && Object.getPrototypeOf(p) === null;
+  } catch { return false; }
+};
 const builtinPrototype = (p) => { try { const d = Object.getOwnPropertyDescriptor(p, 'constructor'); return !!d && typeof d.value === 'function' && /\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(d.value)); } catch { return true; } };
 const symbolKey = (k) => (Symbol.keyFor(k) !== undefined ? `@@for:${Symbol.keyFor(k)}` : `@@${k.description ?? ''}`);
 export function render(v, depth = 0, seen = new Set(), share = null) {
@@ -1377,7 +1400,7 @@ function renderBody(v, depth, seen, share) {
     // a WeakMap) is restated by its constructor where one call does (a box by its primitive, a view by its bytes) and has
     // no source otherwise, never `{}`. LEAN_BREAK=value-round-trip: the plain form, as before
     if (roundTrip() && proto === null) return kindOf(out, { kind: 'no-prototype' });
-    if (roundTrip() && tag !== '[object Object]' && tag !== '[object Arguments]') { const sk = slotsKind(v, tag.slice(8, -1), depth, seen, share); if (!renderTotal() || tag === '[object Module]') return kindOf(out, sk); return kindOf(sk.kind === 'box' ? { ...out, $box: sk.value } : sk.kind === 'view' ? { ...out, $view: sk.bytes } : (tag === '[object WeakMap]' || tag === '[object WeakSet]') && walk && weakCounts.has(v) ? weakPlace(out, v, depth, tag === '[object WeakSet]') : labelOnly(v) && !broken('render-tagged-plain') ? { ...out, $tag: sk.name } : { ...out, ...unreadable(sk.name) }, sk); } // (render-total) a box by its primitive, a view by its bytes, a module namespace by its exports (its fields); any other kind of slots: a mark
+    if (roundTrip() && tag !== '[object Object]' && tag !== '[object Arguments]') { const sk = slotsKind(v, tag.slice(8, -1), depth, seen, share); if (!renderTotal() || tag === '[object Module]') return kindOf(out, sk); return kindOf(sk.kind === 'box' ? { ...out, $box: sk.value } : sk.kind === 'view' ? { ...out, $view: sk.bytes } : (tag === '[object WeakMap]' || tag === '[object WeakSet]') && walk && weakCounts.has(v) ? weakPlace(out, v, depth, tag === '[object WeakSet]') : (labelOnly(v) && !broken('render-tagged-plain')) || programClassOnly(v) ? { ...out, $tag: sk.name } : { ...out, ...unreadable(sk.name) }, sk); } // (render-total) a box by its primitive, a view by its bytes, a module namespace by its exports (its fields); any other kind of slots: a mark
     if (proto && Object.getPrototypeOf(proto) !== null && typeof proto.constructor === 'function' && proto.constructor.name) return kindOf(out, { kind: 'instance', name: proto.constructor.name, ctor: proto.constructor });
   } catch { /* a value whose reading throws keeps its plain form */ }
   return out;
