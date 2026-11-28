@@ -1824,8 +1824,20 @@ export function guardChains(sf, unit, table, targets, statements = null) { // st
   // up to the unit. LEAN_BREAK=statement-chains: none
   if (!broken('statement-chains')) for (const s of statements ?? []) {
     let at = null; const find = (n) => { if (n.getStart(sf) <= s.start && n.end >= s.end) { at = n; ts.forEachChild(n, find); } }; find(node);
+    // (design/creation-gates.md) a statement inside a function the unit makes (a callback it hands to a call or puts in a
+    // prop) runs only when that function was made: the conditions on the way from where it is made up to the function
+    // that makes it are containers too (an `if` or a conditional it lies in, the left of `&&` / `||` / `??` it is the
+    // right of, and each earlier `if` of a block it lies in whose branch always exits). LEAN_BREAK=creation-gates: none
+    const exits = (st) => { if (!st) return false; if (ts.isReturnStatement(st) || ts.isThrowStatement(st)) return true; if (ts.isBlock(st)) return exits(st.statements[st.statements.length - 1]); if (ts.isIfStatement(st)) return !!st.elseStatement && exits(st.thenStatement) && exits(st.elseStatement); return false; };
+    const gatesInto = (fn, chains) => { for (let c = fn, a = fn.parent; a && a !== node && !ts.isFunctionLike(a) && !ts.isSourceFile(a); c = a, a = a.parent) {
+      if (ts.isIfStatement(a) && c !== a.expression) readsInto(a.expression, chains);
+      else if (ts.isConditionalExpression(a) && c !== a.condition) readsInto(a.condition, chains);
+      else if (ts.isBinaryExpression(a) && a.right === c && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(a.operatorToken.kind)) readsInto(a.left, chains);
+      else if (ts.isBlock(a) || ts.isCaseClause(a) || ts.isDefaultClause(a)) for (const st of a.statements) { if (st === c) break; if (ts.isIfStatement(st) && exits(st.thenStatement)) readsInto(st.expression, chains); }
+    } };
     const containersInto = (from, chains) => { for (let n = from; n && n !== node && n.parent; n = n.parent) {
       const p = n.parent;
+      if ((ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && !broken('creation-gates')) gatesInto(n, chains);
       if ((ts.isForOfStatement(p) || ts.isForInStatement(p)) && p.statement === n) readsInto(p.expression, chains);
       else if ((ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && ts.isCallExpression(p) && p.arguments.includes(n) && ts.isPropertyAccessExpression(p.expression) && ts.isIdentifier(p.expression.name) && LIST_CALLBACKS.has(p.expression.name.text)) readsInto(p.expression.expression, chains);
     } return chains; };
@@ -1854,7 +1866,9 @@ export function guardChains(sf, unit, table, targets, statements = null) { // st
 // a call's answer count dropped, `argN` as `param:N`
 export function placeSteps(at) {
   if (!Array.isArray(at) || !at.length) return [];
-  if (at[0] === 'world') { const p = String(at[1] ?? ''); const steps = p.replace(/^module:[^.]*\./, '').replace(/#\d+/g, '').replace(/\[\d+\]/g, '.[]').split('.').filter(Boolean).map((x) => (/^arg\d+$/.test(x) ? `param:${x.slice(3)}` : x)); return [...steps, ...at.slice(2).map((k) => (typeof k === 'number' ? '[]' : String(k)))]; }
+  // (design/creation-gates.md "A module place") a relative specifier holds dots (`module:../hooks/x.js.useX()#1`): its
+  // leading `./` / `../` steps and its file extension are part of it. LEAN_BREAK=module-place-steps: the first dot ends it
+  if (at[0] === 'world') { const p = String(at[1] ?? ''); const steps = p.replace(broken('module-place-steps') ? /^module:[^.]*\./ : /^module:(?:\.{1,2}\/)*[^.]*(?:\.(?:[cm]?[jt]sx?|json))?\./, '').replace(/#\d+/g, '').replace(/\[\d+\]/g, '.[]').split('.').filter(Boolean).map((x) => (/^arg\d+$/.test(x) ? `param:${x.slice(3)}` : x)); return [...steps, ...at.slice(2).map((k) => (typeof k === 'number' ? '[]' : String(k)))]; }
   if (typeof at[0] !== 'number') return [];
   return [`param:${at[0]}`, ...at.slice(1).map((k) => (typeof k === 'number' ? '[]' : String(k)))];
 }
