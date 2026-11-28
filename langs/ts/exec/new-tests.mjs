@@ -12,6 +12,7 @@ import { isBuiltin } from 'node:module';
 import { ts } from '../common.mjs';
 import { Environment, BudgetError, render, isTimeout, constructedWith } from './fake.mjs';
 import { guardedCall } from './run.mjs';
+import { MEASURE_SEARCH } from './search.mjs'; // (design/search-trace.md) the measuring aid: where a test file's load threw
 import { setVirtual, hasVirtual } from './new-unit.mjs';
 import { broken } from '../break.mjs'; import { RUNNER_TABLE, runnerRow, runnersWith, scriptRun, mockRow, PACKAGE_MODELS } from './runner-table.mjs'; // the one --break convention (A6; names in tests/break.mjs); (lane m-reach) the runner dialect table
 import fs from 'node:fs';
@@ -1252,7 +1253,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       if (mocks) { state.mocked = await mockModules(file, text, runner.api.vi, !!texts?.has(file)); for (const [spec, value] of state.mocked) runner.modules[spec] = value; }
       loaded = await load(file, env, { allow: new Set([file]), globals: { ...runner.api, ...dialectGlobals(file, runner), ...(observe ? { [observe.slot]: observe.api } : {}) }, modules: runner.modules, unstated: runner.unstated, ...(pm?.reads ? { beforeLink: ({ original }) => runPrFactories(pm, state, runner.modules, env, Math.max(ms * 5, 5000), original), originalMember: (spec) => state.originalMembers?.get(spec) ?? null } : {}), onContext: (g) => { state.global = g; if (mocks || pr) settableStatics(g, 'AbortSignal'); if (state.mocked?.preamble?.length) runPreamble(state.mocked.preamble, env, state, Math.max(ms * 5, 5000)); if (pm && (pm.specs.length || pm.hoisted)) installPrMocks(pm, g, runner.api.vi, state, runner.modules, env, Math.max(ms * 5, 5000)); }, onReset: (reset) => { state.resetModules = reset; } });
     }
-    catch (e) { if (e instanceof Gap) { cover(file, `not modelled: ${e.gap}`); summary.notModelled++; continue; } cover(file, `the test file did not load: ${String(e?.message ?? e).slice(0, 200)}`); continue; }
+    catch (e) { if (e instanceof Gap) { cover(file, `not modelled: ${e.gap}`); summary.notModelled++; continue; } cover(file, `the test file did not load: ${String(e?.message ?? e).slice(0, 200)}${MEASURE_SEARCH ? ` [at: ${String(e?.stack ?? '').split('\n').filter((l) => /^\s+at /.test(l) && !/[\\/]exec[\\/]|node:|[\\/]node_modules[\\/]typescript/.test(l)).slice(0, 3).map((l) => l.trim().slice(3, 170)).join(' | ')}]` : ''}`); continue; } // the frames with the measuring aid alone
     if (testFiles.length === 1 && !pr && loaded.loadWorld && !state.mocked?.size) loadWorld = loaded.loadWorld(candidate);
     const replaced = !pr ? [] : [...new Set([...text.matchAll(new RegExp(MOCKS.source, 'g'))].map((m) => m[0].replace(/\s+/g, '')).concat(/['"]((?:vitest|jest)-mock-extended)['"]/.exec(text)?.[1] ?? []))]; // (lane hs-pr-test-mocks) the runner API the file replaced through, the mock objects' package too
     if (pm) { const missed = [...pm.targets].find(([, t]) => t.file && loaded.graph?.includes(t.file) && (!loaded.originals?.includes(t.file) || loaded.metUnmocked?.includes(t.file))); if (missed) { cover(file, `not modelled: a module mock of ${missed[0]} that an importer of the graph does not meet (the module loaded as itself)`); summary.notModelled++; continue; } }

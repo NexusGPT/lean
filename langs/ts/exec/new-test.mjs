@@ -4045,7 +4045,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
     return cover(via + (asked ? `${cases.length} call(s), ${asked} of them asking lean's world, none a test can restate: ${counted}${why}${differ}` : `${closed} closed call(s), none a test can restate by value: ${counted}${why}${differ}`) + recvNote, { ...(own ? { receiver: { class: own.class, tried: receivers } } : {}), ...(refusals.length ? { surfaces: [...new Set(refusals)].slice(0, 4) } : {}), ...(through ? { through: { tried: through.tried } } : {}), ...searched, ...(reobserved.tried ? { reobserved: reobservedNote() } : {}) });
   };
   const reobserved = { tried: 0, dropped: 0, unverified: 0, redrawn: 0, untyped: 0, untypedFirst: null, first: null };
-  const reobservedNote = () => ({ tried: reobserved.tried, dropped: reobserved.dropped, unverified: reobserved.unverified, ...(reobserved.redrawn ? { redrawn: reobserved.redrawn } : {}), ...(reobserved.untyped ? { untyped: reobserved.untyped, untypedFirst: reobserved.untypedFirst } : {}), ...(reobserved.first ? { first: reobserved.first } : {}) });
+  const reobservedNote = () => ({ tried: reobserved.tried, dropped: reobserved.dropped, unverified: reobserved.unverified, ...(reobserved.redrawn ? { redrawn: reobserved.redrawn } : {}), ...(reobserved.untyped ? { untyped: reobserved.untyped, untypedFirst: reobserved.untypedFirst } : {}), ...(reobserved.first ? { first: reobserved.first } : {}), ...(reobserved.firstHead ? { firstHead: reobserved.firstHead } : {}) }); // firstHead (design/search-trace.md): the measuring aid, the mocks of the first dropped case's test
   if (!usable.length) { const refusal = noneLeft(); return observedRecord(refusal) ?? refusal; }
   // (lane r3-react-reader, design/hooks-in-render.md) a unit whose own body calls a React hook (hookCaller: a component, a
   // custom hook) throws on a plain call in the runner, outside a render (React's dispatcher is null: "Cannot read properties
@@ -4242,7 +4242,8 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
       if (await redraw(c, built, r)) { verdicts.set(c, true); reobserved.redrawn++; dropped = true; continue; } // (lane hs-literal-redraw) kept on its literals: the mutants run again on it
       dropped = true; reobserved.dropped++; for (const t of c.reached ?? []) lostReach.add(t); const w = c.standIn ? 'standInOutcome' : 'handleOutcome'; whys.set(w, (whys.get(w) ?? 0) + 1);
       const m = c.outcome.threw?.message, fault = typeof m === 'string' && m.startsWith('fault: ') ? ` (lean's seeded fault at ${m.slice(7)}, met past the handle)` : '';
-      reobserved.first ??= `${c.standIn ? 'a stand-in\'s outcome' : 'a handle\'s outcome'}: on lean's handle the call ${Object.hasOwn(c.outcome, 'threw') ? `threw ${JSON.stringify(c.outcome.threw)}${fault}` : `returned ${JSON.stringify(c.outcome.returned)}`}; on the test's literal input ${r.why[0] ?? 'the case did not run'}`.slice(0, 300);
+      reobserved.first ??= `${c.standIn ? 'a stand-in\'s outcome' : 'a handle\'s outcome'}: on lean's handle the call ${Object.hasOwn(c.outcome, 'threw') ? `threw ${JSON.stringify(c.outcome.threw)}${fault}` : `returned ${JSON.stringify(c.outcome.returned)}`}; on the test's literal input ${r.why[0] ?? 'the case did not run'}`.slice(0, MEASURE_SEARCH ? 900 : 300);
+      if (MEASURE_SEARCH && reobserved.firstHead === undefined) reobserved.firstHead = String(built?.text ?? '').split('\ndescribe(')[0].slice(0, 2500); // (design/search-trace.md) the measuring aid alone reads it
     }
     if (dropped) usable = usable.filter((c) => verdicts.get(c) !== false);
     return dropped;
