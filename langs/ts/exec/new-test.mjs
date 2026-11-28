@@ -967,7 +967,7 @@ function inputOf(a, handles) {
   const segs = lists ? segmentsOf(rest) : /^\.[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(rest) ? rest.slice(1).split('.') : null;
   if (!segs) return refuse('a member of an argument read by index or through a call');
   if (a.op !== 'get' && a.op !== 'call') return refuse('an argument constructed');
-  if (heldFake(a)) return broken('w9ec-held-handle') && !heldMember(a) ? refuse('the unit holds a handle the argument answered as a value') : { kind: 'input', root, segs, held: true, ...(heldMember(a) ? { holds: a.path } : {}) }; // (lane w9ec) a handle held unread prints as {}; (lane w9ed) a member held whole is a handle the test restates (`holds`)
+  if (heldFake(a)) return broken('w9ec-held-handle') && !heldMember(a) ? refuse('the unit holds a handle the argument answered as a value') : { kind: 'input', root, segs, held: true, ...(heldMember(a) ? { holds: a.path } : !broken('held-refs') && typeof a.shown.returns.$fake === 'string' ? { heldOf: a.shown.returns.$fake } : {}) } /* heldOf (the lead, design/held-refs.md): the other place whose handle answered */; // (lane w9ec) a handle held unread prints as {}; (lane w9ed) a member held whole is a handle the test restates (`holds`)
   return { kind: 'input', root, segs };
 }
 // (lane w9ed, design/w9ed-stand-in-shape.md) a member of an input handle that lean answered with a handle of its own, the
@@ -1254,6 +1254,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   const loadMade = !loads || broken('hs-load-closers-2-load-made') ? [] : (c.load?.made ?? []).filter((m) => loads.has(m.spec) && !m.atLoad);
   const madeAtLoad = (p) => loadMade.find((m) => p !== m.path && [...BELOW].some((x) => p.startsWith(`${m.path}${x}`)));
   c.loadMade = [];
+  c.oneWith = null; // (the lead, design/held-refs.md) a package's value an input's handle answered: the input's path -> the package's
   const takeLoadMade = (p) => { const m = madeAtLoad(p); if (m && !made.includes(m.path)) { made.push(m.path); c.loadMade.push(m); } };
   for (const t of w.trace) takeLoadMade(t.path);
   for (const [k, a] of w.answers.entries()) {
@@ -1264,7 +1265,11 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
     // (lane w9ec) a read below a handle the test restates (an input's, one the world made) is that handle's, before a load
     // stub's or a package's: the handle's literal holds it (LEAN_BREAK=w9ec-made-reads: the package's reading first, as before)
     const own = broken('w9ec-made-reads') ? null : inputOf(a, [...handles, ...made]);
-    if (!own && loads && loads.has(heldRead(a, c.world.graph?.load?.links))) continue; // (lane w9cq) the load stub's handle answers the read
+    if (!own && loads && loads.has(heldRead(a, c.world.graph?.load?.links))) { // (lane w9cq) the load stub's handle answers the read
+      // (the lead, design/held-refs.md) unless a handle of an input answered it (the search made the package's value one object with an input's member): the pair is kept
+      const f = a.op === 'get' && !broken('held-refs') ? a.shown?.returns?.$fake : null;
+      if (typeof f === 'string' && f !== a.path && [...handles, ...made].some((h) => f === h || f.startsWith(`${h}.`) || f.startsWith(`${h}[`))) (c.oneWith ??= new Map()).set(f, a.path);
+      continue; }
     if (!own && a.op === 'get' && a.path.startsWith('module:') && a.shown?.returns && typeof a.shown.returns === 'object' && Object.hasOwn(a.shown.returns, '$fake')) return { refused: `get ${a.path}: the unit holds a handle of the package as a value`, entry: a };
     if (a.callback && !(runs && ranByStub(a))) return { refused: `${a.op} ${a.path}: the unit hands the world a function, which a stub would have to run`, entry: a };
     if (a.callback && (dialect === 'node:test' || dialect === 'mocha') && !mocks && !inputOf(a, [...handles, ...made])) return { refused: `${a.op} ${a.path}: a stub that runs the functions it is handed is written with the runner's mocks, which ${dialect} has not by default`, entry: a };
@@ -1782,6 +1787,19 @@ const namesLiteral = (a) => !!a?.lazy && !broken('hs-http-server');
 const ranThunk = (shown, a, typed) => (a && ranByStub(a) && a.ran.length ? ranOnce(a, thunkOf(shown), inputName, typed) : thunkOf(shown));
 const thunkOf = (shown) => (Object.hasOwn(shown, 'returns') ? `() => ${answerSource(shown.returns)}` : Object.hasOwn(shown, 'throws') ? `() => { throw ${answerSource(shown.throws)}; }` : Object.hasOwn(shown, 'resolves') ? `() => Promise.resolve(${answerSource(shown.resolves)})` : `() => Promise.reject(${answerSource(shown.rejects)})`);
 const aliasOf = (spec) => `stub_${spec.replace(/[^\w$]+/g, '_')}`;
+// (the lead, design/held-refs.md) `module:<specifier>.<member>...` of a package the test's load stubs, as the test reads
+// it: the stub's name and the members (boundOf names the outcome's module handles the same way)
+export function stubMemberExpr(p, loads, dialect) {
+  if (!loads || typeof p !== 'string' || !p.startsWith('module:')) return null;
+  const spec = [...loads].filter((x) => p.startsWith(`module:${x}.`)).sort((a, b) => b.length - a.length)[0];
+  if (!spec) return null;
+  const rest = p.slice(`module:${spec}`.length);
+  if (!/^(?:\.[A-Za-z_$][\w$]*)+$/.test(rest)) return null;
+  const segs = rest.split('.').filter(Boolean); if (segs[0] === 'default') segs.shift();
+  if (!segs.length) return null;
+  const viaDefault = runnerRow(dialect)?.interop === true && !broken('handle-protocols') && !broken('default-member-expr');
+  return { spec, expr: `${aliasOf(spec)}${viaDefault ? '.default' : ''}.${segs.join('.')}` };
+}
 const keyOf = (a) => (a.kind === 'module' ? `module ${a.spec} ${a.member}` : a.kind === 'global' ? `global ${a.name}` : a.kind === 'member' ? `member ${a.global} ${a.member} ${a.op}` : a.kind === 'method' ? `method ${a.name}` : a.kind);
 
 // (design/stated-collections.md) the input literals in an order where each one another literal holds by name (`$input`
@@ -1827,6 +1845,8 @@ function inputsOf(c, D, before, targets, out, typed = false) {
         node = node.$node[sgm] ??= { $node: {}, $path: pathOf(node.$path, sgm) }; if (!node.$node) throw new Error(`${a.path}: a member read both as a value and coerced`); } (node.$coerce ??= []).push(a); out.stubs++; continue; } // (lane hs-coerced-handles)
       const last = segs.at(-1), have = node.$node[last];
       if (a.held && have?.$calls && !broken('function-members')) continue; // (design/function-members.md) the member held is the mock its calls built
+      if (a.held && a.heldOf) { const b = c.bound?.get(a.heldOf); // (the lead, design/held-refs.md) a stubbed module's handle answered the member: it is the stub's own member, by its name
+        if (b?.spec && b.expr && (!have || have.$ref === b.expr)) { if (!have) { node.$node[last] = { $ref: b.expr }; out.stubs++; } continue; } }
       if (a.held) { if (have && !have.$node) throw new Error(`${a.path}: a member read both as a value and as a handle`); if (!have) { node.$node[last] = { $node: {}, $path: pathOf(node.$path, last) }; out.stubs++; } continue; } // (lane w9ec) a handle held unread
       if (a.op === 'get') { if (have && !Object.hasOwn(have, '$value')) throw new Error(`${a.path}: a member read both as a value and as a handle`); if (!have) { node.$node[last] = { $value: a.shown.returns }; out.stubs++; } }
       else { if (have && !have.$calls && a.fnMember && have.$node && !Object.keys(have.$node).length && !broken('function-members')) delete node.$node[last]; // (design/function-members.md) held unread, then called: the member is the mock
@@ -4061,6 +4081,12 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
     if (w.refused) return no(drivesAsk(c, spied) ? 'driveWorld' : 'stub', MEASURE_SEARCH && drivesAsk(c, spied) ? `${w.refused} [${aidView}] [driven: ${[...AID_DRIVE_FNS].map(([k, t]) => `#${k} ${t.replace(/__lean_site[^;]*;\s*/g, '')}`).join(' | ').slice(0, 420)}]` : w.refused); // a drive that asked the world: the drive's reason first (lane w9am)
     if (heldMade) { const bound = new Map(c.bound ?? []); for (const h of c.made ?? []) if (fakesIn(outcome).has(h)) bound.set(h, { expr: inputName(h) }); if (outcomeWorld(bound)) return outcomeNo(); c.bound = bound; } // (lane hs-http-server) the outcome's handles the stubs made
     c.worldAnswers = w.answers; c.timers = w.timers ?? null; // (lane hs-writer-timers) the fake timers' plan of the case
+    // (the lead, design/held-refs.md) a member of an input that a handle of a stubbed module answered (the search made the
+    // two one object: `ref:<its path>`): named as the outcome's module handles are. LEAN_BREAK=held-refs: an empty object
+    for (const [q, p] of c.oneWith ?? []) { // the other direction: the package's value was answered by the input's handle at q; written as the input's member being the stub's, when the case read nothing below it
+      if ((c.worldAnswers ?? []).some((x) => x.kind === 'input' && typeof x.path === 'string' && x.path !== q && [`${q}.`, `${q}[`, `${q}(`].some((s) => x.path.startsWith(s)))) continue;
+      for (const x of c.worldAnswers ?? []) if (x.kind === 'input' && x.held && x.path === q && !x.heldOf) x.heldOf = p; }
+    for (const a of c.worldAnswers ?? []) { if (a.kind !== 'input' || !a.held || !a.heldOf || c.bound?.has(a.heldOf)) continue; const b = stubMemberExpr(a.heldOf, loads, dialect); if (b) (c.bound ??= new Map()).set(a.heldOf, b); }
     if (handles.length) { c.argsShown = inputArgs(c.args, handles); if (c.receiver?.args) c.receiver.argsShown = inputArgs(c.receiver.args, handles); }
     // (lane r3-fake-throws) a case that threw after its run read a test runner's own module (vitest, @jest/globals, …) is
     // no stated case: the draw answered that module with lean's handle (`jest.fn()` a handle, its `.mockReturnValue` then
