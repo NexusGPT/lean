@@ -22,6 +22,16 @@ ok(!!t && !(st.missed ?? []).includes(26) && !(st.missed ?? []).includes(34), `t
 ok(!!t && /toHaveBeenNthCalledWith\(1, expect\.anything\(\)\)/.test(String(t.text)), `the spy's call is stated with expect.anything() for the object the unit built (${said})`);
 ok(!!t && t.check?.passed === t.cases && t.check?.world === 0, `the written test passes under lean's runner model, every case (${said})`);
 ok(!!t && !(st.survivors ?? []).some((x) => x.line === 26), `a planted drop of the removal at line 26 does not survive (${said})`);
+// (part 5, the recorder dialects) fixtures/handed-instances/node-runner: a package that runs node's own runner (a spy is a
+// recorder written by hand, no `expect.anything()`), unit `Api.runWith`: the receiver's set must hold the input, the unit
+// builds a `Snap` around a function, adds it to the set, hands it to the callback and disposes it. Without the rule every
+// case that runs the method whole is refused (no source for the function): the written test reaches 2 of 8 statements.
+const r2 = spawnSync(process.execPath, [path.join(here, '..', 'check.mjs'), '--candidate', path.join(here, 'fixtures', 'handed-instances', 'node-runner', 'candidate.ts'), '--unit', 'Api.runWith', '--n', '30', '--no-project', '--json'], {encoding: 'utf8', env, maxBuffer: 1 << 27});
+let f2 = null; try { f2 = JSON.parse(r2.stdout); } catch { f2 = {verdict: `unparsed (exit ${r2.status}): ${String(r2.stderr).slice(-200)}`}; }
+const t2 = (f2.certificate?.newUnit?.records ?? []).find((x) => x.kind === 'new:proposed-test') ?? null, st2 = t2?.statements ?? {};
+const said2 = JSON.stringify({verdict: f2.verdict, dialect: t2?.dialect ?? null, cases: t2?.cases ?? null, reached: st2.reached ?? null, listed: st2.listed ?? null, missed: st2.missed ?? null, check: t2?.check ?? null}).slice(0, 500);
+ok(!!t2 && t2.dialect === 'node:test' && st2.listed > 0 && st2.reached === st2.listed && t2.check?.passed === t2.cases && t2.check?.world === 0, `node's runner: the written test reaches every statement and passes under lean's runner model (${said2})`);
+ok(!!t2 && /assert\.strictEqual\(\w+Calls\.length, 1\);\s+assert\.strictEqual\(\w+Calls\[0\]\.length, 1\);/.test(String(t2.text)), `node's runner: the recorder's call is asserted by its count and its number of arguments (${said2})`);
 for (const m of failed) console.log(`FAIL ${m}`);
 console.log(`handed-instances: ${checks} checks, ${failed.length} failed${BREAK ? ' (--break handed-instances: expected to fail)' : ''}`);
 process.exit(failed.length ? 1 : 0);

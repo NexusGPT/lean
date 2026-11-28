@@ -24,10 +24,21 @@ for the callback's handle; stand-in: tests/fixtures/handed-instances):
 2. A callback's call whose arguments hold a function is a spy's call when lean's stand-in ran nothing in that call
    (the call's own record: `ran` 0).
 3. Such an argument is stated `expect.anything()` in the spy's call assertion (the expect dialects). The call's count
-   and position are asserted as before; under a dialect with no `expect.anything()` the case is refused as before.
+   and position are asserted as before. The recorder dialects: rule 5.
+4. exec/new-test.mjs admit: a function the unit handed ONLY inside the arguments of a spied callback's call that ran
+   nothing is no function the test drives. lean drives every function a unit hands out; this one is reached by no
+   path of the test (the spy runs nothing of it). lean's drive of it is set aside (stubRunView with the case's
+   spies), and the statements only that drive completed are no reach of the case.
+5. THE RECORDER DIALECTS (28 Nov; node:test and mocha, where a spy is a recorder written by hand and there is no
+   `expect.anything()`): the call is asserted part by part: the number of calls, each call's number of arguments, and
+   each argument that has a literal by its value. The argument with no literal is any value. Read on a trace of the
+   hard set (28 Nov): a new method of a package that runs node's own runner; with rules 1 to 4 its tries ran the
+   method whole and none was a test.
 
 Syntax and identity only: no repository, package, unit or member name is read. Switch `LEAN_BREAK=handed-instances`.
 
 ## Test
 
-tests/handed-instances.mjs.
+tests/handed-instances.mjs: checks 1 to 4 on fixtures/handed-instances/candidate.ts (the default dialect); checks 5 and
+6 on fixtures/handed-instances/node-runner (a package that runs node's own runner): before rule 5 the written test
+reached 2 of 8 statements and killed 4 of 15 mutants; with it 8 of 8 and 15 of 15.

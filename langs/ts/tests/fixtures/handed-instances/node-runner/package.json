@@ -1,0 +1,1 @@
+{ "name": "lean-handed-instances-node-runner", "scripts": { "test": "node --test" } }

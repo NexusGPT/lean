@@ -20,8 +20,21 @@ handedBody names that spy by the same name and sets its answers on it (`input_ar
 spies get their answers. Its calls are asserted as before.
 
 ## Limits
-node:test and mocha write spies by hand (a recorder): not covered (refused, as before). A spy whose answers name an
+node:test and mocha write spies by hand (a recorder): covered since 28 Nov ("The recorder dialects", below). A spy whose answers name an
 input literal is still configured after the literals, so its order holds.
+
+## The recorder dialects (the lead, 28 Nov)
+node:test and mocha have no mock function: the test writes a spy by hand, a record of calls and a function
+(`const cbCalls = []; const cb = (...args) => { cbCalls.push(args); ... };`), after the input literals. A case whose
+answer holds the spied callback was refused there. Read on a trace of the hard set (28 Nov, the measuring aid): a new
+method of a package that runs node's own runner; 95 tries ran it whole and each was refused for one value: the
+receiver's set, which holds the callback lean drew beside the input.
+The rule: inputsOf declares the recorder before every literal: its record (`<name>Calls`), an empty list of answers
+(`<name>Answers`) and the function, which answers call k from the list. handedBody pushes the answers as functions
+where the spies get theirs; they run at call time, so they may name a literal declared after the recorder. The calls
+are asserted as before. `LEAN_BREAK=held-spies-recorder`: refused, as before. tests/held-spies.mjs checks 3 and 4.
+Measured on the synthetic `Hub.subscribe` in a package that runs node's own runner: no test before; with the rule a
+test of 2 cases, 3 of 3 statements, 2 of 2 mutants, passing lean's runner model.
 
 ## Switch and test
 `LEAN_BREAK=held-spies`. `tests/held-spies.mjs` (2 checks; `--break` fails the first).
