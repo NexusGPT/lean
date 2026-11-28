@@ -1056,6 +1056,7 @@ async function adviceLabels(add) {
     ['idle-climb-own', scriptRow('runtime', 'idle-climb-own', 'a change marked climb is climbed once, idle or not', [path.join(here, 'idle-climb-own.mjs')], lastLine)],
     ['creation-gates', scriptRow('runtime', 'creation-gates', 'the gates on the way to a callback, a coerced read and an absent key lead the search into the callback', [path.join(here, 'creation-gates.mjs')], lastLine)],
     ['script-runtime-global', scriptRow('runtime', 'script-runtime-global', 'a script for another runtime gets a test that states its global and asserts its console line', [path.join(here, 'script-runtime-global.mjs')], lastLine)],
+    ['unread-install', scriptRow('runtime', 'unread-install', 'at a checkout with no install, a declared package the load held is mocked in the written test', [path.join(here, 'unread-install.mjs')], lastLine)],
     ['member-holds-stated', scriptRow('runtime', 'member-holds-stated', 'the written test states what the collection of the receiver was made to hold', [path.join(here, 'member-holds-stated.mjs')], lastLine)],
     ['held-refs', scriptRow('runtime', 'held-refs', 'two places the search made one object are one object in the written test', [path.join(here, 'held-refs.mjs')], lastLine)],
     ['answer-holds', scriptRow('runtime', 'answer-holds', 'a looked-up plain object the world answered is named by its place', [path.join(here, 'answer-holds.mjs')], lastLine)],

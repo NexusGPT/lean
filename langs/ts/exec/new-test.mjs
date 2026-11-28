@@ -465,7 +465,7 @@ export function moduleLoadWorld(candidate) {
         continue;
       }
       if (!TEST_MODULES.has(spec) && !TEST_MODULES.has(packageOf(spec)) && !loaderModel(spec) && heldUndeclaredAt(spec, at)) { const names = out.held.get(spec) ?? new Set(); out.held.set(spec, names); const nb = ts.isImportDeclaration(st) ? st.importClause?.namedBindings : null; if (nb && ts.isNamedImports(nb)) for (const e of nb.elements) if (!e.isTypeOnly) names.add((e.propertyName ?? e.name).text); continue; } // (lane q-runner, design/held-undeclared.md) a module lean's loader held as a handle: the module test's (`held`), not the observed form's
-      if (TEST_MODULES.has(spec) || TEST_MODULES.has(packageOf(spec)) || loaderModel(spec) || (!lacksInstall(spec, at) && !loadsLacking(spec, at)) || (lacksInstall(spec, at) && !declaredUp(packageOf(spec), at) && !runnerLacks(spec, at))) continue; // (lane p-runner-fail) or an installed package whose load requires one the runner lacks (loadsLacking) // a runner's own module is the runner's
+      if (TEST_MODULES.has(spec) || TEST_MODULES.has(packageOf(spec)) || loaderModel(spec) || (!lacksInstall(spec, at) && !loadsLacking(spec, at) && !unreadInstall(spec, at)) || (lacksInstall(spec, at) && !declaredUp(packageOf(spec), at) && !runnerLacks(spec, at))) continue; // (lane p-runner-fail) or an installed package whose load requires one the runner lacks (loadsLacking) // a runner's own module is the runner's
       const names = out.lacking.get(spec) ?? new Set(); out.lacking.set(spec, names);
       const nb = ts.isImportDeclaration(st) ? st.importClause?.namedBindings : null;
       if (nb && ts.isNamedImports(nb)) for (const e of nb.elements) if (!e.isTypeOnly) names.add((e.propertyName ?? e.name).text);
@@ -1612,6 +1612,33 @@ function packageEntry(dir, sub) {
   else target = sub === '.' ? (typeof pj.main === 'string' ? pj.main : 'index.js') : sub;
   return typeof target === 'string' ? fileOf(path.resolve(dir, target)) : null;
 }
+// (helper h28-load, design/unread-install.md) a checkout with no install on the way up (no `node_modules` folder from the
+// unit's file to the root): lean reads none of what the runner's install will load. A package a manifest on the way up
+// declares is then one lean's load held as a handle and can say nothing of: the runner's install loads it through Node,
+// outside the test's mocks, and its load may need a module no install holds (a client package's top-level `require` of the host).
+// Such a package is mocked with lean's handle, as lean's run held it, where the same file also imports a host-provided
+// module (hostImport: a bare specifier no manifest on the way up declares and nothing at the checkout resolves, as
+// an editor's API named only under `engines`): the sign that an installed package of that file may require the host at its load.
+// Without that sign a bare checkout leaves declared packages to the runner's install, as before (lane hs-newunit-world:
+// most checkouts lean reads have no install while the runner has one). LEAN_BREAK=unread-install: left to the install
+export const installUp = (from) => { for (let d = path.dirname(path.resolve(from)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'node_modules'))) return true; if (path.dirname(d) === d) return false; } };
+const hostImports = new Map();
+export function hostImport(from) {
+  const abs = path.resolve(from); if (hostImports.has(abs)) return hostImports.get(abs);
+  let found = null, text = null; try { text = fs.readFileSync(abs, 'utf8'); } catch { text = null; }
+  if (text !== null) {
+    const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true);
+    for (const st of sf.statements) {
+      const sp = (ts.isImportDeclaration(st) || ts.isExportDeclaration(st)) && st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? st.moduleSpecifier.text : null;
+      if (!sp || sp.startsWith('.') || sp.startsWith('#') || path.isAbsolute(sp) || isBuiltin(sp) || sp.startsWith('node:') || TEST_MODULES.has(sp) || TEST_MODULES.has(packageOf(sp)) || loaderModel(sp)) continue;
+      if ((ts.isImportDeclaration(st) && st.importClause?.isTypeOnly) || (ts.isExportDeclaration(st) && st.isTypeOnly)) continue;
+      if (!declaredUp(packageOf(sp), abs) && absentAtCheckout(sp, abs)) { found = sp; break; }
+    }
+  }
+  hostImports.set(abs, found);
+  return found;
+}
+export const unreadInstall = (spec, from) => !broken('unread-install') && typeof spec === 'string' && !spec.startsWith('.') && !path.isAbsolute(spec) && !isBuiltin(spec) && !spec.startsWith('node:') && !installUp(from) && declaredUp(packageOf(spec), from) && !!hostImport(from);
 export function loadsLacking(spec, fromFile) {
   if (broken('runner-lacks-required') || typeof spec !== 'string' || spec.startsWith('.') || path.isAbsolute(spec) || isBuiltin(spec) || lacksInstall(spec, fromFile)) return null;
   let home = null; for (let d = path.dirname(path.resolve(fromFile)); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, 'node_modules', packageOf(spec)))) { home = d; break; } if (path.dirname(d) === d) return null; } // the folder whose node_modules holds it (a side's copy of the file may sit where Node's own walk finds no install)
@@ -4210,7 +4237,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   // test's folder (and, for lean's runner model, whose copy of the test sits beside the unit, from the unit's folder)
   // (lane hs-newunit-world, design/hs-newunit-world.md) what the unit's load held of the world: the globals lean answered
   // with a handle (new-unit.mjs hostGlobal), and the packages lean linked as handles that the install lacks (lacksInstall)
-  const loadWorld = { from: candidate, globals: [...(heldGlobals ?? []), ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !(heldGlobals ?? []).includes(n))] /* (lane q-runner, design/global-object-names.md) */, lacking: specifiers.filter((x) => ['package', 'undeclared', ...(broken('both-unresolved') ? [] : ['both-unresolved'])].includes(specifierKinds?.get?.(x)) && /* (lane m-hard-survivors-both-unresolved) a module neither version resolves */ ((declaredUp(packageOf(x), candidate) && lacksInstall(x, candidate)) || runnerLacks(x, candidate) || !!loadsLacking(x, candidate) || heldUndeclared(x, specifierKinds, candidate)) && /* (lane q-runner, design/held-undeclared.md) or a repository module lean's loader held as a handle */ /* (lane p-runner-fail) or one no manifest declares that nothing of the runner maps (runnerLacks); otherwise a module the loader linked (fake), never a handle's path; a package a manifest declares: an undeclared specifier is one the runner can only meet through its own config (a mapper, a setup's mock), which no lean mock overrides */ !TEST_MODULES.has(x) && !TEST_MODULES.has(packageOf(x)) && !loaderModel(x)).sort() }; // a runner's own module is the runner's, never a stub
+  const loadWorld = { from: candidate, globals: [...(heldGlobals ?? []), ...globalObjectLoads(candidate, place.file, dialect).filter((n) => !(heldGlobals ?? []).includes(n))] /* (lane q-runner, design/global-object-names.md) */, lacking: specifiers.filter((x) => ['package', 'undeclared', ...(broken('both-unresolved') ? [] : ['both-unresolved'])].includes(specifierKinds?.get?.(x)) && /* (lane m-hard-survivors-both-unresolved) a module neither version resolves */ ((declaredUp(packageOf(x), candidate) && lacksInstall(x, candidate)) || runnerLacks(x, candidate) || !!loadsLacking(x, candidate) || unreadInstall(x, candidate) || heldUndeclared(x, specifierKinds, candidate)) && /* (lane q-runner, design/held-undeclared.md) or a repository module lean's loader held as a handle */ /* (lane p-runner-fail) or one no manifest declares that nothing of the runner maps (runnerLacks); otherwise a module the loader linked (fake), never a handle's path; a package a manifest declares: an undeclared specifier is one the runner can only meet through its own config (a mapper, a setup's mock), which no lean mock overrides */ !TEST_MODULES.has(x) && !TEST_MODULES.has(packageOf(x)) && !loaderModel(x)).sort() }; // a runner's own module is the runner's, never a stub
   const textOf = (cs, { fresh = false } = {}) => {
     if (cs.some((c) => c.importValues || c.importCall)) fresh = true; // `fresh` (lane hs-call-time-load): each case its own load of the unit
     const callers = through && !needsExport ? [...new Map(cs.map((c) => [c.via.name, c.via])).values()] : null; // (lane w9dq) no caller when the test is the unit's own
