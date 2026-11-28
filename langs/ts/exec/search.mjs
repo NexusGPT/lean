@@ -2577,6 +2577,8 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   // start's kind changes climbed in every order fill the stack above the other starts. Each is climbed once a start.
   // LEAN_BREAK=kind-climb-once: every such climb is made, as before
   const climbedOnce = new Set();
+  // (lane h28-ask, design/skip-steps.md) the skipped tries kept as steps, at most SKIP_STEPS
+  const SKIP_STEPS = 8; let skipSteps = 0;
   let repairSteps = 0; // (design/list-receivers.md "A repair is a step") the tries kept for their repair alone, at most REPAIR_STEPS
   // (m-hard-ask, design/idle-moves.md) an IDLE move: its run reads equal, completes no target branch it had not, reaches no
   // new compared site (further, newRead) and hits no branch outcome no input hit before. An idle move is never a base to
@@ -2630,7 +2632,11 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     const r = await run(recipe); tried++; if (turn) turn.tries++;
     if (trace && trace.length < TRACE_TRIES) trace.push([tried, recipe.from, r.status, (r.further ? 'f' : '') + (r.deeper ? 'd' : '') + (r.newRead ? 'r' : '') + (r.repair ? 'p' : ''), [...(r.hits ?? [])].filter((h) => T.has(h) && !reached.has(h)).length, recipe.changes.length, recipe.changes.length ? String(changeTexts(recipe.changes.at(-1))).slice(0, TRACE_TEXT) : '', String(r.end ?? ''), ...([...(r.hits ?? [])].some((h) => T.has(h) && !reached.has(h)) && r.outHead ? [String(r.outHead)] : [])]); // a ninth part on a try with a fresh target: the head of the candidate's outcome
     if (SEARCH_LOG) process.stderr.write(`lean search-try ${JSON.stringify({ n: tried, from: recipe.from, changes: recipe.changes.map(changeTexts), status: r.status, fresh: [...(r.hits ?? [])].filter((h) => T.has(h) && !reached.has(h)), further: !!r.further, deeper: !!r.deeper, ...(r.newRead ? { newRead: true } : {}), root: e.root })}\n`); // LEAN_SEARCH_LOG=1: each try of the input search on stderr (a debug aid, no verdict reads it)
-    if (r.status === 'skip') continue;
+    // (lane h28-ask, design/skip-steps.md) a try whose outcome is not compared (a side stopped: an unsettled await, a
+    // timeout) still ran where it ran: when it completed a target branch no input had, it is a step the next changes
+    // build on (a brand test passed, then the state test past it), never a witness, its targets not counted reached.
+    // LEAN_BREAK=skip-steps: dropped, as before
+    if (r.status === 'skip') { if (!broken('skip-steps') && keep && skipSteps < SKIP_STEPS && r.hits && [...r.hits].some((h) => T.has(h) && !reached.has(h))) { skipSteps++; stack.push({ recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, places: r.places }); } continue; }
     if (r.status === 'diff' && !onDiff) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary('divergence', { witness: r, recipe, ...proposalsOf(o.c) }); } // the witness's branches count as reached
     if (r.status === 'diff') { divergences++; const held = await onDiff(r, recipe); if (held) { for (const h of r.hits) if (T.has(h)) reached.add(h); return summary(typeof held === 'string' ? held : 'sites held', proposalsOf(o.c)); } } // (lane hs-unit-cost) onDiff may name the stop: past a witness, 'every hunk witnessed'
     const moved = (shared ? [...(r.hits ?? [])].some((h) => !shared.seen.has(h)) : hitKey(r.hits) !== e.base) || splitMoved(e.hits, r.hits ?? new Set()); // with onDiff: a change moves when it hits an outcome no input hit before (one that leaves the frontier for a region the draws knew does not)
