@@ -11,7 +11,9 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 const BREAK = process.argv.includes('--break');
-const env = {...process.env, ...(BREAK ? {LEAN_BREAK: [process.env.LEAN_BREAK, 'reobserved-reach'].filter(Boolean).join(',')} : {})};
+// (the lead, 28 Nov) this fixture shows the rule through cases its identity guard dropped at re-observation;
+// design/held-refs.md removes those drops at their cause, so the rule is shown with that rule off, on every run
+const env = {...process.env, LEAN_BREAK: [process.env.LEAN_BREAK, 'held-refs', ...(BREAK ? ['reobserved-reach'] : [])].filter(Boolean).join(',')};
 const here = path.dirname(fileURLToPath(import.meta.url));
 let checks = 0; const failed = [];
 const ok = (c, m) => { checks++; if (!c) failed.push(m); };

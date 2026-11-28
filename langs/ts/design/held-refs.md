@@ -35,6 +35,15 @@ literal holds it by that name:
 
 Identity and syntax only: no repository, package, unit or member name is read.
 
+## Two older tests on the same stand-in
+
+tests/method-kinds.mjs and tests/reobserved-reach.mjs showed their rules through the cases this fixture's identity
+guard dropped. With held-refs no case is dropped there, the second search does not run, and neither rule changes
+the outcome on this fixture (a probe without the guard: 7 of 7 statements and 18 of 20 mutants with method-kinds on
+and off). Both tests run with `LEAN_BREAK=held-refs` on every run: each passes its 3 checks and fails 2 under its
+own switch. Open: a stand-in where each of the two rules shows with held-refs on, or the measure that says it is
+no longer needed.
+
 ## Measured on the stand-in
 
 tests/fixtures/method-kinds, unit `AutoInsert.onDidChangeTextDocument`: with the switch off 15 cases re-observed, 10
