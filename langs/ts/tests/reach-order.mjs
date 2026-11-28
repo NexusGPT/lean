@@ -111,5 +111,22 @@ let failed = 0, checks = 0; const ok = (c, what) => { checks++; if (!c) { failed
   GUARD_CHAINS.clear();
   ok(r.stop === 'every hunk witnessed' && r.tried <= 4, `past reach, a join is a step and the place the later read touches comes next (stop ${r.stop}, tried ${r.tried})`);
 }
+// 1i. diff-steps-aimed (design/diff-steps.md "Bounded to aimed changes"): every try differs (another hunk).
+// (a) a meet change at NO frontier chain runs more statements: it is tried and not kept, so the base's own next change
+//     (the witness of the open hunk) comes at once, not after the kept entry's eight changes;
+// (b) a meet change AT the frontier chain is kept though its try differs: its entry's change is the witness.
+{
+  const mk = (changes, chain) => async () => { const draws = [{ b: 0, j: 0, w: 0, k: 0 }], tried = [];
+    const inputOf = (recipe) => { const inputs = [structuredClone(draws[recipe.from])]; return applyRecipe(inputs, recipe) ? inputs : null; };
+    const run = async (recipe) => { const inputs = inputOf(recipe); if (!inputs) return { status: 'skip' }; const q = inputs[0], last = recipe.changes.at(-1); tried.push(recipe.changes.map((c) => c.at[1]).join('+')); const hit = q.w === 1 || (q.b === 1 && q.k === 1); return { status: 'diff', hits: new Set([...(q.j === 1 ? ['C:8T'] : []), ...(q.b === 1 ? ['C:9T'] : []), ...(hit ? ['C:s0'] : [])]), deeper: !!last && (last.at[1] === 'j' || last.at[1] === 'b') }; };
+    GUARD_CHAINS.clear(); if (chain) GUARD_CHAINS.set('C:s0', [chain]);
+    const r = await searchInputs({ seed: 1, targets: ['C:s0'], start: [{ input: 0, hits: new Set() }], run, changes, maxInputs: 60, maxMs: 60_000, onDiff: async (x) => (x.hits.has('C:s0') ? 'every hunk witnessed' : false) });
+    GUARD_CHAINS.clear(); return { r, tried }; };
+  const has = (recipe, key) => recipe.changes.some((c) => c.at[1] === key);
+  const a = await mk(async (recipe) => (has(recipe, 'j') ? Array.from({ length: 8 }, (_, i) => ({ at: [0, `y${i}`], op: 'set', value: 1, tier: 0, meet: true })) : [{ at: [0, 'j'], op: 'set', value: 1, tier: 0, meet: true }, { at: [0, 'w'], op: 'set', value: 1, tier: 1 }]), null)();
+  ok(a.r.stop === 'every hunk witnessed' && a.tried.length <= 3 && !a.tried.some((t) => t.startsWith('j+')), `a differing try at no frontier chain is not a start: the base's next change comes at once (stop ${a.r.stop}, tries ${JSON.stringify(a.tried)})`);
+  const b = await mk(async (recipe) => (has(recipe, 'b') ? [{ at: [0, 'k'], op: 'set', value: 1, tier: 0, meet: true }] : [{ at: [0, 'b'], op: 'set', value: 1, tier: 0, meet: true }]), ['param:0', 'b'])();
+  ok(b.r.stop === 'every hunk witnessed' && b.tried.includes('b+k'), `a differing try at the frontier chain is a start: its entry's change is the witness (stop ${b.r.stop}, tries ${JSON.stringify(b.tried)})`);
+}
 if (failed) { console.log(`reach-order: ${failed} of ${checks} check(s) failed`); process.exit(1); }
 console.log(`reach-order: ${checks} checks pass`);
