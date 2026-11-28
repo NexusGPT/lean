@@ -43,6 +43,7 @@
   "runtime/past-reach": 3,
   "runtime/kind-placed": 2,
   "runtime/copy-source": 2,
+  "runtime/clock-boundary": 2,
   "runtime/past-empty": 3,
   "runtime/search-trace": 1,
   "runtime/list-receivers": 1,
