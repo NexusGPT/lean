@@ -31,3 +31,9 @@ are unchanged, so the climb still waits below the starts not opened yet when it 
 |---|---|---|
 | tests/fixtures/idle-climb-own | PASS-bounded, 151 tries, stop "every unreached target had its turn" | WITNESS, 21 tries, changes `arg0 instance Date`, `arg0 instance Date~own`, `world own:Date.getTime()#1 := lit:"abc"` |
 | zz-probe-wide/ha-bigint (the same unit, a dependency that adds a member to a builtin prototype) | PASS-bounded (before the rule) | WITNESS, the same three changes |
+
+What the fixture's exact shape carries: a rewrite in other words (the method's answer kept in a local, the label a
+text; /root/fast/ha-stage/idle-climb-own2) reads WITNESS with and without the switch, because there the world's
+plain answer for `getTime` on the own instance is a handle, not a number (parent `"unset"`, candidate `"at si01"`),
+so the own instance alone parts the two tests; in this fixture the own instance alone reads equal, and only the
+climb to a text answer of `getTime` parts them.
