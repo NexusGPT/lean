@@ -44,7 +44,7 @@ id.
 
 | switches off | verdict | tries |
 |---|---|---|
-| none | WITNESS at parent line 126 (trace) | 33 |
+| none | WITNESS at parent line 126 (trace) | 32 |
 | creation-gates | PASS-bounded, line 126 not completed | 150 |
 | coerced-chains | PASS-bounded, line 126 not completed | 150 |
 | chain-absent-keys | PASS-bounded, line 126 not completed | 150 |
