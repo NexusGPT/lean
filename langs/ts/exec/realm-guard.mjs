@@ -141,13 +141,18 @@ export function realmEnd() {
     const order = ['parent', 'candidate'];
     for (let n = 0; n < inputs.length && !differs; n++) {
       const b = byInput[inputs[n]];
-      for (let s = 0; s < 2 && !differs; s++) { const a = order[s], o = order[1 - s]; for (let i = 0; i < b.keys[a].length && !differs; i++) { const p = b.keys[a][i]; if (!(p in b[o])) differs = { path: p, why: `added by the ${a} only (input ${inputs[n]})` }; else if (b[a][p] !== b[o][p]) differs = { path: p, why: `added by both sides with another source or value (input ${inputs[n]})` }; } }
+      for (let s = 0; s < 2 && !differs; s++) { const a = order[s], o = order[1 - s]; for (let i = 0; i < b.keys[a].length && !differs; i++) { const p = b.keys[a][i]; if (!(p in b[o])) differs = { path: p, why: `added by the ${a} only (input ${inputs[n]})`, sig: b[a][p], input: inputs[n] }; else if (b[a][p] !== b[o][p]) differs = { path: p, why: `added by both sides with another source or value (input ${inputs[n]})` }; } }
     }
   }
+  // (lane h28-ask, aid) the words of a difference name every sighting of its member (side, phase, input), up to 8, and
+  // the head of the added value's text; first those at the input the difference was found at, then how many each side
+  // had over the unit. LEAN_BREAK=realm-words-sightings: none
+  let seenWords = '';
+  if (differs && !broken('realm-words-sightings')) { let k = 0, w = ''; for (let i = 0; i < events.length && k < 8; i++) { const e = events[i]; if (e.path !== differs.path || toStr(e.input) !== differs.input) continue; w += (k ? '; ' : '') + toStr(e.side) + ' at ' + toStr(e.at); k++; } let np = 0, nc = 0, no = 0; for (let i = 0; i < events.length; i++) { const e = events[i]; if (e.path !== differs.path) continue; if (e.side === 'parent') np++; else if (e.side === 'candidate') nc++; else no++; } w += '; over the unit: parent ' + toStr(np) + ', candidate ' + toStr(nc) + ', no side ' + toStr(no); let head = ''; const s = toStr(differs.sig); for (let i = 0; i < s.length && i < 80; i++) head += s[i]; seenWords = ` [sightings: ${w}; added value: ${head}]`; }
   const shown = []; for (let i = 0; i < events.length && i < KEPT; i++) { const e = events[i]; shown[shown.length] = { path: e.path, kind: e.kind, side: e.side ?? 'unknown', at: e.at }; }
   const ask = !!(worst || differs);
   const words = worst ? `host realm changed: ${worst.kind} ${worst.path} (by ${worst.side ? 'the ' + worst.side : 'an unattributed phase'}, at ${worst.at}): a builtin of lean's own realm, handed to the program, was changed, and lean cannot compare the two versions in one process once a builtin of its own realm is changed`
-    : differs ? `host realm changed: ${differs.path} ${differs.why}: the two versions add different members to a builtin of lean's own realm, and lean cannot compare them in one process once a builtin of its own realm is changed` : null;
+    : differs ? `host realm changed: ${differs.path} ${differs.why}: the two versions add different members to a builtin of lean's own realm, and lean cannot compare them in one process once a builtin of its own realm is changed${seenWords}` : null;
   if (!worst) dirty = false; // (the repair) every addition was taken away: the realm is the true state again
   return { key: { changes: shown, total: events.length, verdict: ask ? (worst ? 'ASK: a member replaced, removed or its holder frozen' : 'ASK: the two sides add differently') : 'kept: both sides add the same members' }, ask, worst: !!worst, words };
 }

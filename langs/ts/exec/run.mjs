@@ -3389,6 +3389,9 @@ export async function runPair(opts) {
 export async function inUnitRun(f) { const on = !broken('w9bb-runner-late-errors'); if (on) runsInFlight++; try { return await f(); } finally { if (on) runsInFlight--; unitsRan++; } }
 // (m-hard-ask, design/realm-guard.md) a unit's run against the host realm's true state: a realm an earlier unit of this process
 // changed runs no unit (ASK); a change the unit makes is the unit's (realmResult)
+// (lane h28-ask, aid) the realm's ASK names what the run itself answered before it (its verdict and words, the
+// environment programs' own ASK): a witness or a failed step the realm's words would hide. LEAN_BREAK=realm-words-sightings: none
+const ownAnswer = (r) => (broken('realm-words-sightings') ? '' : `; the run's own answer: ${r.verdict}${r.reason ? ': ' + String(r.reason).slice(0, 200) : ''}${r.bound?.environmentPrograms?.ask ? '; environment programs: ' + String(r.bound.environmentPrograms.ask).slice(0, 200) : ''}`);
 export function realmResult(r) {
   const hr = realmEnd(); if (!hr || !r || typeof r !== 'object') return r;
   const bound = { ...(r.bound && typeof r.bound === 'object' ? r.bound : {}), hostRealm: hr.key };
@@ -3398,7 +3401,7 @@ export function realmResult(r) {
   // same guards) stands: the difference was shown on the same realm state; the key names what each side added. A SAME
   // answer with additions that differ stays ASK. LEAN_BREAK=realm-witness-stands: ASK, as before the ruling
   const keep = r.verdict === 'ASK' || (r.verdict === 'WITNESS' && !hr.worst && !broken('realm-witness-stands'));
-  return hr.ask && !keep ? { ...r, verdict: 'ASK', kind: 'host-realm-changed', reason: hr.words, hostRealm: hr.key, bound } : { ...r, hostRealm: hr.key, bound };
+  return hr.ask && !keep ? { ...r, verdict: 'ASK', kind: 'host-realm-changed', reason: hr.words + ownAnswer(r), hostRealm: hr.key, bound } : { ...r, hostRealm: hr.key, bound };
 }
 export const realmRefused = (opts) => { const pre = realmStart(); return pre ? { verdict: 'ASK', kind: 'host-realm-changed', unit: opts.unit, reason: `host realm changed before this unit: ${pre} change(s) an earlier unit of this process made to builtins of lean's own realm; no unit runs in a changed realm`, bound: { hostRealm: { changes: [], total: pre, verdict: 'ASK: the realm was changed before the unit' } } } : null; };
 export async function runPairInProcess(opts) { { const refused = realmRefused(opts); if (refused) return refused; } runsInFlight++; let r = null; traceStart(); phaseReset();
@@ -4909,7 +4912,10 @@ async function runPairOnce(opts) {
         noteTargetObservation(behaviourRecords.parent, a.sides.parent.env, a.oP, true);
         noteTargetObservation(behaviourRecords.candidate, a.sides.candidate.env, a.oC, true);
       }
-      if (status !== 'diff') return { status, hits, further, deeper, newRead, places, ...(repairOf(recipe) ? { repair: true } : {}), ...(placedOf(recipe) ? { placed: true } : {}), ...(MEASURE_SEARCH ? { end: endWords(a.oC, a.sides?.candidate), outHead: outHeadOf(a.oC) } : {}) };
+      // (lane h28-ask, design/search-trace.md) the measuring aid: a skipped try's end words name each side's harness stop or
+      // impure render (a timeout, an unsettled await, a budget), so a trace tells which side stopped and why
+      const skipWords = () => { if (status !== 'skip') return ''; const w = []; for (const [n, o] of [['parent', a.oP], ['candidate', a.oC]]) { if (o?.harness) w.push(`${n} ${String(o.harness).slice(0, 40)}${o.at ? ` ${String(o.at).slice(0, 120)}` : ''}`); else if (o?.impure) w.push(`${n} impure`); } return w.length ? `; skip: ${w.join(' | ')}` : ''; };
+      if (status !== 'diff') return { status, hits, further, deeper, newRead, places, ...(repairOf(recipe) ? { repair: true } : {}), ...(placedOf(recipe) ? { placed: true } : {}), ...(MEASURE_SEARCH ? { end: endWords(a.oC, a.sides?.candidate) + skipWords(), outHead: outHeadOf(a.oC) } : {}) };
       withdrawDraws(); // (m-hard-ask, phase-keeps) the sides differ: the draws-only hold no longer speaks for the unit
       const b = await pairOf(recipe); // the replay: the same recipe on fresh environments must give the same two observations
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', hits }; }
