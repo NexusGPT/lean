@@ -32,6 +32,21 @@ const t2 = (f2.certificate?.newUnit?.records ?? []).find((x) => x.kind === 'new:
 const said2 = JSON.stringify({verdict: f2.verdict, dialect: t2?.dialect ?? null, cases: t2?.cases ?? null, reached: st2.reached ?? null, listed: st2.listed ?? null, missed: st2.missed ?? null, check: t2?.check ?? null}).slice(0, 500);
 ok(!!t2 && t2.dialect === 'node:test' && st2.listed > 0 && st2.reached === st2.listed && t2.check?.passed === t2.cases && t2.check?.world === 0, `node's runner: the written test reaches every statement and passes under lean's runner model (${said2})`);
 ok(!!t2 && /assert\.strictEqual\(\w+Calls\.length, 1\);\s+assert\.strictEqual\(\w+Calls\[0\]\.length, 1\);/.test(String(t2.text)), `node's runner: the recorder's call is asserted by its count and its number of arguments (${said2})`);
+// (part 6, handed-instances-deep) fixtures/handed-instances/nested (a package that runs node's own runner): the object the unit
+// builds and hands to its callback holds a second object with a function of its own (a registry's resolver), and a function
+// another method of the class stored in the receiver. lean drives each of them; none is a function the test drives.
+// With the functions read one level deep the nested one refuses every case that runs the method whole (3 of 9 statements).
+{
+  const statementsOf = (extra) => {
+    const e = {...env, ...(extra ? {LEAN_BREAK: [env.LEAN_BREAK, extra].filter(Boolean).join(',')} : {})};
+    const rr = spawnSync(process.execPath, [path.join(here, '..', 'check.mjs'), '--candidate', path.join(here, 'fixtures', 'handed-instances', 'nested', 'candidate.ts'), '--unit', 'Api.runWith', '--n', '30', '--no-project', '--json'], {encoding: 'utf8', env: e, maxBuffer: 1 << 27});
+    let g = null; try { g = JSON.parse(rr.stdout); } catch { g = {}; }
+    return ((g.certificate?.newUnit?.records ?? []).find((x) => x.kind === 'new:proposed-test') ?? null)?.statements ?? {};
+  };
+  const on = statementsOf(null), off = statementsOf('handed-instances-deep');
+  ok(on.listed > 0 && on.reached === on.listed, `a function nested in the object the callback is handed: the written test reaches every statement (reached ${on.reached} of ${on.listed})`);
+  ok(BREAK || (off.listed > 0 && off.reached < off.listed), `the same with the functions read one level deep: the nested function's drive refuses the case (reached ${off.reached} of ${off.listed})`);
+}
 for (const m of failed) console.log(`FAIL ${m}`);
 console.log(`handed-instances: ${checks} checks, ${failed.length} failed${BREAK ? ' (--break handed-instances: expected to fail)' : ''}`);
 process.exit(failed.length ? 1 : 0);

@@ -35,10 +35,20 @@ for the callback's handle; stand-in: tests/fixtures/handed-instances):
    hard set (28 Nov): a new method of a package that runs node's own runner; with rules 1 to 4 its tries ran the
    method whole and none was a test.
 
+6. AT ANY DEPTH (`handed-instances-deep`, 28 Nov). Rule 4 read the functions of the handed object one level deep (its
+   own members). An object the unit builds holds more objects (a registry with a resolver): their functions were
+   still driven by lean alone and refused the case ("a handed-out function the test reaches by no path"). The
+   functions are read at every depth of the rendered argument; a handle of lean's world is not entered. And a
+   request on an argument lean drew for a set-aside drive (`list drive#k.arg0`), entered while another drive's tag
+   stood, is that drive's: it is set aside with it. Read with the measuring aid on a trace of the hard set (28 Nov):
+   the view set aside two of five drives, and the case was refused for the argument of one of the two.
+
 Syntax and identity only: no repository, package, unit or member name is read. Switch `LEAN_BREAK=handed-instances`.
 
 ## Test
 
 tests/handed-instances.mjs: checks 1 to 4 on fixtures/handed-instances/candidate.ts (the default dialect); checks 5 and
 6 on fixtures/handed-instances/node-runner (a package that runs node's own runner): before rule 5 the written test
-reached 2 of 8 statements and killed 4 of 15 mutants; with it 8 of 8 and 15 of 15.
+reached 2 of 8 statements and killed 4 of 15 mutants; with it 8 of 8 and 15 of 15. Checks 7 and 8 on
+fixtures/handed-instances/nested: 3 of 9 statements with `handed-instances-deep` off, 9 of 9 and 16 of 16 mutants with
+rule 6.

@@ -1096,6 +1096,9 @@ const stubCaught = (t, answers) => t.op === 'callback-throw' && answers.some((a)
 const unfinished = (d) => !broken('hs-http-server') && typeof d.undriven === 'string' && /^(?:budget: unsettled|timeout)/.test(d.undriven);
 // the functions an argument as rendered holds: itself (`{ $fn }`), or an object's members that are (fake.mjs handsFunction)
 const handedIn = (v) => (v && typeof v === 'object' && typeof v.$fn === 'string' ? [{ $fn: v.$fn }] : v && typeof v === 'object' && !Array.isArray(v) && !Object.hasOwn(v, '$fake') ? Object.values(v).filter((x) => x && typeof x === 'object' && typeof x.$fn === 'string').map((x) => ({ $fn: x.$fn })) : []);
+// (the lead, design/handed-instances.md part 6) the functions a rendered argument holds at any depth: an object the unit
+// built holds more objects (a registry with a resolver). A handle of lean's world is not entered. LEAN_BREAK=handed-instances-deep
+const handedDeep = (v, out = [], depth = 0) => { if (!v || typeof v !== 'object' || depth > 8) return out; if (typeof v.$fn === 'string') { out.push({ $fn: v.$fn }); return out; } if (Object.hasOwn(v, '$fake')) return out; for (const x of Array.isArray(v) ? v : Object.values(v)) handedDeep(x, out, depth + 1); return out; };
 // (lane hs-newunit-world3, design/hs-newunit-world3.md) the statements of a case its test completes once the drives `aside`
 // are set aside: those completed by the call itself or by a drive kept (new-unit.mjs withDriveReach `reachedIn`); a
 // statement only a set-aside drive completed is no statement the test runs, so it is no reach of the case (the bar and the
@@ -1106,7 +1109,7 @@ function ownReach(c, aside) {
 }
 export function stubRunView({ world, drives, outcome, spies = null }) { // spies (the lead, design/handed-instances.md): the paths of the case's spied callbacks; with them the view sets aside ONLY the drives of functions handed inside a spied callback's call that ran nothing
   if (broken('hs-world-callbacks') || !world || !drives?.length || !world.driveSpans) return null;
-  const fns = spies ? new Set((world.answers ?? []).filter((a) => a.op === 'call' && spies.has(a.path) && Array.isArray(a.ran) && !a.ran.length).flatMap((a) => (a.args ?? []).flatMap((v) => handedIn(v).map((f) => JSON.stringify(f))))) : new Set((world.answers ?? []).filter((a) => a.callback && ranByStub(a)).flatMap((a) => a.ran.map((r) => { const v = a.args?.[r.at]; return JSON.stringify(r.key !== undefined ? v?.[r.key] : v); })));
+  const fns = spies ? new Set((world.answers ?? []).filter((a) => a.op === 'call' && spies.has(a.path) && Array.isArray(a.ran) && !a.ran.length).flatMap((a) => (a.args ?? []).flatMap((v) => (broken('handed-instances-deep') ? handedIn(v) : handedDeep(v)).map((f) => JSON.stringify(f))))) : new Set((world.answers ?? []).filter((a) => a.callback && ranByStub(a)).flatMap((a) => a.ran.map((r) => { const v = a.args?.[r.at]; return JSON.stringify(r.key !== undefined ? v?.[r.key] : v); })));
   // (lane hs-newunit-world3, design/hs-newunit-world3.md) a function handed to a world call that faulted (its answer a throw
   // or a rejection, the fake running none of what it was handed): the stub throws as lean's fake did, before any run, so
   // lean's later drive of that function is no call the test makes either; set aside so too.
@@ -1121,7 +1124,8 @@ export function stubRunView({ world, drives, outcome, spies = null }) { // spies
   for (const x of spans) { if (!aside.has(x.fn)) trace.push(...world.trace.slice(at, at + x.n)); at += x.n; }
   const pendTotal = spans.reduce((n, x) => n + (x.pending ?? 0), 0), pendOwn = (world.pending ?? []).length - pendTotal, pending = (world.pending ?? []).slice(0, Math.max(0, pendOwn)); let p = Math.max(0, pendOwn);
   for (const x of spans) { if (!aside.has(x.fn)) pending.push(...world.pending.slice(p, p + (x.pending ?? 0))); p += x.pending ?? 0; }
-  const answers = (world.answers ?? []).filter((a) => !(typeof a.drive === 'string' && aside.has(a.drive.slice('drive'.length))));
+  const ofAside = spies && !broken('handed-instances-deep') ? [...aside].map((f) => `drive${f}.`) : []; // (the lead, part 6) a request on an argument lean drew for a set-aside drive is that drive's, whatever tag stood when it was entered
+  const answers = (world.answers ?? []).filter((a) => !(typeof a.drive === 'string' && aside.has(a.drive.slice('drive'.length))) && !(typeof a.path === 'string' && ofAside.some((x) => a.path.startsWith(x))));
   return { world: { ...world, trace, answers, pending, driveSpans: spans.filter((x) => !aside.has(x.fn)) }, drives: drives.filter((d) => !aside.has(d.$fn)), aside };
 }
 // ----- (lane hs-drive-args, design/hs-drive-args.md) a drive's arguments, restated as the literals of the reads made of them -----
