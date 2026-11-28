@@ -26,8 +26,11 @@ export function keepDifference(diffs, w, sameInput = false, hold = null) {
   if (process.env.LEAN_BREAK === 'w8n-all-sites') { diffs.push(w); return diffs.length >= 3; }
   const sites = (diffs.sites ??= new Set()), held = (diffs.reached ??= new Set());
   let key = siteKey(w.where);
+  // (lane h28-suite) the site the difference is at: its key without `opens` (run.mjs keepSite marks a held site's difference
+  // that names a hunk with no witness yet), so such a difference still names the statements it first completed (`reach`)
+  const at = w.where?.opens ? siteKey({ ...w.where, opens: undefined }) : key;
   if (!sameInput) diffs.differing = (diffs.differing ?? 0) + 1;
-  if (sites.has(key) && !sameInput && process.env.LEAN_BREAK !== 'w9i-reach') {
+  if (sites.has(at) && !sameInput && process.env.LEAN_BREAK !== 'w9i-reach') {
     const fresh = (w.reached ?? []).filter((x) => !held.has(x));
     if (fresh.length) { w = { ...w, where: { ...w.where, reach: fresh } }; key = siteKey(w.where); }
   }
