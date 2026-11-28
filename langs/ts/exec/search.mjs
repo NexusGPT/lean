@@ -1280,6 +1280,26 @@ export function replyChanges(env) {
   if (broken('reply-body-moves') || !env?.replyPaths?.size) return [];
   const texts = (env.shapes?.jsonTexts?.length ? env.shapes.jsonTexts : [PARSERS.json.text]).slice(0, JSON_REPLY_TEXTS), out = [];
   for (const p of env.replyPaths) { const now = env.cache.get(p); for (const t of texts) if (t !== now) out.push({ at: ['world', p], op: 'world', value: t, tier: MEET_TIER + 1, meet: true, climb: true }); }
+  if (!broken('reply-parse-reads')) for (const [p, reads] of env.replyReads ?? []) out.push(...readTexts(p, env.cache.get(p), reads).filter((t) => !out.some((c) => c.at[1] === p && c.value === t)).map((t) => ({ at: ['world', p], op: 'world', value: t, tier: MEET_TIER, meet: true, climb: true, parsed: true })));
+  return out;
+}
+// (design/reply-parse-reads.md) a member the program read on the parse of a reply body and found absent (run.mjs
+// parsedReply: env.replyReads, { keys, k } in read order) is a member of the body's text: the body takes the text of its
+// own parse with the member set, `true` (a flag a truthiness test reads) and a record (a value whose members are read
+// next), the records on the way made when absent. READ_TEXTS at most per body; a text that parses to no record starts
+// from an empty one
+const READ_TEXTS = 4;
+export function readTexts(p, now, reads) {
+  let base = {}; try { const v = JSON.parse(now); if (v && typeof v === 'object' && !Array.isArray(v)) base = v; } catch { /* no JSON text: an empty record */ }
+  const out = [];
+  for (const { keys, k } of reads) for (const value of [true, {}]) {
+    if (out.length >= READ_TEXTS) return out;
+    const r = JSON.parse(JSON.stringify(base)); let o = r;
+    for (const key of keys) { if (!o[key] || typeof o[key] !== 'object' || Array.isArray(o[key])) o[key] = {}; o = o[key]; }
+    if (Object.hasOwn(o, k)) continue;
+    o[k] = value; const t = JSON.stringify(r);
+    if (t !== now && !out.includes(t)) out.push(t);
+  }
   return out;
 }
 // the world's answer a kind meet sets (fake.mjs kindSet: `rec`, `items`; the menu's own values for the rest)

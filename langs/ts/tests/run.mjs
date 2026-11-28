@@ -1048,6 +1048,7 @@ async function adviceLabels(add) {
     ['past-empty', scriptRow('runtime', 'past-empty', 'past reach, a list a later read loops over may be empty', [path.join(here, 'past-empty.mjs')], lastLine)],
     ['clock-boundary', scriptRow('runtime', 'clock-boundary', 'an order compare of a parsed time meets the text at the boundary', [path.join(here, 'clock-boundary.mjs')], lastLine)],
     ['copy-source', scriptRow('runtime', 'copy-source', 'a member absent on a spread copy is a member of what was spread', [path.join(here, 'copy-source.mjs')], lastLine)],
+    ['reply-parse-reads', scriptRow('runtime', 'reply-parse-reads', 'a member read on the parse of a reply body is a member of the body text', [path.join(here, 'reply-parse-reads.mjs')], lastLine)],
     ['kind-placed', scriptRow('runtime', 'kind-placed', 'a kind set whose run compares a member of the object it made is a step', [path.join(here, 'kind-placed.mjs')], lastLine)],
     ['used-lists', scriptRow('runtime', 'used-lists', 'past reach, the list a later loop reads is moved, with the later lookup\'s join in one input', [path.join(here, 'used-lists.mjs')], lastLine)],
     ['new-difference-cause', scriptRow('runtime', 'new-difference-cause', 'a new difference on an input that ran an open hunk names its causes', [path.join(here, 'new-difference-cause.mjs')], lastLine)],

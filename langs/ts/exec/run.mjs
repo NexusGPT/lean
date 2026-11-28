@@ -1728,8 +1728,24 @@ export function sandbox(env, root) {
     if (!parsing || !S?.meets || S.meetOnly || S.meets.length >= 64) return; const p = parseMeetOf(v, parser, env.shapes?.jsonTexts ?? null) ?? parseMeetCoerced(v, parser, env.coercedTexts, env.shapes?.jsonTexts ?? null); if (p && !S.meets.some((x) => x.parse === p.parse && x.at === p.at)) S.meets.push(p);
     if (!p && alone) { const q = parseMeetInput(v, parser, env.shapes?.jsonTexts ?? null); if (q && !S.meets.some((x) => x.at === undefined && Object.is(x.a, q.a) && x.bs?.length === 1 && Object.is(x.bs[0], q.bs[0]))) S.meets.push(q); } }; // (m-merge-lean, design/parser-coerced.md) a string made from a handle: met at that handle's path; (the lead, design/parser-input-texts.md) a plain string the parser throws on: met by its value
   const pInt = (s, ...r) => { parseSeen(s, 'number'); return parseInt(s, ...r); }, pFloat = (s) => { parseSeen(s, 'number'); return parseFloat(s); };
+  // (design/reply-parse-reads.md) the value a reply body (fake.mjs replyText: env.replyPaths) parses to is the body's text:
+  // while the search records meets, a record of that parse is handed out watched (a Proxy that reads as the record does),
+  // and a member the program reads on it that it lacks is noted with the path of the body and the keys down to the record
+  // (env.replyReads; search.mjs replyChanges gives the body a text whose parse holds the member). Records only (no list);
+  // the names a platform or lean's own code asks of any value (then, toJSON, constructor, `__`, `$`, `@@`) are no read.
+  // LEAN_BREAK=reply-parse-reads: the parse as the platform gives it, nothing noted
+  const replyOfText = (s) => { if (typeof s !== 'string' || !env.replyPaths?.size || broken('reply-parse-reads')) return null; for (const p of env.replyPaths) if (env.cache.get(p) === s) return p; return null; };
+  const watchedReply = new WeakMap(); // record -> its watched view, one per record (identity kept across reads)
+  const unread = (k) => typeof k !== 'string' || k === 'then' || k === 'toJSON' || k === 'constructor' || k.startsWith('__') || k.startsWith('$') || k.startsWith('@@');
+  const watchReply = (v, at, keys) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v) || !isPlainValue(v) || keys.length > 6) return v;
+    if (watchedReply.has(v)) return watchedReply.get(v);
+    const w = new Proxy(v, { get(t, k, r) { const x = Reflect.get(t, k, r); if (x === undefined && !unread(k) && !(k in t) && !env.loading) { const S = env.siteState, list = ((env.replyReads ??= new Map()).get(at) ?? []); if (S?.meets && !S.meetOnly && list.length < 8 && !list.some((n) => n.k === k && JSON.stringify(n.keys) === JSON.stringify(keys))) { list.push({ keys, k }); env.replyReads.set(at, list); } } return x && typeof x === 'object' ? watchReply(x, at, [...keys, k]) : x; } });
+    watchedReply.set(v, w); return w;
+  };
+  env.parsedReply = (at, v) => { const S = env.siteState; return broken('reply-parse-reads') || !S?.meets || S.meetOnly ? v : watchReply(v, at, []); };
   const P = !parsing ? { JSON, Number, RegExp, parseInt, parseFloat } : {
-    JSON: new Proxy(JSON, { get(t, p) { return p === 'parse' ? (s, ...r) => { parseSeen(s, 'json'); return JSON.parse(s, ...r); } : Reflect.get(t, p); } }),
+    JSON: new Proxy(JSON, { get(t, p) { return p === 'parse' ? (s, ...r) => { parseSeen(s, 'json'); const v = JSON.parse(s, ...r); const at = replyOfText(s); return at ? env.parsedReply(at, v) : v; } : Reflect.get(t, p); } }), // (design/reply-parse-reads.md) the parse of a reply body is watched
     Number: new Proxy(Number, { apply(t, self, args) { if (args.length) parseSeen(args[0], 'number'); return Reflect.apply(t, self, args); }, get(t, p) { return p === 'parseInt' ? pInt : p === 'parseFloat' ? pFloat : Reflect.get(t, p); } }),
     RegExp: new Proxy(RegExp, { construct(t, args, nt) { if (args.length) parseSeen(args[0], 'regexp'); return Reflect.construct(t, args, nt); }, apply(t, self, args) { if (args.length) parseSeen(args[0], 'regexp'); return Reflect.apply(t, self, args); } }),
     parseInt: pInt, parseFloat: pFloat,
