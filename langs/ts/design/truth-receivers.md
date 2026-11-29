@@ -99,3 +99,19 @@ place must be in `env.untyped`).
   untyped source's answer, then a throw), with the other truth rules on: on, 18 of 18 statements, 17 tries; off, 14 of
   18, 338 tries, "no change left". With truth-read-steps off instead: 17 of 18, 272 tries (/root/fast/h2t-steps-*.json).
 - Test tests/truth-writer-changes.mjs.
+
+## The other way (switch LEAN_BREAK=truth-falsy; helper h32-truth, 29 Nov)
+
+- Read: truth-answers gives the object kind to a handle's member a truth test read falsy. A negated test
+  (`!this.f.m`) needs the opposite: the member read truthy, and no rule offered its falsy answer.
+- Rule: hook `mu` notes, for an object receiver, a member it reads truthy: a handle's member path when that path is an
+  untyped answer, or the key under the answer that holds the record (found by identity in the run's answers) when the
+  member is a boolean (siteState.truthFalsy). truthReceiverChanges offers `= undefined` at the untyped path and `= false`
+  at the typed key (a declared boolean admits only its other value; a typed text or number is left alone: its falsy
+  values are not the type's other truth value of a flag), climbed, in the tier of a kind test's change. Both paths read
+  it through truthReceiverChanges; on the pair path truth-guards' narrowing still holds (the test must guard a change).
+- Stand-in tests/fixtures/truth-receivers/writer_flags (six negated declared booleans of the receiver's settings field,
+  after a flag parameter): with all truth rules on, 5 of 5 statements, 3 tries (`world this.settings.<m> = false` three
+  times, the flag already true on that draw); with LEAN_BREAK=truth-falsy, 4 of 5, 284 tries, "every unreached target
+  had its turn" (/root/fast/h2t-six2-r3.json, /root/fast/h2t-six2-x-truth-falsy.json).
+- Test tests/truth-falsy.mjs.
