@@ -1902,6 +1902,14 @@ export function guardChains(sf, unit, table, targets, statements = null) { // st
       const used = []; for (const u of uses) { readsInto(u, used); containersInto(u, used); }
       if (used.length) out.set(`${s.tag}>`, used.slice(0, 16));
     }
+    // (design/answer-echo.md "A reached call") a changed statement that is a call alone (`f(a, b);`, `await f(a);`,
+    // `x.f(a);`) does its work inside the callee: its run can reach it and still show no difference, because what the
+    // callee acts on (an entry stored under a key the world answered) does not hold. Such a statement opens past reach
+    // as one with use chains does (the tag `<tag>!`, no chains of its own). LEAN_BREAK=call-past: none
+    if (!broken('call-past') && at && at.end === s.end && ts.isExpressionStatement(at)) {
+      const x = strip(at.expression);
+      if (x && ts.isCallExpression(x) && x.arguments.length) out.set(`${s.tag}!`, []);
+    }
   }
   // (design/typed-member-places.md) a chain that starts at the answer of a call of a function the file imports by name
   // (`f()`, `a`: the name neither a parameter nor a local of the unit) reads a member of what the world answered that
@@ -2650,7 +2658,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (!broken('read-chain-order') && GUARD_CHAINS.size) { // (lane m-hard-survivors, design/read-chain-order.md) the guards at the entry's frontier: a target not reached whose other outcome the entry's run took
       const front = [...T].filter((t) => !reached.has(t) && GUARD_CHAINS.has(t) && (other(t) ? e.hits?.has?.(other(t)) : /:s\d+$/.test(t) && !broken('statement-chains'))), chains = front.flatMap((t) => GUARD_CHAINS.get(t)); // ("A statement's containers") an unreached statement target that has chains is at every entry's frontier
       const used = past ? [...(goals ?? T)].filter((t) => reached.has(t) && GUARD_CHAINS.has(`${t}>`)).flatMap((t) => GUARD_CHAINS.get(`${t}>`)) : []; // (design/past-reach.md) past reach: what reads what the reached statement wrote
-      for (const x of placed) { const r = chains.length ? chainMatch(placeSteps(x.c.at), chains) : { m: 0, whole: false }; x.whole = r.whole && r.m > 0 ? 0 : 1; x.cm = r.m; x.front = x.whole === 0; if (used.length) { const u = chainMatch(placeSteps(x.c.at), used); if (u.whole && u.m > 0) { x.whole = -1; x.cm = Math.max(x.cm, u.m); x.use = true; } } if (past && (x.c.join || (x.c.empties && x.use))) x.whole = -2; } // past reach the meets of the entry's own run go first: they are made for the gates that run met, a later lookup's join among them
+      for (const x of placed) { const r = chains.length ? chainMatch(placeSteps(x.c.at), chains) : { m: 0, whole: false }; x.whole = r.whole && r.m > 0 ? 0 : 1; x.cm = r.m; x.front = x.whole === 0; if (used.length) { const u = chainMatch(placeSteps(x.c.at), used); if (u.whole && u.m > 0) { x.whole = -1; x.cm = Math.max(x.cm, u.m); x.use = true; } } if (past && (x.c.join || (x.c.empties && x.use))) x.whole = -2; if (past && x.c.echo) x.whole = -2; } // past reach the meets of the entry's own run go first: they are made for the gates that run met, a later lookup's join among them
     }
     // (m-hard-ask, design/idle-moves.md "the order within a kind") a change's turn among its kind's changes is its place in
     // the order the search takes without the turns (frontier chain, tier, the leaf's own n-th change, the leaves' rotation):
@@ -2660,7 +2668,9 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     // LEAN_BREAK=kind-turns-in-order: the turns counted in the given order, as idle-moves first made them
     const before = (a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i;
     if (idlePart('kinds') && !broken('kind-turns-in-order')) { const turns = new Map(); for (const x of [...placed].sort(before)) { if (x.c.op === 'only') continue; const kk = `${x.c.tier}|${kindOf(x.c)}`, t = turns.get(kk) ?? 0; turns.set(kk, t + 1); x.km = t; } }
-    return placed.filter((x) => (!x.c.empties && !x.c.pastList) || !!x.use).sort((a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || (idlePart('kinds') ? a.km - b.km : 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i).map((x) => ({ c: x.c, leaf: x.leaf, done: false, ...(x.use ? { use: true } : {}), ...(x.front ? { front: true } : {}) })); // use (design/past-reach.md): a change at a chain read past reach; front (design/read-chain-order.md "A kept try at a frontier chain")
+    // (design/answer-echo.md) an echo (run.mjs answerEchoes) is a move past reach alone: it is made for a reached
+    // statement whose run showed no difference, and goes first there; before reach it is no change of the entry
+    return placed.filter((x) => ((!x.c.empties && !x.c.pastList) || !!x.use) && (!x.c.echo || !!past)).sort((a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || (idlePart('kinds') ? a.km - b.km : 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i).map((x) => ({ c: x.c, leaf: x.leaf, done: false, ...(x.use ? { use: true } : {}), ...(x.front ? { front: true } : {}) })); // use (design/past-reach.md): a change at a chain read past reach; front (design/read-chain-order.md "A kept try at a frontier chain")
   };
   // a leaf whose changes moved no branch outcome of the entry (every probe, either side) twice is inert: its other changes
   // wait until every live leaf's are tried
@@ -2697,7 +2707,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
   // (design/past-reach.md) past reach: when the search would stop on reach while a reached statement target of a hunk with
   // no witness (goals) has chains of what reads what it wrote, it goes on for at most PAST_REACH tries. LEAN_BREAK=past-reach
   let past = null; const pastOn = !!onDiff && !broken('past-reach'); // goals null: no hunk has a witness yet, every target is one
-  const pastOpen = () => [...(goals ?? T)].some((t) => reached.has(t) && GUARD_CHAINS.has(`${t}>`));
+  const pastOpen = () => [...(goals ?? T)].some((t) => reached.has(t) && (GUARD_CHAINS.has(`${t}>`) || GUARD_CHAINS.has(`${t}!`))); // (design/answer-echo.md "A reached call") `<tag>!`: a reached call statement
   const pastStart = (stop) => { if (!pastOn || past || !pastOpen()) return false; past = { left: PAST_REACH, stop }; return true; };
   const loop = async () => { while (stack.length) {
     if (past && (past.left-- <= 0 || !pastOpen())) return summary(past.stop, { ...proposalsOf(), past: PAST_REACH - Math.max(0, past.left + 1) });
@@ -2758,7 +2768,12 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     // It is climbed once a start, as hs-reach-joint states, idle or not. LEAN_BREAK=idle-climb-own: held back, as before
     const ownClimb = !!o.c.climb && climbOnce && !broken('idle-climb-own');
     if (idle && !o.c.proposal) { if (!onceOff(o.c)) idleSeen.add(idleKey(o.c, e)); idleTries++; }
-    if (!(idle && idlePart('climb') && !ownClimb) && !fresh.length && (o.c.unblock ? r.further : (o.c.climb && climbOnce) || (o.c.meet && (r.deeper || newRead)) || repairStep || useStep) && (r.status !== 'diff' || !!o.front || !!o.c.unblock || repairStep || useStep || broken('diff-steps-aimed')) && keep) { // (design/diff-steps.md "Bounded to aimed changes") a differing try is a start only when aimed, unblocking, or kept for its repair or past reach
+    // (design/arm-steps.md) a try that completes no new target and no longer runs a target branch outcome its entry's run
+    // ran (an arm that holds changed code) left the changed code: a meet that met an earlier gate's equality, an unblock
+    // or a climb took the run into another arm. That it ran more statements there is no step toward an unreached target,
+    // and a step there holds the search in that arm. LEAN_BREAK=arm-steps: such a try is a step as before
+    const leftArm = !broken('arm-steps') && !fresh.length && !!e.hits && [...e.hits].some((h) => T.has(h) && !(r.hits ?? new Set()).has(h));
+    if (!(idle && idlePart('climb') && !ownClimb) && !fresh.length && (((o.c.unblock ? r.further : (o.c.climb && climbOnce) || (o.c.meet && (r.deeper || newRead))) && !leftArm) || repairStep || useStep) && (r.status !== 'diff' || !!o.front || !!o.c.unblock || repairStep || useStep || broken('diff-steps-aimed')) && keep) { // (design/diff-steps.md "Bounded to aimed changes") a differing try is a start only when aimed, unblocking, or kept for its repair or past reach
       if (repairStep && !useStep && !(o.c.unblock ? r.further : (o.c.climb && climbOnce) || (o.c.meet && (r.deeper || newRead)))) repairSteps++; if (onceKey && o.c.climb) climbedOnce.add(onceKey); const idle = r.places && e.places && ![...r.places].some((p) => !e.places.has(p)) && !broken('m-reach-repeat') ? (e.idle ?? 0) + 1 : 0; if (idle <= REPEAT_CLIMBS || repairStep) { const x = { recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, idle, places: r.places, reads: (e.reads ?? 0) + (newRead && o.c.meet ? 1 : 0), ...(useStep && !broken('use-step-idle') ? { uses: `${e.uses ?? ''}${JSON.stringify(o.c.at)}=${changeTexts(o.c)}>` } : e.uses ? { uses: e.uses } : {}) }; const below = idlePart('breadth') && !r.further && !r.newRead && !repairStep && !useStep && !placedStep && !(o.front && !broken('front-keep')) ? stack.findIndex((y) => !y.ops && !y.recipe.changes.length) : -1; if (below >= 0) stack.splice(below, 0, x); else stack.push(x); } /* (m-hard-ask, idle-moves) a climb waits below every start not opened yet */ continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (resumed) resumed.gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn

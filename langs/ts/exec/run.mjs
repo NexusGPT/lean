@@ -394,6 +394,29 @@ export function holdsChanges(env, pairs, own = null) {
   if (own && typeof own === 'object') for (const k of Object.keys(own).slice(0, 48)) { const v = own[k]; if (v && typeof v === 'object' && !v.__isFake) found('this', [k], v); }
   return out;
 }
+// (design/answer-echo.md) a text the unit handed to a call of the world, echoed in that call's answer: a text leaf of the
+// answer of the k-th call of a path (the answer `<path>()#<k>` and every member under it) takes each non-empty text
+// argument of that call. A service asked for an id answers a record that carries that id, and the unit (or a
+// callee) then stores or looks up by the answer's id: only when the two are the same text does the lookup by the
+// argument find what was stored by the answer. An untyped answer's member is a handle or undefined, not a text: a
+// handle or an undefined under the answer that no read went past (no cached path below it: it was held, compared or
+// used as a key, never opened) is such a leaf too. A meet change (never inert), at most ECHOES per run, the latest calls first.
+// LEAN_BREAK=answer-echo: none
+export const ECHOES = 8;
+export function answerEchoes(env) {
+  if (broken('answer-echo') || !env?.trace?.length || !env.cache) return [];
+  const calls = [], seen = new Map();
+  for (const r of env.trace) if (r.op === 'call' && typeof r.path === 'string') { const k = (seen.get(r.path) ?? 0) + 1; seen.set(r.path, k); const texts = (r.args ?? []).filter((a) => typeof a === 'string' && a.length > 0); if (texts.length) calls.push({ at: `${r.path}()#${k}`, texts: [...new Set(texts)].slice(0, 2) }); }
+  if (!calls.length) return [];
+  const out = [], leaves = worldLeavesOf(env), paths = [...env.cache.keys()].filter((q) => typeof q === 'string');
+  for (const [q, v] of env.cache) if (typeof q === 'string' && (v === undefined || (v && v.__isFake)) && calls.some((c) => q.startsWith(`${c.at}.`)) && !paths.some((r) => r.startsWith(`${q}.`))) leaves.push({ path: q, keys: [], value: v, handle: true });
+  for (const c of calls.reverse()) for (const l of leaves) {
+    if (out.length >= ECHOES) return out;
+    if ((typeof l.value !== 'string' && !l.handle) || !(l.path === c.at || l.path.startsWith(`${c.at}.`))) continue;
+    for (const t of c.texts) if (t !== l.value && out.length < ECHOES && !out.some((x) => x.value === t && JSON.stringify(x.at) === JSON.stringify(['world', l.path, ...l.keys]))) out.push({ at: ['world', l.path, ...l.keys], op: 'world', value: t, tier: MEET_TIER + 1, meet: true, echo: true });
+  }
+  return out;
+}
 export function worldLeavesOf(env, max = 400) {
   const out = [];
   const walk = (p, keys, v, d) => {
@@ -4414,6 +4437,7 @@ async function runPairOnce(opts) {
   // (lane w9bm, design/w9bm-world-decided.md) per recipe that ran on both sides: the pairs its meet probes recorded that
   // did not meet (either side) and the world changes that meet them; the search's changes of that recipe list them first
   const meetsBy = new Map(), meetKey = (recipe) => JSON.stringify(recipeText(recipe));
+  const echoBy = new Map(); // (design/answer-echo.md) a run's echoes (answerEchoes), by its recipe
   const listsBy = new Map(), metPool = []; // (lane hs-typed) per recipe the world's lists of its run (worldListsOf); the values every run's pairs compared against, the gates' other sides first
   // (lane w9bm) per recipe that ran on both sides: whether it threw and the untyped answers it consumed (the unblock
   // changes of its entry, search.mjs unblockChanges); a recipe one change further went further when it consumed more
@@ -4452,6 +4476,7 @@ async function runPairOnce(opts) {
     const grows = broken('hs-meet-callees') ? [] : growsOf(sides.parent); // (lane hs-meet-callees) the input lists a for-of of a meet span ran over empty or absent
     const replies = replyChanges(sides.parent.env); // (lane m-hard-ask-shape-gaps) an outside reply's body texts
     const listed = listedMeetChanges(sides.parent); // (the lead, design/list-receivers.md) plain records a list method was called on
+    const echoes = answerEchoes(sides.parent.env); if (echoes.length) echoBy.set(meetKey(recipe), echoes); // (design/answer-echo.md) apart from the meets: a run with echoes alone is no meet run
     if (pairs.length || grows.length || replies.length || listed.length) meetsBy.set(meetKey(recipe), { pairs, grows, listed, absent: broken('hs-meet-callees') ? [] : absentMeetChanges(sides.parent, pairs), world: [...worldMeetChanges(worldLeavesOf(sides.parent.env), pairs, sides.parent.env.untyped ?? new Set(), sides.parent.env.shapes?.parsed ?? null, sides.parent.env.shapes?.texts ?? null), ...holdsChanges(sides.parent.env, pairs, ownOf(sides.parent)), ...replies] }); // (lane hs-member-search) the parsed leaves of the world take the parser's strings too
     if (!broken('hs-typed-lists')) { for (const m of pairs) for (const b of [...m.bs, m.a]) if (metPool.length < 16 && b !== null && b !== undefined && ['string', 'number', 'boolean'].includes(typeof b) && !metPool.some((x) => Object.is(x, b))) metPool.push(b); const ls = worldListsOf(sides.parent.env); if (ls.length) listsBy.set(meetKey(recipe), ls); }
   };
@@ -4967,7 +4992,7 @@ async function runPairOnce(opts) {
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', hits }; }
       return { status, hits, ...a, ...(broken('diff-steps') ? {} : { further, deeper, newRead, places, ...(repairOf(recipe) ? { repair: true } : {}), ...(placedOf(recipe) ? { placed: true } : {}) }), ...(MEASURE_SEARCH ? { end: endWords(a.oC, a.sides?.candidate) + differsWords(a.oP, a.oC), outHead: outHeadOf(a.oC) } : {}) }; // (the lead, design/diff-steps.md) a try whose two sides differ is still a step of the climb: the same signs as an equal try's; (design/search-trace.md) the measuring aid's end
     };
-    const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...(bl?.replies ?? []), ...cellWriteChanges(bl?.answered ?? []), ...unblockChanges(bl?.answered ?? [], !!bl?.threw, bl?.deref ?? null), ...ownDerefChanges(bl?.ownNull), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...conversionChanges(bl?.answered ?? [], sPlan.conversions), ...shapeRepairChanges(sides.parent.inputs, bl?.shape ?? null), ...(mt?.absent ?? []), ...(mt?.listed ?? []), ...(mt?.world ?? []), ...classMeetChanges(mt?.pairs ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true, reads: readsBy.get(meetKey(recipe)) ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
+    const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...(bl?.replies ?? []), ...cellWriteChanges(bl?.answered ?? []), ...unblockChanges(bl?.answered ?? [], !!bl?.threw, bl?.deref ?? null), ...ownDerefChanges(bl?.ownNull), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...conversionChanges(bl?.answered ?? [], sPlan.conversions), ...shapeRepairChanges(sides.parent.inputs, bl?.shape ?? null), ...(mt?.absent ?? []), ...(mt?.listed ?? []), ...(mt?.world ?? []), ...(echoBy.get(meetKey(recipe)) ?? []), ...classMeetChanges(mt?.pairs ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true, reads: readsBy.get(meetKey(recipe)) ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
     const onDiff = reach ? async (r, recipe) => { // a divergence the search found: a site per differing field, as a draw's (keepDifference)
       const base = { input: { source: 'search', ...recipeText(recipe) }, ...drawnOf(r.sides), parent: r.oP, candidate: r.oC, source: 'search', replayed: true, reached: reachedOf(r.hits) };
       replayOf.set(JSON.stringify(base.input), { recipe, world: null }); if (!broken('witness-recipe-data')) base.recipeData = recipeDataOf(recipe, null);
