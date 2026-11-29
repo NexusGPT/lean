@@ -1052,6 +1052,7 @@ async function adviceLabels(add) {
     ['reply-member-texts', scriptRow('runtime', 'reply-member-texts', 'a member of a reply parse handed to a parser is a text of the body', [path.join(here, 'reply-member-texts.mjs')], lastLine)],
     ['reply-member-kinds', scriptRow('runtime', 'reply-member-kinds', 'an absent member of an untyped reply takes each kind a JSON text holds', [path.join(here, 'reply-member-kinds.mjs')], lastLine)],
     ['diff-steps-asks', scriptRow('runtime', 'diff-steps-asks', 'a differing try that set a reply body whose run read a member the body lacks is a start', [path.join(here, 'diff-steps-asks.mjs')], lastLine)],
+    ['truth-receivers', scriptRow('runtime', 'truth-receivers', 'a member a truth test reads on a primitive or a list the world answered makes the answer an object', [path.join(here, 'truth-receivers.mjs')], lastLine)],
     ['kind-placed', scriptRow('runtime', 'kind-placed', 'a kind set whose run compares a member of the object it made is a step', [path.join(here, 'kind-placed.mjs')], lastLine)],
     ['used-lists', scriptRow('runtime', 'used-lists', 'past reach, the list a later loop reads is moved, with the later lookup\'s join in one input', [path.join(here, 'used-lists.mjs')], lastLine)],
     ['new-difference-cause', scriptRow('runtime', 'new-difference-cause', 'a new difference on an input that ran an open hunk names its causes', [path.join(here, 'new-difference-cause.mjs')], lastLine)],

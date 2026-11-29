@@ -296,9 +296,10 @@ export function listedMeetChanges(side) {
   return out;
 }
 export function absentMeetChanges(side, pairs) {
+  const truth = truthReceiverChanges(side); // (design/truth-receivers.md) no compare needed: the truth test read the member
   const bs = []; for (const m of pairs) if (m.a === undefined && m.at === undefined && !m.empty) for (const b of m.bs) if (b !== null && b !== undefined && !bs.some((x) => Object.is(x, b))) bs.push(b);
   const joins = []; for (const m of pairs) if (m.absentKey && m.at === undefined && m.a !== undefined && m.a !== null && !bs.some((x) => Object.is(x, m.a)) && !joins.some((x) => Object.is(x, m.a))) joins.push(m.a); bs.unshift(...joins.slice(0, MEET_ABSENT)); // the looked-up values first: they are the join's own // (the lead, design/past-reach.md "An absent key") the mirror: a lookup by a value misses a collection that holds an absent key (search.mjs meetPairOf absentKey; LEAN_BREAK=absent-key-join there)
-  if (!bs.length) return [];
+  if (!bs.length) return truth;
   const out = [];
   for (const { o, k } of side.env.siteState.held ?? []) {
     if (!isPlainValue(o) || Object.hasOwn(o, k)) continue;
@@ -336,7 +337,25 @@ export function absentMeetChanges(side, pairs) {
       for (const p of places.slice(-PRIM_PLACES).reverse()) prim.push({ at: ['world', p], op: 'world-kind', value: KIND_SETS.object, tier: MEET_TIER + 1, meet: true, climb: true, once: true, receiver: true });
     }
   }
-  return [...out.slice(0, 2 * MEET_ABSENT), ...prim.slice(0, 2 * MEET_ABSENT)];
+  return [...out.slice(0, 2 * MEET_ABSENT), ...prim.slice(0, 2 * MEET_ABSENT), ...truth.filter((c) => !prim.some((x) => x.at[1] === c.at[1]))];
+}
+// (design/truth-receivers.md) a member a truth test reads on a text, a number, a boolean or a list the world answered
+// from its untyped menu (siteState.truthPrims, run.mjs mu): the value holds no such member, so the test reads it
+// absent on every run and the code it guards never runs; the read says the unit takes the answer for an object. The
+// place of that answer (by value among the run's untyped answers, the latest PRIM_PLACES) takes the object kind of the
+// world's menu (KIND_SETS.object: a handle whose members are answers of the world), once, climbed, as
+// design/primitive-receivers.md gives it for a compare's member. LEAN_BREAK=truth-receivers: none
+function truthReceiverChanges(side) {
+  if (broken('truth-receivers') || !side.env.untyped) return [];
+  const out = [], done = [];
+  for (const { v } of side.env.siteState.truthPrims ?? []) {
+    if (done.some((x) => Object.is(x, v))) continue;
+    done.push(v);
+    const places = [];
+    for (const [p, x] of side.env.cache) if (typeof p === 'string' && side.env.untyped.has(p) && Object.is(x, v)) places.push(p);
+    for (const p of places.slice(-PRIM_PLACES).reverse()) if (!out.some((c) => c.at[1] === p)) out.push({ at: ['world', p], op: 'world-kind', value: KIND_SETS.object, tier: MEET_TIER + 1, meet: true, climb: true, once: true, receiver: true });
+  }
+  return out.slice(0, 2 * MEET_ABSENT);
 }
 // (the lead, design/collection-holds.md) the changes of a run's lookups that no element could meet (search.mjs
 // meetPairOf `holds`): the collection, where the world answered it (an answer itself, a field of a plain answer, a Map's
@@ -1662,6 +1681,11 @@ export function sandbox(env, root) {
   // held copy -> source by identity (siteState.copies), the run's own record. LEAN_BREAK=copy-source: no such site
   env.siteState.cs = (file, k, v) => { (env.siteState.spreads ??= new Map()).set(`${file}:${k}`, v); return v; };
   env.siteState.cp = (file, k, o) => { const s = env.siteState.spreads?.get(`${file}:${k}`); env.siteState.spreads?.delete(`${file}:${k}`); if (o && typeof o === 'object' && s && (typeof s === 'object' || typeof s === 'function') && s !== o) (env.siteState.copies ??= new WeakMap()).set(o, s); return o; };
+  // (design/truth-receivers.md) the receiver of a member a truth test reads (`o.k && ...`, `if (o.k)`, `o.k ? a : b`,
+  // `!o.k`; search.mjs meetTable 'truth', hook `mu`): a text, a number, a boolean or a list that holds no such member is noted
+  // (siteState.truthPrims, 16 a run), so the world answer it is takes the object kind (absentMeetChanges).
+  // LEAN_BREAK=truth-receivers: nothing noted
+  env.siteState.mu = (file, k, v, key) => { const S = env.siteState; if (S.meets && !quietMeets() && typeof key === 'string' && !broken('truth-receivers') && (primLacks(v, key) || (Array.isArray(v) && !(key in v)))) { const ps = (S.truthPrims ??= []); if (ps.length < 16 && !ps.some((h) => Object.is(h.v, v) && h.k === key)) ps.push({ v, k: key }); } return v; };
   env.siteState.mk = (file, k, v, key) => { const hs = env.siteState.meets && !quietMeets() && (env.siteState.held ??= []); if (hs && hs.length < 16 && v && typeof v === 'object' && !v.__isFake && !hs.some((h) => h.o === v && h.k === key)) hs.push({ o: v, k: key }); if (hs && typeof key === 'string' && primLacks(v, key) && !broken('primitive-receivers')) { const ps = (env.siteState.heldPrims ??= []); if (ps.length < 16 && !ps.some((h) => Object.is(h.v, v) && h.k === key)) ps.push({ v, k: key }); } return v; }; // (lane hs-meet-callees) the receiver of an argument `o.k` (search.mjs meetTable 'held')
   // (lane hs-meet-kinds, design/hs-meet-kinds.md) an order compare (search.mjs meetTable 'bound'): its operands with their
   // signs in L - R (`ro`), then its left (`rl`) and its right (`rr`), each value back unchanged; the boundary's pairs
@@ -4622,7 +4646,7 @@ async function runPairOnce(opts) {
       const kinds = recipe?.changes?.filter((c) => c.op === 'world-kind').map((c) => [c.at[1], c.value]) ?? []; // (lane w9bm) the reach search's unblock changes (search.mjs unblockChanges): the world search's menu, set the same way
       if (captureChoices && (!aside || pairWorld)) env.choices = new WorldChoices(aside ? null : worldChoicePlan, pairWorld); // a side mounted aside mounts no replay plan, as before, and is in the pair's world
       env.answered.length = 0; env.worldSet = world?.length || kinds.length ? new Map([...(world ?? []), ...kinds]) : null; if (probes) { env.siteState.values = []; env.siteState.valueAt = []; env.siteState.valueKeys = []; env.siteState.ranOwn = false; env.siteState.ranHunks = []; env.siteState.ranValue = []; env.siteState.ranStatement = []; } // the hunks the call runs (noteHunks), not the load
-      if (sPlan && !sPlan.error) { env.siteState.meets = []; env.siteState.reads = []; env.siteState.meetHeld = null; env.siteState.boundOps = null; env.siteState.boundHeld = null; env.siteState.empties = []; env.siteState.held = []; env.siteState.heldPrims = []; env.siteState.absentLoops = 0; env.siteState.flagHeld = null; env.siteState.flagAll = null; env.siteState.parsedTimes = null; } // the meet pairs of the call (search.mjs meetMarks), not the load
+      if (sPlan && !sPlan.error) { env.siteState.meets = []; env.siteState.reads = []; env.siteState.meetHeld = null; env.siteState.boundOps = null; env.siteState.boundHeld = null; env.siteState.empties = []; env.siteState.held = []; env.siteState.heldPrims = []; env.siteState.truthPrims = []; env.siteState.absentLoops = 0; env.siteState.flagHeld = null; env.siteState.flagAll = null; env.siteState.parsedTimes = null; } // the meet pairs of the call (search.mjs meetMarks), not the load
       env.untyped = null; env.worldEdits = worldEditsOf(recipe); if (env.worldEdits) for (const [p, v] of env.cache) if (env.worldEdits.has(p)) env.cache.set(p, env.edited(p, v)); // (lane w9bm) the recipe's meet changes of the world's answers: one the load already made takes them too
       if (env.worldEdits && !broken('hs-proposal-reach-reads')) for (const [p, es] of env.worldEdits) { const e = es.find((x) => !x.keys.length); if (e && p.startsWith('drive#') && !env.cache.has(p)) env.cache.set(p, e.value); } // (lane hs-proposal-reach) a drive place a search change sets: a member drawn through a handle of the drive answers it (fake.mjs drawn, driveEdits) // (lane w9bm) the recipe's meet changes of the world's answers: one the load already made takes them too
       if (wPlan) { let at = env.siteState.current, ran = 0; const frames = new Set(); Object.defineProperty(env.siteState, 'current', { get: () => at, set: (v) => { at = v; ran++; if (v && frames.size < 4096) frames.add(v); }, enumerable: true, configurable: true }); env.siteState.ran = () => ran; env.siteState.frames = () => frames; } // the statements the call runs, every loaded file (each statement mark sets current): how far a world search's run got // the world answers and the changed lines' values of the call, not the load; a world recipe's answers (search.mjs searchWorld)
