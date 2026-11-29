@@ -1718,7 +1718,12 @@ export function handleStub(spec, names, called, D, typed, node = false, made = [
   // vitest 3 and later). Without it the first load takes every key and a later case's restated handle is never the one its
   // load made (`expected spy to have been called 1 time(s) (calls [])`). LEAN_BREAK=fresh-load-made: one order for the file
   const madeMock = (x) => (again && !node ? `(() => { const made = new Map${t.map}(), at${typed ? ': (string | null)[]' : ''} = ${JSON.stringify(inOrder(madeBy.get(x)))}, keys = [...at]; const answer = function () { const key = keys.shift(); return key == null ? handle() : forward(made, key); }; const f = ${D}.fn(answer); return Object.assign(f, { leanMade: made, leanLoad: () => { keys.splice(0, keys.length, ...at); made.clear(); f.mockImplementation(answer); } }); })()` : `(() => { const made = new Map${t.map}(), keys${typed ? ': (string | null)[]' : ''} = ${JSON.stringify(inOrder(madeBy.get(x)))}; return Object.assign(${node ? 'mock.fn' : `${D}.fn`}(function () { const key = keys.shift(); return key == null ? handle() : forward(made, key); }), { leanMade: made }); })()`);
-  const members = [...new Set([...names, ...called, ...madeBy.keys()])].filter((x) => x !== '' && x !== 'default' && ident(x)).sort();
+  // (design/load-coerced-names.md) a member of the package whose value the load coerced (`mine`: lean recorded the path and
+  // the primitive) was read at the load by some module of the graph, the unit's own importers or not: the stand-in
+  // states its first name, so a loader that asks the mock for its exports finds it (the proxy answers an unstated name
+  // only to a reader of the proxy itself). LEAN_BREAK=load-coerced-names: the bound and called names alone, as before
+  const coercedNames = broken('load-coerced-names') ? [] : mine.map((c) => c.path.slice(`module:${spec}.`.length).split(/[.(\[#]/)[0]);
+  const members = [...new Set([...names, ...called, ...madeBy.keys(), ...coercedNames])].filter((x) => x !== '' && x !== 'default' && ident(x)).sort();
   // (lane hs-builtin-class, design/hs-builtin-class.md) a name of a builtin lean linked as Node's own (fakes/pure.mjs ownMember)
   // that no case calls is the module's own value in the stub too, as it was in lean's run: the original's (vitest's factory
   // starts from it), jest's requireActual, node:test's getBuiltinModule. LEAN_BREAK=hs-builtin-class: lean's handle, as before
