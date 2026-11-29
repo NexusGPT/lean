@@ -658,7 +658,9 @@ export class Environment {
     // at its path applies (a kind, as answer() applies it; an edit, as every answer takes it), so the moves the search
     // has for a world answer (unblock after a throw, the truth changes, a compare's meet) reach it. What is drawn is
     // unchanged. LEAN_BREAK=drive-draws-answered: none of it, as before
-    if (here && !this.loading && !broken('drive-draws-answered') && DRIVE_MEMBER.test(path)) {
+    // the writer's path only (siteState.writerTruth, armed by the writer's meets, as the truth rules read it): on the pair
+    // path such a change turned pair library_parse's verdict (tests/reply-parse-reads.mjs red)
+    if (here && !this.loading && this.siteState?.writerTruth && !broken('drive-draws-answered') && DRIVE_MEMBER.test(path)) {
       const set = this.worldSet?.get(path);
       if (set === 'fake') v = this.fake(path); else if (set !== undefined && KIND_SET_VALUES.has(set)) v = this.kindSet(path, set);
       v = this.edited(path, v);
