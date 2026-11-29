@@ -339,11 +339,11 @@ export const JOINED = [
   'tests/written-reach.mjs',
   'tests/guard-targets.mjs',
   'tests/import-binding.mjs',
+  'tests/w9ey-hunk-sites.mjs', // (29 Nov) expected red until skip-steps: green since, so it is a file the suite expects green
 ];
 export const EXPECTED_RED = [
   'tests/observed-two-form.mjs',
   'tests/throw-shape-repair.mjs',
   'tests/w9ab-world-calls.mjs',
   'tests/w9cx-cpu-bounds.mjs',
-  'tests/w9ey-hunk-sites.mjs',
 ];
