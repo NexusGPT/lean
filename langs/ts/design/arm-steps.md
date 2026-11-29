@@ -39,6 +39,18 @@ to 5 hold one change each from the start), try 5 set the id and completed the dr
 witnesses on the planted hunk (trace at the callee's delete and dispose, heap at the rethrow line). Two other rules of
 that tree (an answer echo, a past-reach opening for a reached call) were offered and made no witness there; taken back.
 
+## Through a guard is not out of the arm
+
+As first written the rule refused every try that lost a target outcome of its entry. That also refused the step
+THROUGH a guard: `if (!row || typeof row.id !== 'string') return`, then the changed line. The entry runs the first
+test's blocking outcome; the try that makes `row` an object loses that outcome and runs the second test instead, a
+target outcome the entry never ran. It completes no new target, yet it is the only road to the changed line. The
+whole suite showed it (pair world_kind_negated_return: WITNESS became PASS-bounded).
+
+So a try left the arm only when it lost a target outcome of its entry AND runs no target outcome its entry did not
+run. A try that moved onto other changed code stays a step. `LEAN_BREAK=arm-steps-through`: any lost target
+outcome counts, as first written; the pair world_kind_negated_return is pinned PASS-bounded under it.
+
 ## Test
 
 tests/arm-steps.mjs: the pair on seeds 1 and 2 (line 109 completed, the hunk reached); `--break` red.

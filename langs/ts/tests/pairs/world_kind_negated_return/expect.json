@@ -12,6 +12,12 @@
    "b": {
     "use": "PASS-bounded"
    }
+  },
+  {
+   "mechanism": "arm-steps-through",
+   "b": {
+    "use": "PASS-bounded"
+   }
   }
  ]
 }
