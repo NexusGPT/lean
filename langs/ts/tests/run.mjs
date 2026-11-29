@@ -1055,6 +1055,7 @@ async function adviceLabels(add) {
     ['truth-receivers', scriptRow('runtime', 'truth-receivers', 'a member a truth test reads on a primitive or a list the world answered makes the answer an object', [path.join(here, 'truth-receivers.mjs')], lastLine)],
     ['truth-answers', scriptRow('runtime', 'truth-answers', 'a member of a handle that a truth test reads and the world answered falsy takes the object kind', [path.join(here, 'truth-answers.mjs')], lastLine)],
     ['truth-guards', scriptRow('runtime', 'truth-guards', 'a truth test whose guarded code holds no changed line gives no object kind', [path.join(here, 'truth-guards.mjs')], lastLine)],
+    ['truth-read-steps', scriptRow('runtime', 'truth-read-steps', 'a truth test the run reads for the first time is a read step', [path.join(here, 'truth-read-steps.mjs')], lastLine)],
     ['kind-placed', scriptRow('runtime', 'kind-placed', 'a kind set whose run compares a member of the object it made is a step', [path.join(here, 'kind-placed.mjs')], lastLine)],
     ['used-lists', scriptRow('runtime', 'used-lists', 'past reach, the list a later loop reads is moved, with the later lookup\'s join in one input', [path.join(here, 'used-lists.mjs')], lastLine)],
     ['new-difference-cause', scriptRow('runtime', 'new-difference-cause', 'a new difference on an input that ran an open hunk names its causes', [path.join(here, 'new-difference-cause.mjs')], lastLine)],

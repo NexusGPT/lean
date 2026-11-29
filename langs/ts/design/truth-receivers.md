@@ -75,3 +75,16 @@ place must be in `env.untyped`).
   guards no change reads (/root/fast/h0r-q*-on.json, /root/fast/h0r-q*-off.json). Both PASS-bounded, 630 tries (the gate
   is closed on purpose: the test counts the tries spent, not a verdict).
 - Test tests/truth-guards.mjs. tests/truth-receivers.mjs and tests/truth-answers.mjs stay green with it.
+
+## A truth test read is a step (switch LEAN_BREAK=truth-read-steps; helper h32-truth, 29 Nov)
+
+- Read (the lead, from a record of the writer's search on a new class member): the last statement runs when a defaulted
+  flag parameter is true and members read through a field of `this` are falsy; a try that turns the flag true ends
+  "equal" and returns, and the search does not go on from it. The hook `mu` noted the truth reads but entered no site in
+  `metSites`, the read steps of `newRead` (design/new-unit-read-steps.md).
+- Rule: hook `mu` enters `<file>:truth:<site>` in `metSites` whenever it runs while meets are recorded, on both paths.
+  A change after which the run reads a truth test its entry never read is a read step.
+- Stand-in tests/fixtures/truth-receivers/writer_flags (`Desk.guard`, six negated members of a typed settings field):
+  on, the try `arg1 set true` that returns is marked a read step (`r`); off, it is not. The statement stays unreached
+  with this rule alone (284 tries either way): the step is there, the change the next try needs is rules 2 and 3.
+- Test tests/truth-read-steps.mjs.
