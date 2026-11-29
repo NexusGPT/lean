@@ -4402,7 +4402,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
       reobserved.first ??= `${c.standIn ? 'a stand-in\'s outcome' : 'a handle\'s outcome'}: on lean's handle the call ${Object.hasOwn(c.outcome, 'threw') ? `threw ${JSON.stringify(c.outcome.threw)}${fault}` : `returned ${JSON.stringify(c.outcome.returned)}`}; on the test's literal input ${r.why[0] ?? 'the case did not run'}`.slice(0, MEASURE_SEARCH ? 900 : 300);
       if (MEASURE_SEARCH) reobserved.last = `on lean's handle the call ${Object.hasOwn(c.outcome, 'threw') ? `threw ${JSON.stringify(c.outcome.threw)}` : `returned ${JSON.stringify(c.outcome.returned)}`}; on the test's literal input ${r.why[0] ?? 'the case did not run'}`.slice(0, 700); // (design/search-trace.md) the last dropped case's reason, for the aid
       if (MEASURE_SEARCH) reobserved.lastBody = String(built?.text ?? '').split('\ndescribe(').slice(1).join('\ndescribe(').slice(0, 3000); // (design/search-trace.md) the last dropped case's test body, for the aid
-      if (MEASURE_SEARCH && reobserved.firstHead === undefined) reobserved.firstHead = String(built?.text ?? '').split('\ndescribe(')[0].slice(0, 2500); // (design/search-trace.md) the measuring aid alone reads it
+      if (MEASURE_SEARCH && reobserved.firstHead === undefined) reobserved.firstHead = String(built?.text ?? '').split('\ndescribe(')[0].slice(0, 60000); // (design/search-trace.md) the measuring aid alone reads it
     }
     if (dropped) usable = usable.filter((c) => verdicts.get(c) !== false);
     return dropped;
