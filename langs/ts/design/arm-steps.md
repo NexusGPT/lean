@@ -21,18 +21,24 @@ meeting an earlier branch's compare took the run out of that branch, into one wh
 (`fresh` empty) and whose run no longer hits a target branch outcome its entry's run hit (`T` holds only the outcomes
 whose arm holds changed lines, so such a run left changed code) is no step for the reasons that keep a meet, an unblock
 or a climb (deeper, a new read, further, a climb mark). A repair step and a past-reach use step are kept as before. A
-try that leaves one target arm and completes a fresh target is kept as before (the fresh path).
+try that leaves one target arm and completes a fresh target is kept as before (the fresh path). The entry is the base:
+an unblock from an entry whose run threw before the arm has no arm outcome to lose, so it is kept as before.
 
 Syntax and branch outcomes only: no repository, package, unit or member name is read.
 
 ## What was measured
 
-Stand-in tests/fixtures/reached-call/dispatch (unit `route`, 17 op branches, --n 30, seed 1), all three rules of
-design/answer-echo.md on, this one off: PASS-bounded, `every unreached target had its turn`, tried 150, line 109 not
-completed, the real record's own line (`no input completes line 109 (await closeSlot(h, key);): the condition at line
-108 (committed && before !== key) never took its true branch (parent)`). With it on the statement is reached at try 17
-(the start's own key set by chain-absent-keys, then the world's fault taken back, then the answer's member made).
+Stand-in tests/fixtures/arm-steps/dispatch (unit `route`, 17 op branches, --n 30). Before the rule (LEAN_BREAK=arm-steps)
+seed 1 is PASS-bounded, `every unreached target had its turn`, tried 150, with the real record's own line (`no input
+completes line 109 (await closeSlot(h, key);): the condition at line 108 (committed && before !== key) never took its
+true branch (parent)`); seed 2 leaves the hunk unreached after 247 tries. With it the dropped call is completed on both
+seeds (its numbers: the commit message and the helper's handoff).
+
+On the real case (trace trial hs522a, with two more rules since taken back): the list-command meet was not kept (tries 3
+to 5 hold one change each from the start), try 5 set the id and completed the dropped call, and lean's row held
+witnesses on the planted hunk (trace at the callee's delete and dispose, heap at the rethrow line). Two other rules of
+that tree (an answer echo, a past-reach opening for a reached call) were offered and made no witness there; taken back.
 
 ## Test
 
-tests/reached-call.mjs (the pair: WITNESS, the hunk witnessed, line 109 completed, heap field); `--break=arm-steps` red.
+tests/arm-steps.mjs: the pair on seeds 1 and 2 (line 109 completed, the hunk reached); `--break` red.
