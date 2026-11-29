@@ -91,6 +91,8 @@ class FetchResponse extends Response {
   }
   get url() { return rows.get(this)?.row.url ?? ''; }
   get redirected() { return false; }
+  // (design/reply-parse-reads.md) the standard's json(), its parse handed to the side (run.mjs parsedReply) as the body's own
+  async json() { const v = await super.json(); const r = rows.get(this); return r?.env?.parsedReply ? r.env.parsedReply(`${r.row.path}#text`, v) : v; }
   clone() { if (this.bodyUsed) throw new TypeError('Response.clone: Body has already been consumed.'); const { env, row } = rows.get(this); return new FetchResponse(env, row); }
 }
 Object.defineProperty(FetchResponse, 'name', { value: 'Response' });

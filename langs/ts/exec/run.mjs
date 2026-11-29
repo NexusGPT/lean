@@ -82,7 +82,7 @@ import { factMarks, factHook, notCallableIn } from './callee-trace.mjs'; // the 
 import { noteSource, testStandIns } from './called.mjs';
 import { readMarks } from './hunk-proposals.mjs';
 import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) class meets
-import { MEASURE_SEARCH, KIND_SETS, searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, parseMeetInput, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, usedListAt, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
+import { MEASURE_SEARCH, KIND_SETS, searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, parseMeetInput, TEXT_SEG, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, usedListAt, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
 import { keepDifference, siteKey, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow, cpuMs as threadCpuMilliseconds } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { TARGET_LIMIT, noteTargetObservation, moduleGuard, throwClass, collectCallNames } from './target-facts.mjs';
@@ -296,9 +296,10 @@ export function listedMeetChanges(side) {
   return out;
 }
 export function absentMeetChanges(side, pairs) {
+  const truth = truthReceiverChanges(side); // (design/truth-receivers.md) no compare needed: the truth test read the member
   const bs = []; for (const m of pairs) if (m.a === undefined && m.at === undefined && !m.empty) for (const b of m.bs) if (b !== null && b !== undefined && !bs.some((x) => Object.is(x, b))) bs.push(b);
   const joins = []; for (const m of pairs) if (m.absentKey && m.at === undefined && m.a !== undefined && m.a !== null && !bs.some((x) => Object.is(x, m.a)) && !joins.some((x) => Object.is(x, m.a))) joins.push(m.a); bs.unshift(...joins.slice(0, MEET_ABSENT)); // the looked-up values first: they are the join's own // (the lead, design/past-reach.md "An absent key") the mirror: a lookup by a value misses a collection that holds an absent key (search.mjs meetPairOf absentKey; LEAN_BREAK=absent-key-join there)
-  if (!bs.length) return [];
+  if (!bs.length) return truth;
   const out = [];
   for (const { o, k } of side.env.siteState.held ?? []) {
     if (!isPlainValue(o) || Object.hasOwn(o, k)) continue;
@@ -336,7 +337,29 @@ export function absentMeetChanges(side, pairs) {
       for (const p of places.slice(-PRIM_PLACES).reverse()) prim.push({ at: ['world', p], op: 'world-kind', value: KIND_SETS.object, tier: MEET_TIER + 1, meet: true, climb: true, once: true, receiver: true });
     }
   }
-  return [...out.slice(0, 2 * MEET_ABSENT), ...prim.slice(0, 2 * MEET_ABSENT)];
+  return [...out.slice(0, 2 * MEET_ABSENT), ...prim.slice(0, 2 * MEET_ABSENT), ...truth.filter((c) => !prim.some((x) => x.at[1] === c.at[1]))];
+}
+// (design/truth-receivers.md) a member a truth test reads on a text, a number, a boolean or a list the world answered
+// from its untyped menu (siteState.truthPrims, run.mjs mu): the value holds no such member, so the test reads it
+// absent on every run and the code it guards never runs; the read says the unit takes the answer for an object. The
+// place of that answer (by value among the run's untyped answers, the latest PRIM_PLACES) takes the object kind of the
+// world's menu (KIND_SETS.object: a handle whose members are answers of the world), once, climbed, as
+// design/primitive-receivers.md gives it for a compare's member. LEAN_BREAK=truth-receivers: none
+function truthReceiverChanges(side) {
+  if (broken('truth-receivers') || !side.env.untyped) return [];
+  const out = [], done = [];
+  for (const { v } of side.env.siteState.truthPrims ?? []) {
+    if (done.some((x) => Object.is(x, v))) continue;
+    done.push(v);
+    const places = [];
+    for (const [p, x] of side.env.cache) if (typeof p === 'string' && side.env.untyped.has(p) && Object.is(x, v)) places.push(p);
+    for (const p of places.slice(-PRIM_PLACES).reverse()) if (!out.some((c) => c.at[1] === p)) out.push({ at: ['world', p], op: 'world-kind', value: KIND_SETS.object, tier: MEET_TIER + 1, meet: true, climb: true, once: true, receiver: true });
+  }
+  // (design/truth-receivers.md "A member the world answered falsy") a member of a handle that the truth test read and
+  // the untyped menu answered falsy (null, undefined, false, 0, an empty text, siteState.truthAnswers): its own path
+  // takes the object kind, so the code the test guards runs. LEAN_BREAK=truth-answers: none
+  if (!broken('truth-answers')) for (const p of side.env.siteState.truthAnswers ?? []) if (side.env.untyped.has(p) && !out.some((c) => c.at[1] === p)) out.push({ at: ['world', p], op: 'world-kind', value: KIND_SETS.object, tier: MEET_TIER + 1, meet: true, climb: true, once: true, receiver: true });
+  return out.slice(0, 2 * MEET_ABSENT);
 }
 // (the lead, design/collection-holds.md) the changes of a run's lookups that no element could meet (search.mjs
 // meetPairOf `holds`): the collection, where the world answered it (an answer itself, a field of a plain answer, a Map's
@@ -1662,6 +1685,11 @@ export function sandbox(env, root) {
   // held copy -> source by identity (siteState.copies), the run's own record. LEAN_BREAK=copy-source: no such site
   env.siteState.cs = (file, k, v) => { (env.siteState.spreads ??= new Map()).set(`${file}:${k}`, v); return v; };
   env.siteState.cp = (file, k, o) => { const s = env.siteState.spreads?.get(`${file}:${k}`); env.siteState.spreads?.delete(`${file}:${k}`); if (o && typeof o === 'object' && s && (typeof s === 'object' || typeof s === 'function') && s !== o) (env.siteState.copies ??= new WeakMap()).set(o, s); return o; };
+  // (design/truth-receivers.md) the receiver of a member a truth test reads (`o.k && ...`, `if (o.k)`, `o.k ? a : b`,
+  // `!o.k`; search.mjs meetTable 'truth', hook `mu`): a text, a number, a boolean or a list that holds no such member is noted
+  // (siteState.truthPrims, 16 a run), so the world answer it is takes the object kind (absentMeetChanges).
+  // LEAN_BREAK=truth-receivers: nothing noted
+  env.siteState.mu = (file, k, v, key) => { const S = env.siteState; if (S.meets && !quietMeets() && typeof key === 'string' && !broken('truth-receivers') && (primLacks(v, key) || (Array.isArray(v) && !(key in v)))) { const ps = (S.truthPrims ??= []); if (ps.length < 16 && !ps.some((h) => Object.is(h.v, v) && h.k === key)) ps.push({ v, k: key }); } if (S.meets && !quietMeets() && typeof key === 'string' && v && v.__isFake === true && !broken('truth-answers')) { const p = `${String(v.__fakePath)}.${key}`; let x; try { x = v[key]; } catch { x = true; } if (!x && env.untyped?.has(p)) { const as = (S.truthAnswers ??= []); if (as.length < 16 && !as.includes(p)) as.push(p); } } return v; }; // (design/truth-receivers.md "A member the world answered falsy") a handle's member the truth test reads, answered falsy from the untyped menu: its path (siteState.truthAnswers). LEAN_BREAK=truth-answers: none
   env.siteState.mk = (file, k, v, key) => { const hs = env.siteState.meets && !quietMeets() && (env.siteState.held ??= []); if (hs && hs.length < 16 && v && typeof v === 'object' && !v.__isFake && !hs.some((h) => h.o === v && h.k === key)) hs.push({ o: v, k: key }); if (hs && typeof key === 'string' && primLacks(v, key) && !broken('primitive-receivers')) { const ps = (env.siteState.heldPrims ??= []); if (ps.length < 16 && !ps.some((h) => Object.is(h.v, v) && h.k === key)) ps.push({ v, k: key }); } return v; }; // (lane hs-meet-callees) the receiver of an argument `o.k` (search.mjs meetTable 'held')
   // (lane hs-meet-kinds, design/hs-meet-kinds.md) an order compare (search.mjs meetTable 'bound'): its operands with their
   // signs in L - R (`ro`), then its left (`rl`) and its right (`rr`), each value back unchanged; the boundary's pairs
@@ -1728,8 +1756,32 @@ export function sandbox(env, root) {
     if (!parsing || !S?.meets || S.meetOnly || S.meets.length >= 64) return; const p = parseMeetOf(v, parser, env.shapes?.jsonTexts ?? null) ?? parseMeetCoerced(v, parser, env.coercedTexts, env.shapes?.jsonTexts ?? null); if (p && !S.meets.some((x) => x.parse === p.parse && x.at === p.at)) S.meets.push(p);
     if (!p && alone) { const q = parseMeetInput(v, parser, env.shapes?.jsonTexts ?? null); if (q && !S.meets.some((x) => x.at === undefined && Object.is(x.a, q.a) && x.bs?.length === 1 && Object.is(x.bs[0], q.bs[0]))) S.meets.push(q); } }; // (m-merge-lean, design/parser-coerced.md) a string made from a handle: met at that handle's path; (the lead, design/parser-input-texts.md) a plain string the parser throws on: met by its value
   const pInt = (s, ...r) => { parseSeen(s, 'number'); return parseInt(s, ...r); }, pFloat = (s) => { parseSeen(s, 'number'); return parseFloat(s); };
+  // (design/reply-parse-reads.md) the value a reply body (fake.mjs replyText: env.replyPaths) parses to is the body's text:
+  // while the search records meets, a record of that parse is handed out watched (a Proxy that reads as the record does),
+  // and a member the program reads on it that it lacks is noted with the path of the body and the keys down to the record
+  // (env.replyReads; search.mjs replyChanges gives the body a text whose parse holds the member). Records only (no list);
+  // the names a platform or lean's own code asks of any value (then, toJSON, constructor, `__`, `$`, `@@`) are no read.
+  // LEAN_BREAK=reply-parse-reads: the parse as the platform gives it, nothing noted
+  const replyOfText = (s) => { if (typeof s !== 'string' || !env.replyPaths?.size || broken('reply-parse-reads')) return null; for (const p of env.replyPaths) if (env.cache.get(p) === s) return p; return null; };
+  const watchedReply = new WeakMap(); // record -> its watched view, one per record (identity kept across reads)
+  const unread = (k) => typeof k !== 'string' || k === 'then' || k === 'toJSON' || k === 'constructor' || k.startsWith('__') || k.startsWith('$') || k.startsWith('@@');
+  const watchReply = (v, at, keys) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v) || !isPlainValue(v) || keys.length > 6) return v;
+    if (watchedReply.has(v)) return watchedReply.get(v);
+    const w = new Proxy(v, { get(t, k, r) { const x = Reflect.get(t, k, r); if (x === undefined && !unread(k) && !(k in t) && !env.loading) noteRead(at, keys, k, false); const y = x && typeof x === 'object' ? watchReply(x, at, [...keys, k]) : x; if (!unread(k) && !broken('reply-member-texts')) lastRead = { at, keys, k, v: y }; return y; } });
+    watchedReply.set(v, w); return w;
+  };
+  env.parsedReply = (at, v, keys = []) => { const S = env.siteState; return broken('reply-parse-reads') || !S?.meets || S.meetOnly ? v : watchReply(v, at, keys); };
+  // a read noted once per body, keys and member, 16 per body at most; `text`: the member was handed to a parser
+  const noteRead = (at, keys, k, text) => { const S = env.siteState, list = ((env.replyReads ??= new Map()).get(at) ?? []); if (S?.meets && !S.meetOnly && list.length < 16 && !list.some((n) => n.k === k && !!n.text === text && JSON.stringify(n.keys) === JSON.stringify(keys))) { list.push(text ? { keys, k, text } : { keys, k }); env.replyReads.set(at, list); } };
+  // (design/reply-member-texts.md) a member of a watched parse handed to JSON.parse as the value just read from it (the
+  // last read of a watched view, by identity) is a text: noted as a text read (search.mjs readTexts gives it the parser's
+  // text), and the parse of a text it holds is watched below it (keys, the member, TEXT_SEG).
+  // LEAN_BREAK=reply-member-texts: no member is a text, as before
+  let lastRead = null;
+  const memberText = (s) => { const L = lastRead; lastRead = null; if (!L || !Object.is(L.v, s) || broken('reply-member-texts') || broken('reply-parse-reads') || env.loading) return null; if (typeof s !== 'string') noteRead(L.at, L.keys, L.k, true); return typeof s === 'string' ? L : null; };
   const P = !parsing ? { JSON, Number, RegExp, parseInt, parseFloat } : {
-    JSON: new Proxy(JSON, { get(t, p) { return p === 'parse' ? (s, ...r) => { parseSeen(s, 'json'); return JSON.parse(s, ...r); } : Reflect.get(t, p); } }),
+    JSON: new Proxy(JSON, { get(t, p) { return p === 'parse' ? (s, ...r) => { parseSeen(s, 'json'); const m = memberText(s); const v = JSON.parse(s, ...r); const at = replyOfText(s); return at ? env.parsedReply(at, v) : m ? env.parsedReply(m.at, v, [...m.keys, m.k, TEXT_SEG]) : v; } : Reflect.get(t, p); } }), // (design/reply-parse-reads.md) the parse of a reply body is watched; (design/reply-member-texts.md) so is the parse of a member text
     Number: new Proxy(Number, { apply(t, self, args) { if (args.length) parseSeen(args[0], 'number'); return Reflect.apply(t, self, args); }, get(t, p) { return p === 'parseInt' ? pInt : p === 'parseFloat' ? pFloat : Reflect.get(t, p); } }),
     RegExp: new Proxy(RegExp, { construct(t, args, nt) { if (args.length) parseSeen(args[0], 'regexp'); return Reflect.construct(t, args, nt); }, apply(t, self, args) { if (args.length) parseSeen(args[0], 'regexp'); return Reflect.apply(t, self, args); } }),
     parseInt: pInt, parseFloat: pFloat,
@@ -4447,6 +4499,11 @@ async function runPairOnce(opts) {
   // (design/kind-placed.md) whether a try's last change set a kind the program tested (a world-kind set: a record, a
   // list) and its run compared, through the object so made, a member a handle answers (a meetPairOf pair at a path
   // under the changed path) that its base's run had no pair at: the next meet is in this run alone. LEAN_BREAK=kind-placed: never
+  // (design/diff-steps-asks.md) whether a try's last change set the body of an outside reply (a world change at a reply
+  // path: fake.mjs replyText, env.replyPaths) and its own run read, on that body's parse, a member the body lacks
+  // (run.mjs parsedReply: env.replyReads at that path): the run named the next member of the same answer.
+  // LEAN_BREAK=diff-steps-asks: never
+  const asksOf = (recipe, sides) => { if (!recipe.changes.length || broken('diff-steps-asks')) return false; const c = recipe.changes.at(-1); if (c?.op !== 'world' || !Array.isArray(c.at) || c.at[0] !== 'world' || c.at.length !== 2 || typeof c.at[1] !== 'string' || !sides.parent.env.replyPaths?.has?.(c.at[1])) return false; return (sides.parent.env.replyReads?.get(c.at[1])?.length ?? 0) > 0; };
   const placedOf = (recipe) => { if (!recipe.changes.length || broken('kind-placed')) return false; const c = recipe.changes.at(-1); if (c?.op !== 'world-kind' || !Array.isArray(c.at) || c.at[0] !== 'world' || c.at.length !== 2 || typeof c.at[1] !== 'string') return false; const under = (p) => typeof p === 'string' && p.startsWith(`${c.at[1]}.`); const now = (meetsBy.get(meetKey(recipe))?.pairs ?? []).filter((m) => under(m.at)); const prevBy = meetsBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); const prev = new Set((prevBy?.pairs ?? []).map((m) => m.at)); if (now.some((m) => !prev.has(m.at))) return true; if (broken('copy-source')) return false; const copied = (x) => (x?.absent ?? []).filter((m) => m.copy && m.at?.[0] === 'world' && (m.at[1] === c.at[1] || under(m.at[1]))).map((m) => `${m.at[1]}|${m.value}`); const was = new Set(copied(prevBy)); return copied(meetsBy.get(meetKey(recipe))).some((p) => !was.has(p)); }; // (design/copy-source.md) or a copy's member of the object it made
   const deeperOf = (recipe) => { if (!recipe.changes.length || broken('hs-meet-callees')) return false; const now = blockBy.get(meetKey(recipe)), prev = blockBy.get(meetKey({ from: recipe.from, changes: recipe.changes.slice(0, -1) })); return !!now && !!prev && now.ran > prev.ran; };
   // (lane hs-proposal-reach) the places the run's read sites took (siteState.pr), by the site's text: changesOf `reads`
@@ -4600,7 +4657,7 @@ async function runPairOnce(opts) {
       const kinds = recipe?.changes?.filter((c) => c.op === 'world-kind').map((c) => [c.at[1], c.value]) ?? []; // (lane w9bm) the reach search's unblock changes (search.mjs unblockChanges): the world search's menu, set the same way
       if (captureChoices && (!aside || pairWorld)) env.choices = new WorldChoices(aside ? null : worldChoicePlan, pairWorld); // a side mounted aside mounts no replay plan, as before, and is in the pair's world
       env.answered.length = 0; env.worldSet = world?.length || kinds.length ? new Map([...(world ?? []), ...kinds]) : null; if (probes) { env.siteState.values = []; env.siteState.valueAt = []; env.siteState.valueKeys = []; env.siteState.ranOwn = false; env.siteState.ranHunks = []; env.siteState.ranValue = []; env.siteState.ranStatement = []; } // the hunks the call runs (noteHunks), not the load
-      if (sPlan && !sPlan.error) { env.siteState.meets = []; env.siteState.reads = []; env.siteState.meetHeld = null; env.siteState.boundOps = null; env.siteState.boundHeld = null; env.siteState.empties = []; env.siteState.held = []; env.siteState.heldPrims = []; env.siteState.absentLoops = 0; env.siteState.flagHeld = null; env.siteState.flagAll = null; env.siteState.parsedTimes = null; } // the meet pairs of the call (search.mjs meetMarks), not the load
+      if (sPlan && !sPlan.error) { env.siteState.meets = []; env.siteState.reads = []; env.siteState.meetHeld = null; env.siteState.boundOps = null; env.siteState.boundHeld = null; env.siteState.empties = []; env.siteState.held = []; env.siteState.heldPrims = []; env.siteState.truthPrims = []; env.siteState.truthAnswers = []; env.siteState.absentLoops = 0; env.siteState.flagHeld = null; env.siteState.flagAll = null; env.siteState.parsedTimes = null; } // the meet pairs of the call (search.mjs meetMarks), not the load
       env.untyped = null; env.worldEdits = worldEditsOf(recipe); if (env.worldEdits) for (const [p, v] of env.cache) if (env.worldEdits.has(p)) env.cache.set(p, env.edited(p, v)); // (lane w9bm) the recipe's meet changes of the world's answers: one the load already made takes them too
       if (env.worldEdits && !broken('hs-proposal-reach-reads')) for (const [p, es] of env.worldEdits) { const e = es.find((x) => !x.keys.length); if (e && p.startsWith('drive#') && !env.cache.has(p)) env.cache.set(p, e.value); } // (lane hs-proposal-reach) a drive place a search change sets: a member drawn through a handle of the drive answers it (fake.mjs drawn, driveEdits) // (lane w9bm) the recipe's meet changes of the world's answers: one the load already made takes them too
       if (wPlan) { let at = env.siteState.current, ran = 0; const frames = new Set(); Object.defineProperty(env.siteState, 'current', { get: () => at, set: (v) => { at = v; ran++; if (v && frames.size < 4096) frames.add(v); }, enumerable: true, configurable: true }); env.siteState.ran = () => ran; env.siteState.frames = () => frames; } // the statements the call runs, every loaded file (each statement mark sets current): how far a world search's run got // the world answers and the changed lines' values of the call, not the load; a world recipe's answers (search.mjs searchWorld)
@@ -4976,7 +5033,7 @@ async function runPairOnce(opts) {
       withdrawDraws(); // (m-hard-ask, phase-keeps) the sides differ: the draws-only hold no longer speaks for the unit
       const b = await pairOf(recipe); // the replay: the same recipe on fresh environments must give the same two observations
       if (!b || JSON.stringify(b.oP) !== JSON.stringify(a.oP) || JSON.stringify(b.oC) !== JSON.stringify(a.oC)) { unconfirmed++; return { status: 'skip', hits }; }
-      return { status, hits, ...a, ...(broken('diff-steps') ? {} : { further, deeper, newRead, places, ...(repairOf(recipe) ? { repair: true } : {}), ...(placedOf(recipe) ? { placed: true } : {}) }), ...(MEASURE_SEARCH ? { end: endWords(a.oC, a.sides?.candidate) + differsWords(a.oP, a.oC), outHead: outHeadOf(a.oC) } : {}) }; // (the lead, design/diff-steps.md) a try whose two sides differ is still a step of the climb: the same signs as an equal try's; (design/search-trace.md) the measuring aid's end
+      return { status, hits, ...a, ...(broken('diff-steps') ? {} : { further, deeper, newRead, places, ...(asksOf(recipe, a.sides) ? { asks: true } : {}), ...(repairOf(recipe) ? { repair: true } : {}), ...(placedOf(recipe) ? { placed: true } : {}) }), ...(MEASURE_SEARCH ? { end: endWords(a.oC, a.sides?.candidate) + differsWords(a.oP, a.oC), outHead: outHeadOf(a.oC) } : {}) }; // (the lead, design/diff-steps.md) a try whose two sides differ is still a step of the climb: the same signs as an equal try's; (design/search-trace.md) the measuring aid's end
     };
     const changes = async (recipe) => { const sides = await mountSides(recipe.from, recipe); if (harnessAsk) { harnessAsk = null; return null; } const mt = meetsBy.get(meetKey(recipe)), bl = blockBy.get(meetKey(recipe)), ls = listsBy.get(meetKey(recipe)); const out = [...(bl?.replies ?? []), ...cellWriteChanges(bl?.answered ?? []), ...unblockChanges(bl?.answered ?? [], !!bl?.threw, bl?.deref ?? null), ...ownDerefChanges(bl?.ownNull), ...guardOffChanges(sPlan.guardsOff, bl?.hits, !!bl?.threw, spec.params, spec.defs ?? {}), ...classChanges(bl?.answered ?? [], sPlan.literals.near?.classes), ...conversionChanges(bl?.answered ?? [], sPlan.conversions), ...shapeRepairChanges(sides.parent.inputs, bl?.shape ?? null), ...(mt?.absent ?? []), ...(mt?.listed ?? []), ...(mt?.world ?? []), ...classMeetChanges(mt?.pairs ?? []), ...(ls ? worldListChanges(ls, mt?.pairs ?? [], metPool, spec.defs ?? {}) : []), ...changesOf(sides.parent.inputs, spec.params, spec.defs, sPlan.literals, { aware: !/\bvalues\b/.test(process.env.LEAN_SEARCH_BREAK ?? ''), lists: reach, meets: mt?.pairs ?? null, grows: mt?.grows ?? null, handles: true, reads: readsBy.get(meetKey(recipe)) ?? null })]; return out; }; // (lane w9bm) a recipe's meets first: the world changes, then each input leaf's // LEAN_SEARCH_BREAK: tests/search-inputs.mjs --break removes a mechanism (values: the literal and boundary values; keep: the kept inputs)
     const onDiff = reach ? async (r, recipe) => { // a divergence the search found: a site per differing field, as a draw's (keepDifference)

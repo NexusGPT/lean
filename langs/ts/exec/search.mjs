@@ -959,6 +959,10 @@ export function meetTable(sf, spans) {
       // its receiver held as an argument's is (`state.mk`), so a plain input object that lacks the member takes the value the
       // compare met (run.mjs absentMeetChanges). LEAN_BREAK=m-reach-absent-members: none
       if (!broken('m-reach-absent-members') && !broken('hs-meet-callees')) { const sides = ts.isBinaryExpression(n) && (MEET_OPS.has(n.operatorToken.kind) || (BOUND_OPS.has(n.operatorToken.kind) && !broken('absent-bounds'))) ? [n.left, n.right] : ts.isSwitchStatement(n) ? [n.expression] : []; /* (design/absent-bounds.md) an order compare's member read holds its receiver too */ for (const x of sides) { const a = unparen(x); if (ts.isPropertyAccessExpression(a) && !a.questionDotToken && ts.isIdentifier(a.name) && (ts.isIdentifier(a.expression) || ts.isPropertyAccessExpression(a.expression)) && !out.some((y) => y.key === keyOf(a.expression))) out.push({ k: out.length, key: keyOf(a.expression), kind: 'held', name: a.name.text }); } }
+      // (design/truth-receivers.md) a member a truth test reads (`o.k && ...`, `o.k || ...`, `if (o.k)`, `o.k ? a : b`,
+      // `!o.k`): its receiver probed (`state.mu`, run.mjs), so a primitive or a list the world answered that lacks the
+      // member takes the object kind (absentMeetChanges). LEAN_BREAK=truth-receivers: none
+      if (!broken('truth-receivers')) { const tests = ts.isBinaryExpression(n) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken].includes(n.operatorToken.kind) ? [n.left] : ts.isIfStatement(n) ? [n.expression] : ts.isConditionalExpression(n) ? [n.condition] : ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken ? [n.operand] : []; for (const x of tests) { const a = unparen(x); if (ts.isPropertyAccessExpression(a) && !a.questionDotToken && ts.isIdentifier(a.name) && (ts.isIdentifier(a.expression) || ts.isPropertyAccessExpression(a.expression)) && !out.some((y) => y.key === keyOf(a.expression))) out.push({ k: out.length, key: keyOf(a.expression), kind: 'truth', name: a.name.text }); } }
       // (design/copy-source.md) an object literal that spreads a value (`{ ...row, k: v }`): the copy is held with the
       // value it spread (`state.cs`, `state.cp`), so a member a compare reads absent on the copy is a member of the source
       // (run.mjs absentMeetChanges). LEAN_BREAK=copy-source: none
@@ -1218,6 +1222,7 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'listed' && ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.name) && !broken('list-receivers-absent')) return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mw'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), f.updatePropertyAccessExpression(n, call('mj', e.k, n.expression), n.name), f.createArrayLiteralExpression(e.names.map((x) => f.createStringLiteral(x))), f.createStringLiteral(n.name.text)]); // (design/list-receivers.md "The absent receiver") a receiver read as a member: the member's object is taken first (mj), so an absent member has a place
       if (e.kind === 'listed') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mw'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createArrayLiteralExpression(e.names.map((x) => f.createStringLiteral(x)))]); // (the lead, design/list-receivers.md) a list method's receiver
       if (e.kind === 'copy' && ts.isObjectLiteralExpression(n)) { const i = n.properties.findIndex((p) => ts.isSpreadAssignment(p) && !ts.isObjectLiteralExpression(unparen(p.expression))); if (i < 0) return n; const props = n.properties.map((p, j) => (j === i ? f.updateSpreadAssignment(p, call('cs', e.k, p.expression)) : p)); return call('cp', e.k, f.updateObjectLiteralExpression(n, props)); } // (design/copy-source.md) the spread value, then the copy
+      if (e.kind === 'truth') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mu'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.name)]); // (design/truth-receivers.md) a truth test's receiver
       if (e.kind === 'held') return f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mk'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n, f.createStringLiteral(e.name)]); // (lane hs-meet-callees) an argument's receiver
       if (e.kind === 'lookup' && e.primordial && ts.isCallExpression(n) && n.arguments.length >= 2) return f.updateCallExpression(n, n.expression, n.typeArguments, [call('mt', e.k, n.arguments[0]), call('m', e.k, n.arguments[1]), ...n.arguments.slice(2)]); // (lane hs-paired-leaves) the primordial form: its receiver is its first argument
       if (e.kind === 'lookup' && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.arguments.length >= 1) return f.updateCallExpression(n, f.updatePropertyAccessExpression(n.expression, call('mt', e.k, n.expression.expression), n.expression.name), n.typeArguments, [call('m', e.k, n.arguments[0]), ...n.arguments.slice(1)]);
@@ -1280,6 +1285,43 @@ export function replyChanges(env) {
   if (broken('reply-body-moves') || !env?.replyPaths?.size) return [];
   const texts = (env.shapes?.jsonTexts?.length ? env.shapes.jsonTexts : [PARSERS.json.text]).slice(0, JSON_REPLY_TEXTS), out = [];
   for (const p of env.replyPaths) { const now = env.cache.get(p); for (const t of texts) if (t !== now) out.push({ at: ['world', p], op: 'world', value: t, tier: MEET_TIER + 1, meet: true, climb: true }); }
+  if (!broken('reply-parse-reads')) for (const [p, reads] of env.replyReads ?? []) out.push(...readTexts(p, env.cache.get(p), reads).filter((t) => !out.some((c) => c.at[1] === p && c.value === t)).map((t) => ({ at: ['world', p], op: 'world', value: t, tier: MEET_TIER, meet: true, climb: true, parsed: true })));
+  return out;
+}
+// (design/reply-parse-reads.md) a member the program read on the parse of a reply body and found absent (run.mjs
+// parsedReply: env.replyReads, { keys, k } in read order) is a member of the body's text: the body takes the text of its
+// own parse with the member set, `true` (a flag a truthiness test reads) and a record (a value whose members are read
+// next), the records on the way made when absent. READ_TEXTS at most per body; a text that parses to no record starts
+// from an empty one
+const READ_TEXTS = 4;
+// (design/reply-member-texts.md) a key segment TEXT_SEG: the member before it holds a JSON text, whose parse the keys after
+// it walk (run.mjs memberText); a read noted `text` (the member was handed to a parser and held no text) takes the
+// parser's text. LEAN_BREAK=reply-member-texts: neither
+export const TEXT_SEG = '\u0000text';
+const recordOf = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? x : {});
+const parsedOf = (t) => { try { return recordOf(JSON.parse(t)); } catch { return {}; } };
+// the record `node` (a copy) with `k` set to `v` below `keys`, or null when it holds `k` already
+function setIn(node, keys, k, v, text) {
+  if (!keys.length) { if (text ? typeof node[k] === 'string' : Object.hasOwn(node, k)) return null; node[k] = v; return node; }
+  const [h, ...rest] = keys;
+  if (rest[0] === TEXT_SEG) { if (broken('reply-member-texts')) return null; const inner = setIn(typeof node[h] === 'string' ? parsedOf(node[h]) : {}, rest.slice(1), k, v, text); if (!inner) return null; node[h] = JSON.stringify(inner); return node; }
+  node[h] = recordOf(node[h]);
+  return setIn(node[h], rest, k, v, text) ? node : null;
+}
+// (design/reply-member-kinds.md) an absent member of an untyped reply may be read as any kind a JSON text holds: a
+// check of its kind (a validator of a declared shape, `typeof v === 'string'`) refuses the flag and the record alike, so
+// the member takes each kind in turn, a text and a number after the two above (twice the texts per body).
+// LEAN_BREAK=reply-member-kinds: the flag and the record only, READ_TEXTS per body, as before
+const MEMBER_KINDS = () => (broken('reply-member-kinds') ? [true, {}] : [true, {}, 'lean', 1]);
+export function readTexts(p, now, reads) {
+  const base = parsedOf(now), out = [], cap = broken('reply-member-kinds') ? READ_TEXTS : 2 * READ_TEXTS;
+  for (const { keys, k, text } of reads) for (const value of text ? (broken('reply-member-texts') ? [] : [PARSERS.json.text]) : MEMBER_KINDS()) {
+    if (out.length >= cap) return out;
+    const r = setIn(JSON.parse(JSON.stringify(base)), keys, k, value, !!text);
+    if (!r) continue;
+    const t = JSON.stringify(r);
+    if (t !== now && !out.includes(t)) out.push(t);
+  }
   return out;
 }
 // the world's answer a kind meet sets (fake.mjs kindSet: `rec`, `items`; the menu's own values for the rest)
@@ -2766,7 +2808,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     // changed code (it left the guard's blocking outcome for the next test), it did not leave the arm: it stays a step.
     // LEAN_BREAK=arm-steps-through: any lost target outcome counts, as first written
     const leftArm = !broken('arm-steps') && !fresh.length && !!e.hits && [...e.hits].some((h) => T.has(h) && !(r.hits ?? new Set()).has(h)) && (broken('arm-steps-through') || ![...(r.hits ?? [])].some((h) => T.has(h) && !e.hits.has(h)));
-    if (!(idle && idlePart('climb') && !ownClimb) && !fresh.length && (((o.c.unblock ? r.further : (o.c.climb && climbOnce) || (o.c.meet && (r.deeper || newRead))) && !leftArm) || repairStep || useStep) && (r.status !== 'diff' || !!o.front || !!o.c.unblock || repairStep || useStep || broken('diff-steps-aimed')) && keep) { // (design/diff-steps.md "Bounded to aimed changes") a differing try is a start only when aimed, unblocking, or kept for its repair or past reach
+    if (!(idle && idlePart('climb') && !ownClimb) && !fresh.length && (((o.c.unblock ? r.further : (o.c.climb && climbOnce) || (o.c.meet && (r.deeper || newRead))) && !leftArm) || repairStep || useStep) && (r.status !== 'diff' || !!o.front || !!o.c.unblock || repairStep || useStep || !!r.asks || broken('diff-steps-aimed')) && keep) { // (design/diff-steps.md "Bounded to aimed changes") a differing try is a start only when aimed, unblocking, or kept for its repair or past reach; (design/diff-steps-asks.md) or when it set a reply body whose own run read a member the body lacks (exec/run.mjs asksOf)
       if (repairStep && !useStep && !(o.c.unblock ? r.further : (o.c.climb && climbOnce) || (o.c.meet && (r.deeper || newRead)))) repairSteps++; if (onceKey && o.c.climb) climbedOnce.add(onceKey); const idle = r.places && e.places && ![...r.places].some((p) => !e.places.has(p)) && !broken('m-reach-repeat') ? (e.idle ?? 0) + 1 : 0; if (idle <= REPEAT_CLIMBS || repairStep) { const x = { recipe, base: hitKey(r.hits), hits: new Set(r.hits), ops: null, root: e.root, idle, places: r.places, reads: (e.reads ?? 0) + (newRead && o.c.meet ? 1 : 0), ...(useStep && !broken('use-step-idle') ? { uses: `${e.uses ?? ''}${JSON.stringify(o.c.at)}=${changeTexts(o.c)}>` } : e.uses ? { uses: e.uses } : {}) }; const below = idlePart('breadth') && !r.further && !r.newRead && !repairStep && !useStep && !placedStep && !(o.front && !broken('front-keep')) ? stack.findIndex((y) => !y.ops && !y.recipe.changes.length) : -1; if (below >= 0) stack.splice(below, 0, x); else stack.push(x); } /* (m-hard-ask, idle-moves) a climb waits below every start not opened yet */ continue; } // (lane hs-reach-joint) a change marked `climb` (an own-methods instance: its methods' answers are leaves its own run first consumed) is climbed once, whatever it reached; (lane w9bm) an unblock change that took the run further is climbed: the gates past the answer that stopped it come next; (lane hs-meet-callees) so is a meet change that ran more statements than its entry (a gate past which the run had thrown, met: what is past it comes next; never a meet that returns early)
     if (fresh.length) {
       fresh.forEach((h) => reached.add(h)); gainedAt = tried; if (resumed) resumed.gainedAt = tried; if (turn) { turn.tries = 0; turn.t0 = clock.spent(); } // a start that completes new targets keeps its turn
