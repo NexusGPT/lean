@@ -3444,7 +3444,7 @@ async function reachSearch({ searchOwn, listed, usable, cases, admit, seed, veri
   for (const c of cases) if (!callAsks(c) && !c.via && (!c.receiver || member) && !c.script) { const hits = hitsOf(c); const k = [...hits].sort().join(','); const p = paths.get(k) ?? { input: member ? c.i : c.draw ?? c.i, hits, n: 0 }; p.n++; if (meetStarts && met(c) && !p.meets) { p.input = member ? c.i : c.draw ?? c.i; p.meets = c.meets; } paths.set(k, p); }
   if (searchOwn.startMeets) for (const p of paths.values()) if (p.meets) searchOwn.startMeets(p.input, p.meets);
   const start = [...paths.values()].sort((a, b) => a.n - b.n || a.input - b.input).map(({ input, hits, meets }) => ({ input, hits, ...(meets ? { meets: true } : {}) }));
-  let r = await searchInputs({ seed, targets: plan.targets, start, run, changes: (recipe) => searchOwn.changes(recipe, plan.literals, { blocks: true }), maxInputs: searchOwn.maxInputs, maxMs: searchOwn.ms, turns: !broken('hs-member-search-turns') });
+  let r = await searchInputs({ seed, targets: plan.targets, start, run, changes: (recipe) => searchOwn.changes(recipe, plan.literals, { blocks: true }), maxInputs: searchOwn.maxInputs, maxMs: searchOwn.ms, turns: !broken('hs-member-search-turns'), readSteps: true }); // readSteps (design/truth-receivers.md "A first read is a step for any change")
   // (lane hs-unreached-budget, design/hs-unreached-budget.md) a search that stopped at its stall bound with statements no
   // case completed goes on (search.mjs resume) with what is left of its own share, the unreached targets one turn each:
   // the writer's bound holds the share, and the test's text and runs after it keep theirs. LEAN_BREAK=hs-unreached-budget

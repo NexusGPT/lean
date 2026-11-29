@@ -66,6 +66,7 @@
   "runtime/truth-read-steps": 2,
   "runtime/truth-writer-changes": 2,
   "runtime/truth-falsy": 2,
+  "runtime/read-steps-any": 2,
   "runtime/past-empty": 3,
   "runtime/used-lists": 3,
   "runtime/search-trace": 1,
