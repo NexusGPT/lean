@@ -40,4 +40,20 @@ place must be in `env.untyped`).
 - The stand-in's draw decides whether the module's answer is a handle, falsy, or truthy without members; of six module
   names tried (h0r-va to h0r-vf) two give the record's line (truthy, no member: va, vd), two a handle (vc, ve: already
   WITNESS), two a falsy answer (vb, vf). The fixture keeps the name of va.
-- Real case: see the helper's handoff (trace trial).
+- Real case: trial hs502a (lean 70b28edc4c): the change `module:zod.z.object()#25.parse()#1 := rec` is tried (try 235)
+  and the runs still end at the unit's end with no compare note at the planted line: the handle's member is answered
+  falsy by the menu. See "A member the world answered falsy".
+
+## A member the world answered falsy (switch LEAN_BREAK=truth-answers)
+
+- Read: hs502a, the try `...parse()#1 := rec` ends `returned @281` equal, no compare note at 256, and no try sets the
+  handle's member read at the `&&`. A handle's member is an answer of the world from the untyped menu (fake.mjs
+  `answer`): on that path the menu gave a falsy value.
+- Rule: hook `mu` also notes, when the receiver is a handle, the member's path if its answer is falsy and untyped
+  (siteState.truthAnswers); truthReceiverChanges gives that path the object kind (`:= rec`), once, climbed.
+- Stand-in tests/fixtures/truth-receivers/member_falsy (the module_parse pair with the member named so that the menu
+  answers it falsy; of six names tried three give that line: slots, cells, frames): on WITNESS both hunks, tried 108,
+  last change `...parse()#1.slots := rec`, compare `@32 number 0 ~ number 0` (/root/fast/h0r-mslots-r4.json); off
+  (LEAN_BREAK=truth-answers) hunk 32 "reached, no difference within the bound", tried 397 (/root/fast/h0r-mslots-r4off.json).
+  cells and frames on: WITNESS, tried 108 each (/root/fast/h0r-mcells-r4.json, /root/fast/h0r-mframes-r4.json).
+- Test tests/truth-answers.mjs.

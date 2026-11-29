@@ -55,6 +55,7 @@
   "runtime/reply-member-kinds": 2,
   "runtime/diff-steps-asks": 2,
   "runtime/truth-receivers": 2,
+  "runtime/truth-answers": 2,
   "runtime/past-empty": 3,
   "runtime/used-lists": 3,
   "runtime/search-trace": 1,
