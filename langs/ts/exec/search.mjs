@@ -801,7 +801,7 @@ function sideProbes(file, tag, sf, changed, reach, index = null, calleeSpans = [
   if (reach) {
     const spans = [...topLevelFunctions(sf).values()].map((u) => u.node ?? u.fn).filter(Boolean).map((n) => [n.getStart(sf), n.end, sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1, sf.getLineAndCharacterOfPosition(n.end).line + 1]).filter(([, , a, b]) => touches([a, b], changed));
     for (const e of table) e.probe = spans.some(([a, b]) => e.start >= a && e.end <= b) || touches(e.cond, changed) || Object.values(e.arms).some((rs) => rs.some((r) => touches(r, changed)));
-    if (!broken('w9bm-meet')) meets = meetTable(sf, [...spans, ...calleeSpans]); // (lane hs-meet-callees) and the functions of this file the changed ones call (calleeSpans)
+    if (!broken('w9bm-meet')) meets = meetTable(sf, [...spans, ...calleeSpans], changed); // (lane hs-meet-callees) and the functions of this file the changed ones call (calleeSpans)
   }
   return { tag, table, reach: statements, meets, keys: probeKeys(tag, table, statements), reachHunks, branchHunks, catchTries: catchTries(sf, changed), changedStatements: changedStatements(sf, changed) };
 }
@@ -924,7 +924,7 @@ const builtinInstance = (name) => !broken('builtin-instances') && Object.hasOwn(
 // a class answer's name with the table row's arguments (`Uint16Array:[4]`, fake.mjs classAnswer), the bare name otherwise
 export const withArgs = (name) => (builtinInstance(name) && Array.isArray(PARSERS[name].args) ? `${name}:${JSON.stringify(PARSERS[name].args)}` : name);
 export const isNativeClass = (C) => { try { return typeof C === 'function' && /\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(C)); } catch { return false; } };
-export function meetTable(sf, spans) {
+export function meetTable(sf, spans, changed = null) { // changed (design/truth-receivers.md "Only a test that guards a change"): the side's changed lines, or null where no unit is changed (every truth test counts)
   const out = [];
   const visit = (n) => {
     const s = n.getStart?.(sf) ?? n.pos;
@@ -962,7 +962,7 @@ export function meetTable(sf, spans) {
       // (design/truth-receivers.md) a member a truth test reads (`o.k && ...`, `o.k || ...`, `if (o.k)`, `o.k ? a : b`,
       // `!o.k`): its receiver probed (`state.mu`, run.mjs), so a primitive or a list the world answered that lacks the
       // member takes the object kind (absentMeetChanges). LEAN_BREAK=truth-receivers: none
-      if (!broken('truth-receivers')) { const tests = ts.isBinaryExpression(n) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken].includes(n.operatorToken.kind) ? [n.left] : ts.isIfStatement(n) ? [n.expression] : ts.isConditionalExpression(n) ? [n.condition] : ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken ? [n.operand] : []; for (const x of tests) { const a = unparen(x); if (ts.isPropertyAccessExpression(a) && !a.questionDotToken && ts.isIdentifier(a.name) && (ts.isIdentifier(a.expression) || ts.isPropertyAccessExpression(a.expression)) && !out.some((y) => y.key === keyOf(a.expression))) out.push({ k: out.length, key: keyOf(a.expression), kind: 'truth', name: a.name.text }); } }
+      if (!broken('truth-receivers')) { const tests = ts.isBinaryExpression(n) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken].includes(n.operatorToken.kind) ? [n.left] : ts.isIfStatement(n) ? [n.expression] : ts.isConditionalExpression(n) ? [n.condition] : ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken ? [n.operand] : []; const guarded = ts.isBinaryExpression(n) ? [n.right] : ts.isIfStatement(n) ? [n.thenStatement, n.elseStatement] : ts.isConditionalExpression(n) ? [n.whenTrue, n.whenFalse] : [n.parent]; const lineOf = (p) => sf.getLineAndCharacterOfPosition(p).line + 1; if (changed && !broken('truth-guards') && !guarded.some((g) => g && touches([lineOf(g.getStart(sf)), lineOf(g.end)], changed))) tests.length = 0; /* (design/truth-receivers.md "Only a test that guards a change") LEAN_BREAK=truth-guards: every truth test */ for (const x of tests) { const a = unparen(x); if (ts.isPropertyAccessExpression(a) && !a.questionDotToken && ts.isIdentifier(a.name) && (ts.isIdentifier(a.expression) || ts.isPropertyAccessExpression(a.expression)) && !out.some((y) => y.key === keyOf(a.expression))) out.push({ k: out.length, key: keyOf(a.expression), kind: 'truth', name: a.name.text }); } }
       // (design/copy-source.md) an object literal that spreads a value (`{ ...row, k: v }`): the copy is held with the
       // value it spread (`state.cs`, `state.cp`), so a member a compare reads absent on the copy is a member of the source
       // (run.mjs absentMeetChanges). LEAN_BREAK=copy-source: none

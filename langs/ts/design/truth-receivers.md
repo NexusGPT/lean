@@ -57,3 +57,21 @@ place must be in `env.untyped`).
   (LEAN_BREAK=truth-answers) hunk 32 "reached, no difference within the bound", tried 397 (/root/fast/h0r-mslots-r4off.json).
   cells and frames on: WITNESS, tried 108 each (/root/fast/h0r-mcells-r4.json, /root/fast/h0r-mframes-r4.json).
 - Test tests/truth-answers.mjs.
+
+## Only a test that guards a change (switch LEAN_BREAK=truth-guards; helper h31-truth, 29 Nov)
+
+- Read: trace trials of another hard-set unit, each alone (the lead, machine 2): with the reply rules and diff-steps-asks
+  WITNESS after 2742 tries; with truth-receivers added ASK, 1844 tries, "every unreached target had its turn", fewer
+  changed statements reached. The first 300 traced tries are the same on both. The unit tests members of an untyped
+  answer for truth in code past its changed block (`if (a.isX || a.isY)`), guarding no changed line, and the same answer
+  is the one the witness chain needs as an object; the tail of the ASK run holds `<that answer> := rec` (try 1596) and
+  a first-come object-kind change is climbed once per start and place (kind-climb-once). Which turn it took is not in the
+  stored trace (tries 301 to 1544 are not kept): the cause there is a hypothesis.
+- Rule: meetTable (exec/search.mjs) emits a `truth` site only when the code the test guards (the right of `&&` / `||`,
+  the branches of `if` and `?:`, the parent of `!`) touches a changed line of the side (sideProbes hands `changed`).
+  The planted `&&` this rule was built for guards its changed compare: kept.
+- Stand-in tests/fixtures/truth-receivers/unguarded (--n 30, seed 1; four answer names, all the same line): with the rule
+  0 tries set `:= rec`; with LEAN_BREAK=truth-guards 46, 39, 38, 43 of 630 tries do, all at answers only a truth test that
+  guards no change reads (/root/fast/h0r-q*-on.json, /root/fast/h0r-q*-off.json). Both PASS-bounded, 630 tries (the gate
+  is closed on purpose: the test counts the tries spent, not a verdict).
+- Test tests/truth-guards.mjs. tests/truth-receivers.mjs and tests/truth-answers.mjs stay green with it.
