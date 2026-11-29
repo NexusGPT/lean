@@ -4,6 +4,9 @@
 // replayed in a late phase past the draws and the searches, input n (30 here) the first of them. Every run here is under
 // LEAN_BREAK=hs-fixture-inputs: the call templates and the harvest read the same test files and come before the draws,
 // so the observation is the one source of the tests these pairs measure.
+// (the lead, 29 Nov) Every run here is under LEAN_BREAK=absent-bounds too: the search's own boundary of an absent side
+// (design/absent-bounds.md) meets a drawn tier's absent minimum with the amount before the late phase, so without the
+// switch the first witness is the search's and no check here reads what the observation gives.
 //   observed_opaque    a unit whose parameter type lean cannot read, its test calling it at the boundary the change
 //                      moves: WITNESS on the observed call (input 30), the record naming the test and the two replayed
 //                      calls, the witness's args the test's own values
@@ -49,7 +52,7 @@ let bad = 0;
 const say = (ok, what, got) => { if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${what}${got !== undefined ? `: ${got}` : ''}`); };
 function run(pair, mechanism = null, tag = '', extraEnv = {}) {
   const { unit, ext } = PAIRS[pair], d = path.join(here, 'pairs', pair), out = path.join(tmp, `${pair}${mechanism ? '-' + mechanism : ''}${tag}.json`);
-  const env = { ...process.env, LC_ALL: 'en_US.UTF-8', LEAN_BREAK: ['hs-fixture-inputs', ...(mechanism ? [mechanism] : [])].join(','), ...extraEnv }; delete env.LEAN_PAIRS;
+  const env = { ...process.env, LC_ALL: 'en_US.UTF-8', LEAN_BREAK: ['hs-fixture-inputs', 'absent-bounds', ...(mechanism ? [mechanism] : [])].join(','), ...extraEnv }; delete env.LEAN_PAIRS;
   const r = spawnSync('node', [path.join(here, '../exec/run.mjs'), '--parent', path.join(d, `parent.${ext}`), '--candidate', path.join(d, `candidate.${ext}`), '--unit', unit, '--n', '30', '--no-project', '--out', out], { encoding: 'utf8', env, maxBuffer: 1 << 26 });
   let res = null; try { res = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* no result */ }
   return { res, out, text: res ? fs.readFileSync(out, 'utf8') : null, stderr: (r.stderr ?? '').trim().split('\n').slice(-3).join(' | ') };

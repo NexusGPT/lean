@@ -1,7 +1,8 @@
 {
-  "why": "lane w9cz: the same unit as observed_opaque with no test file beside it. No test reaches the unit, so no call is observed (bound.observed.calls 0, replayed 0) and the row is the drawn inputs' alone: PASS-bounded, as on the shared head. tests/w9cz-inputs-from-observation.mjs checks the row's states and verdict equal the shared head's.",
+  "why": "lane w9cz: the same unit as observed_opaque with no test file beside it. No test reaches the unit, so no call is observed (bound.observed.calls 0, replayed 0) and the row is the drawn inputs' alone: PASS-bounded, as on the shared head. tests/w9cz-inputs-from-observation.mjs checks the row's states and verdict equal the shared head's. (the lead, 29 Nov) With absent-bounds (design/absent-bounds.md) the search meets the absent `min` of a drawn tier with the amount's boundary (`arg0.tiers[1].min set 203`), so the row on the head is a WITNESS of the moved boundary; it is PASS-bounded, as it was, under LEAN_BREAK=absent-bounds. tests/w9cz-inputs-from-observation.mjs runs its pairs with that switch, so it still reads the row the drawn inputs alone make.",
   "laneBOnly": true,
   "scope": [],
   "equal": {},
-  "b": { "rateFor": "PASS-bounded" }
+  "b": { "rateFor": "WITNESS" },
+  "bUnder": { "LEAN_BREAK=absent-bounds": { "rateFor": "PASS-bounded" } }
 }
