@@ -51,6 +51,28 @@ So a try left the arm only when it lost a target outcome of its entry AND runs n
 run. A try that moved onto other changed code stays a step. `LEAN_BREAK=arm-steps-through`: any lost target
 outcome counts, as first written; the pair world_kind_negated_return is pinned PASS-bounded under it.
 
+## A meet alone (helper h31-arm, 29 Nov)
+
+Read: trace trials hs158a (lean 978b192c93, no arm-steps: WITNESS, 2748 tries) and hs159a (64d224a140, arm-steps
+with the through narrowing: ASK, 1839 tries) on a hard-set unit that builds a buffer only when a world answer's member
+is undefined. The two traces part at try 3: `world this.backend.get()#1 := fake` (flags `fk`, one change, from
+start 19). Its entry ran the arm (the guard `buffer === undefined` true) and threw inside it; the try made the answer
+a handle, so the guard read a member that is now defined and the run left the arm, completing no target outcome its
+entry had not run: refused. On hs158a it was a step (try 4 holds two changes), and the search's first phase ran 1082
+tries against 39 on hs159a; the witness came later, from start 8, by four changes (a member of that answer set back
+to undefined among them).
+
+Rule `arm-steps-meets`: the refusal holds for a meet step only. A meet sets a leaf the run already had to the value an
+outside gate compared it with: it chooses that gate's branch (the record's case: the command set to another
+command's literal). An unblock (a stopping answer made a handle, a seeded fault taken back) or a climb (an
+own-methods instance, a kind the run first consumed) changes what the world is; when the arm's guard reads that
+answer the run leaves the arm, but the places the change made are what the next change sets back into it. Such a try
+is a step as before. `LEAN_BREAK=arm-steps-meets`: every step kind refused, as 64d224a140.
+
+Test tests/arm-steps-meets.mjs (searchInputs on two synthetic units): an unblock that left the arm is a step and the
+member set back from its base completes the goal; a meet in its place is still no step. Red on 64d224a140 (check 1)
+and under `--break`; check 2 is red under LEAN_BREAK=arm-steps.
+
 ## Test
 
 tests/arm-steps.mjs: the pair on seeds 1 and 2 (line 109 completed, the hunk reached); `--break` red.

@@ -1065,6 +1065,7 @@ async function adviceLabels(add) {
     ['idle-climb-own', scriptRow('runtime', 'idle-climb-own', 'a change marked climb is climbed once, idle or not', [path.join(here, 'idle-climb-own.mjs')], lastLine)],
     ['creation-gates', scriptRow('runtime', 'creation-gates', 'the gates on the way to a callback, a coerced read and an absent key lead the search into the callback', [path.join(here, 'creation-gates.mjs')], lastLine)],
     ['arm-steps', scriptRow('runtime', 'arm-steps', 'a try that left a target arm its entry ran is no step: the search stays in the branch of the changed statement', [path.join(here, 'arm-steps.mjs')], lastLine)],
+    ['arm-steps-meets', scriptRow('runtime', 'arm-steps-meets', 'arm-steps refuses a meet that left the arm, never an unblock or a climb whose answer the arm\'s guard reads', [path.join(here, 'arm-steps-meets.mjs')], lastLine)],
     ['typed-member-places', scriptRow('runtime', 'typed-member-places', 'a member of the world answer of an imported function has a place: a gate on it takes a change', [path.join(here, 'typed-member-places.mjs')], lastLine)],
     ['script-runtime-global', scriptRow('runtime', 'script-runtime-global', 'a script for another runtime gets a test that states its global and asserts its console line', [path.join(here, 'script-runtime-global.mjs')], lastLine)],
     ['unread-install', scriptRow('runtime', 'unread-install', 'at a checkout with no install, a declared package the load held is mocked in the written test', [path.join(here, 'unread-install.mjs')], lastLine)],
