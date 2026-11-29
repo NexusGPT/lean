@@ -24,8 +24,8 @@ the guard on every input.
   absent; at N it sits on its boundary, where `>` and `>=` part. `bound` keeps the pair one-way: a leaf that holds N
   never takes undefined.
 - `absentMeetChanges` reads the pair as it reads an equality's absent pair: a plain input object that lacks the member
-  takes the values; a primitive the world answered takes a record (design/primitive-receivers.md), an order compare's
-  boundary values first.
+  takes the values; a primitive the world answered takes the object kind (design/primitive-receivers.md), and the
+  member, then an answer of the world, takes the values where it is answered undefined.
 
 ## What it does not claim
 

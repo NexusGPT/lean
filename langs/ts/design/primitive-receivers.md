@@ -18,18 +18,27 @@ itself. The order compare never stood at its boundary, so `>` and `>=` gave the 
 - `absentMeetChanges` reads them when a gate compared an absent value (a pair whose own side is undefined, the same
   condition as for a plain input object). The place of the primitive is found by value among the run's untyped answers
   (`env.untyped`, `env.cache`), as a meet places a value; the latest two answers that hold it are taken.
-- Each place takes a plain record that holds every member recorded for that primitive, at one of the gate's other
-  values: `{ at: ['world', path], op: 'world-kind', value: 'lit:{"k":b,...}' }`, in the meets' tier, at most
-  `MEET_ABSENT` records a place and `2 * MEET_ABSENT` a run, beside the changes the function already gave.
-- A record replaces the earlier change at the same place (search.mjs `extend`), so the text the meet set is gone.
+- Each place takes the object kind of the world's menu (`KIND_SETS.object`: a handle whose members and calls are
+  answers of the world), once, climbed, in the tier of a kind test's change: `{ at: ['world', path], op: 'world-kind',
+  value: 'rec' }`. It replaces the earlier change at the same place (search.mjs `extend`), so the text is gone.
+- From there nothing is new: the member is an answer of the world at its own path, where a meet sets a compared value
+  (an absent side of an order compare: design/absent-bounds.md) and a hunk proposal is placed (run.mjs readPlace).
+
+## Why the object kind and not a written record
+
+The first form (commit dfb4f74677) wrote a plain record holding the compared members at the gate's values. The whole
+suite on it (c88a) showed the cost at the pair fake_crypto under the recording proxy: the answer of a digest became
+`{"length":64}`, the parent passed its length test and called `hex.slice`, which a plain record does not hold, and the
+two sides differed by a TypeError of lean's own making. The verdict was right, the witness a poor one. A handle answers
+every member and call the unit makes, as the world's untyped answers do everywhere else.
 
 ## What it does not claim
 
 - A typed answer is never changed: the place must be in `env.untyped`. A declared text stays a text.
 - A primitive that holds the member (`text.length`) is no receiver of this rule: the compare met a real value.
-- An input's leaf is not changed: its declared type admits no record there.
+- An input's leaf is not changed: its declared type admits no object there.
 - The rule does not make the first step (an answer the menu gave as null, taken to a truthy value): on the measured
   case a meet made it. A truth test of an untyped answer that no meet moves is a separate cause.
 
-LEAN_BREAK=primitive-receivers: no receiver is recorded and no record is offered, as before.
-tests/primitive-receivers.mjs: the two parts on written values (10 checks), red with the switch.
+LEAN_BREAK=primitive-receivers: no receiver is recorded and no kind is offered, as before.
+tests/primitive-receivers.mjs: the two parts on written values (9 checks), red with the switch.

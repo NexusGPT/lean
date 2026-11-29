@@ -82,7 +82,7 @@ import { factMarks, factHook, notCallableIn } from './callee-trace.mjs'; // the 
 import { noteSource, testStandIns } from './called.mjs';
 import { readMarks } from './hunk-proposals.mjs';
 import { classPairOf, classMeetChanges } from './search.mjs'; // (lane m-reach) class meets
-import { MEASURE_SEARCH, searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, parseMeetInput, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, usedListAt, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
+import { MEASURE_SEARCH, KIND_SETS, searchPlan, branchMarks, valueMarks, meetMarks, MEET_TIER, meetHeld, meetReceiver, keyedHeld, meetPairOf, kindMeetOf, parseMeetOf, parseMeetCoerced, parseMeetInput, replyChanges, ctorPairOf, absorbPairOf, flagPairsOf, boundaryPairsOf, worldMeetChanges, worldListChanges, usedListAt, elementOf, fieldOf, unblockChanges, guardOffChanges, classChanges, conversionChanges, seenValue, outcomeOf, searchInputs, searchWorld, worldText, applyRecipe, changesOf, recipeText, changedLines, SEARCH_SHARE, REACH_CEILING, TURNS_CEILING, shapeRepairChanges } from './search.mjs';
 import { keepDifference, siteKey, WITNESS_SITES, WITNESS_SHARE } from './sites.mjs';
 import { clockBound, boundNow, cpuMs as threadCpuMilliseconds } from './cpu-clock.mjs'; // (lane w9cx) every bound inside a unit's run reads CPU time of the thread
 import { TARGET_LIMIT, noteTargetObservation, moduleGuard, throwClass, collectCallNames } from './target-facts.mjs';
@@ -319,21 +319,21 @@ export function absentMeetChanges(side, pairs) {
   }
   // (design/primitive-receivers.md) a member a compare reads on a primitive (`o.k`, `o` a text, a number, a boolean:
   // siteState.heldPrims) that the world answered whole from its untyped menu, or that a meet set there: the primitive
-  // holds no such member, so the gate compared an absent value. The place of that answer (found by value among the
-  // run's untyped answers, as a meet places a value; the latest PRIM_PLACES) takes a plain record that holds every such
-  // member at one of the gate's other values, at most MEET_ABSENT records a place, in the meets' tier. No declared
-  // type is there to break: the untyped menu admits any value. LEAN_BREAK=primitive-receivers: none
+  // holds no such member, so the gate compared an absent value, and the read says the unit takes the answer for an
+  // object. The place of that answer (found by value among the run's untyped answers, as a meet places a value; the
+  // latest PRIM_PLACES) takes the object kind of the world's menu (search.mjs KIND_SETS.object: a handle whose members
+  // and calls are answers of the world), once, climbed, as a kind test of an object gives it. The member is then an
+  // answer a meet sets at its own path and a hunk proposal is placed at. No declared type is there to break: the
+  // untyped menu admits the kind. LEAN_BREAK=primitive-receivers: none
   const prim = [];
   if (!broken('primitive-receivers') && side.env.untyped) {
-    const ps = side.env.siteState.heldPrims ?? [], edge = [], done = [];
-    for (const m of pairs) if (m.bound && m.a === undefined && m.at === undefined && !m.empty) for (const b of m.bs) if (!edge.some((x) => Object.is(x, b))) edge.push(b); /* (design/absent-bounds.md) an order compare's boundary first: the exact value alone parts `>` from `>=` */
-    const vals = [...edge, ...bs.filter((b) => !edge.some((x) => Object.is(x, b)))].filter((b) => typeof b === 'string' || typeof b === 'boolean' || (typeof b === 'number' && Number.isFinite(b) && !Object.is(b, -0))).slice(0, MEET_ABSENT);
-    for (const { v } of ps) {
+    const done = [];
+    for (const { v } of side.env.siteState.heldPrims ?? []) {
       if (done.some((x) => Object.is(x, v))) continue;
       done.push(v);
-      const keys = ps.filter((h) => Object.is(h.v, v)).map((h) => h.k), places = [];
+      const places = [];
       for (const [p, x] of side.env.cache) if (typeof p === 'string' && side.env.untyped.has(p) && Object.is(x, v)) places.push(p);
-      for (const p of places.slice(-PRIM_PLACES).reverse()) for (const b of vals) prim.push({ at: ['world', p], op: 'world-kind', value: `lit:${JSON.stringify(Object.fromEntries(keys.map((k) => [k, b])))}`, tier: MEET_TIER, meet: true, receiver: true });
+      for (const p of places.slice(-PRIM_PLACES).reverse()) prim.push({ at: ['world', p], op: 'world-kind', value: KIND_SETS.object, tier: MEET_TIER + 1, meet: true, climb: true, once: true, receiver: true });
     }
   }
   return [...out.slice(0, 2 * MEET_ABSENT), ...prim.slice(0, 2 * MEET_ABSENT)];
