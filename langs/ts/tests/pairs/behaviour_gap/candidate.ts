@@ -1,6 +1,6 @@
-// (lane w9ct, design/w9ct-behaviour-records.md) a unit no parent holds with a statement no drawn input completes: the
-// debug branch asks for a code built from a module constant and a literal, which no draw of `code` spells (the generator
-// harvests literals, not concatenations). The record names the gap: line 10, the condition at line 9 never true.
+// (lane w9ct, design/w9ct-behaviour-records.md) a unit no parent holds whose debug branch asks for a code built from a
+// module constant and a literal, which no draw of `code` spells. Since read-steps-any (design/truth-receivers.md) the
+// writer's search goes on from the change that first reads the compare and completes line 10: no gap is left here.
 const PREFIX = 'lean';
 
 export function route(code: string, count: number): string {
@@ -33,4 +33,15 @@ const handlers: Array<() => string> = [];
 export function register(n: number): number {
   handlers.push(() => (n > 7919 ? 'big' : 'small'));
   return handlers.length;
+}
+
+// a statement no input completes: its condition asks two things of one text that no text gives at once, so the
+// record names the gap (line 44, the condition at line 43 never true) whatever the search tries
+export function gate(code: string, count: number): string {
+  if (count < 0) return 'none';
+  const tag = count > 3 ? 'many' : 'few';
+  if (code.startsWith('a') && code.startsWith('b')) {
+    return `both:${tag}`;
+  }
+  return `${code}:${tag}`;
 }
