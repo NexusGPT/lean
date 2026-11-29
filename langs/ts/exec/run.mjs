@@ -278,6 +278,10 @@ export function growsOf(side) {
 // `k`, while a gate compared an absent value (a pair whose own side is undefined): the key set to the gate's other
 // values, at most MEET_ABSENT, in the meets' tier (the input's declared type may not name the key: a schema's inferred row)
 const MEET_ABSENT = 3;
+// (design/primitive-receivers.md) a text, a number or a boolean holds no member `key`, of its own or of its kind
+// (`'abc'.gained`; `'abc'.length` and `(5).toFixed` are held): a read of it gives undefined on every run; no getter runs
+export const primLacks = (v, key) => { if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') return false; const o = Object(v); return !Object.hasOwn(o, key) && !(key in Object.getPrototypeOf(o)); };
+const PRIM_PLACES = 2; // the places of one primitive that take a record: the latest answers that hold it
 // (design/clock-boundary.md) a number the program parsed from a date text, written back as a text the same parser reads
 // to that number (ISO 8601, UTC, milliseconds); null for a number no date holds
 const timeText = (n) => (Number.isInteger(n) && Math.abs(n) <= 8.64e15 ? new Date(n).toISOString() : null);
@@ -313,7 +317,24 @@ export function absentMeetChanges(side, pairs) {
     }
     if (at) for (const b of bs.slice(0, MEET_ABSENT)) out.push({ at: [...at, k], op: 'set', value: b, tier: MEET_TIER, meet: true, ...(joins.some((x) => Object.is(x, b)) ? { join: true } : {}) }); // join (design/past-reach.md "An absent key"): the value a later lookup looked up
   }
-  return out.slice(0, 2 * MEET_ABSENT);
+  // (design/primitive-receivers.md) a member a compare reads on a primitive (`o.k`, `o` a text, a number, a boolean:
+  // siteState.heldPrims) that the world answered whole from its untyped menu, or that a meet set there: the primitive
+  // holds no such member, so the gate compared an absent value. The place of that answer (found by value among the
+  // run's untyped answers, as a meet places a value; the latest PRIM_PLACES) takes a plain record that holds every such
+  // member at one of the gate's other values, at most MEET_ABSENT records a place, in the meets' tier. No declared
+  // type is there to break: the untyped menu admits any value. LEAN_BREAK=primitive-receivers: none
+  const prim = [];
+  if (!broken('primitive-receivers') && side.env.untyped) {
+    const ps = side.env.siteState.heldPrims ?? [], vals = bs.filter((b) => typeof b === 'string' || typeof b === 'boolean' || (typeof b === 'number' && Number.isFinite(b) && !Object.is(b, -0))).slice(0, MEET_ABSENT), done = [];
+    for (const { v } of ps) {
+      if (done.some((x) => Object.is(x, v))) continue;
+      done.push(v);
+      const keys = ps.filter((h) => Object.is(h.v, v)).map((h) => h.k), places = [];
+      for (const [p, x] of side.env.cache) if (typeof p === 'string' && side.env.untyped.has(p) && Object.is(x, v)) places.push(p);
+      for (const p of places.slice(-PRIM_PLACES).reverse()) for (const b of vals) prim.push({ at: ['world', p], op: 'world-kind', value: `lit:${JSON.stringify(Object.fromEntries(keys.map((k) => [k, b])))}`, tier: MEET_TIER, meet: true, receiver: true });
+    }
+  }
+  return [...out.slice(0, 2 * MEET_ABSENT), ...prim.slice(0, 2 * MEET_ABSENT)];
 }
 // (the lead, design/collection-holds.md) the changes of a run's lookups that no element could meet (search.mjs
 // meetPairOf `holds`): the collection, where the world answered it (an answer itself, a field of a plain answer, a Map's
@@ -1639,7 +1660,7 @@ export function sandbox(env, root) {
   // held copy -> source by identity (siteState.copies), the run's own record. LEAN_BREAK=copy-source: no such site
   env.siteState.cs = (file, k, v) => { (env.siteState.spreads ??= new Map()).set(`${file}:${k}`, v); return v; };
   env.siteState.cp = (file, k, o) => { const s = env.siteState.spreads?.get(`${file}:${k}`); env.siteState.spreads?.delete(`${file}:${k}`); if (o && typeof o === 'object' && s && (typeof s === 'object' || typeof s === 'function') && s !== o) (env.siteState.copies ??= new WeakMap()).set(o, s); return o; };
-  env.siteState.mk = (file, k, v, key) => { const hs = env.siteState.meets && !quietMeets() && (env.siteState.held ??= []); if (hs && hs.length < 16 && v && typeof v === 'object' && !v.__isFake && !hs.some((h) => h.o === v && h.k === key)) hs.push({ o: v, k: key }); return v; }; // (lane hs-meet-callees) the receiver of an argument `o.k` (search.mjs meetTable 'held')
+  env.siteState.mk = (file, k, v, key) => { const hs = env.siteState.meets && !quietMeets() && (env.siteState.held ??= []); if (hs && hs.length < 16 && v && typeof v === 'object' && !v.__isFake && !hs.some((h) => h.o === v && h.k === key)) hs.push({ o: v, k: key }); if (hs && typeof key === 'string' && primLacks(v, key) && !broken('primitive-receivers')) { const ps = (env.siteState.heldPrims ??= []); if (ps.length < 16 && !ps.some((h) => Object.is(h.v, v) && h.k === key)) ps.push({ v, k: key }); } return v; }; // (lane hs-meet-callees) the receiver of an argument `o.k` (search.mjs meetTable 'held')
   // (lane hs-meet-kinds, design/hs-meet-kinds.md) an order compare (search.mjs meetTable 'bound'): its operands with their
   // signs in L - R (`ro`), then its left (`rl`) and its right (`rr`), each value back unchanged; the boundary's pairs
   // (search.mjs boundaryPairsOf) join the run's meets
@@ -4570,7 +4591,7 @@ async function runPairOnce(opts) {
       const kinds = recipe?.changes?.filter((c) => c.op === 'world-kind').map((c) => [c.at[1], c.value]) ?? []; // (lane w9bm) the reach search's unblock changes (search.mjs unblockChanges): the world search's menu, set the same way
       if (captureChoices && (!aside || pairWorld)) env.choices = new WorldChoices(aside ? null : worldChoicePlan, pairWorld); // a side mounted aside mounts no replay plan, as before, and is in the pair's world
       env.answered.length = 0; env.worldSet = world?.length || kinds.length ? new Map([...(world ?? []), ...kinds]) : null; if (probes) { env.siteState.values = []; env.siteState.valueAt = []; env.siteState.valueKeys = []; env.siteState.ranOwn = false; env.siteState.ranHunks = []; env.siteState.ranValue = []; env.siteState.ranStatement = []; } // the hunks the call runs (noteHunks), not the load
-      if (sPlan && !sPlan.error) { env.siteState.meets = []; env.siteState.reads = []; env.siteState.meetHeld = null; env.siteState.boundOps = null; env.siteState.boundHeld = null; env.siteState.empties = []; env.siteState.held = []; env.siteState.absentLoops = 0; env.siteState.flagHeld = null; env.siteState.flagAll = null; env.siteState.parsedTimes = null; } // the meet pairs of the call (search.mjs meetMarks), not the load
+      if (sPlan && !sPlan.error) { env.siteState.meets = []; env.siteState.reads = []; env.siteState.meetHeld = null; env.siteState.boundOps = null; env.siteState.boundHeld = null; env.siteState.empties = []; env.siteState.held = []; env.siteState.heldPrims = []; env.siteState.absentLoops = 0; env.siteState.flagHeld = null; env.siteState.flagAll = null; env.siteState.parsedTimes = null; } // the meet pairs of the call (search.mjs meetMarks), not the load
       env.untyped = null; env.worldEdits = worldEditsOf(recipe); if (env.worldEdits) for (const [p, v] of env.cache) if (env.worldEdits.has(p)) env.cache.set(p, env.edited(p, v)); // (lane w9bm) the recipe's meet changes of the world's answers: one the load already made takes them too
       if (env.worldEdits && !broken('hs-proposal-reach-reads')) for (const [p, es] of env.worldEdits) { const e = es.find((x) => !x.keys.length); if (e && p.startsWith('drive#') && !env.cache.has(p)) env.cache.set(p, e.value); } // (lane hs-proposal-reach) a drive place a search change sets: a member drawn through a handle of the drive answers it (fake.mjs drawn, driveEdits) // (lane w9bm) the recipe's meet changes of the world's answers: one the load already made takes them too
       if (wPlan) { let at = env.siteState.current, ran = 0; const frames = new Set(); Object.defineProperty(env.siteState, 'current', { get: () => at, set: (v) => { at = v; ran++; if (v && frames.size < 4096) frames.add(v); }, enumerable: true, configurable: true }); env.siteState.ran = () => ran; env.siteState.frames = () => frames; } // the statements the call runs, every loaded file (each statement mark sets current): how far a world search's run got // the world answers and the changed lines' values of the call, not the load; a world recipe's answers (search.mjs searchWorld)
