@@ -88,3 +88,14 @@ place must be in `env.untyped`).
   on, the try `arg1 set true` that returns is marked a read step (`r`); off, it is not. The statement stays unreached
   with this rule alone (284 tries either way): the step is there, the change the next try needs is rules 2 and 3.
 - Test tests/truth-read-steps.mjs.
+
+## The writer uses the truth changes (switch LEAN_BREAK=truth-writer-changes; helper h32-truth, 29 Nov)
+
+- Read: the writer's meets keep (exec/new-unit.mjs searchMeets) built its world changes from compared pairs and lookups
+  (worldMeetChanges, holdsChanges) and never read what the hook `mu` noted (siteState.truthPrims, truthAnswers).
+- Rule: keep adds `truthReceiverChanges({ env })` (exec/run.mjs, now exported: one function, a second caller) to the
+  recipe's world changes.
+- Stand-in tests/fixtures/truth-receivers/writer_steps (`Probe.check`, eight `if (!state.<m>) return` guards on an
+  untyped source's answer, then a throw), with the other truth rules on: on, 18 of 18 statements, 17 tries; off, 14 of
+  18, 338 tries, "no change left". With truth-read-steps off instead: 17 of 18, 272 tries (/root/fast/h2t-steps-*.json).
+- Test tests/truth-writer-changes.mjs.

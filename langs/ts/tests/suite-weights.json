@@ -62,6 +62,7 @@
   "runtime/truth-answers": 2,
   "runtime/truth-guards": 2,
   "runtime/truth-read-steps": 2,
+  "runtime/truth-writer-changes": 2,
   "runtime/past-empty": 3,
   "runtime/used-lists": 3,
   "runtime/search-trace": 1,

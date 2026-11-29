@@ -345,7 +345,7 @@ export function absentMeetChanges(side, pairs) {
 // place of that answer (by value among the run's untyped answers, the latest PRIM_PLACES) takes the object kind of the
 // world's menu (KIND_SETS.object: a handle whose members are answers of the world), once, climbed, as
 // design/primitive-receivers.md gives it for a compare's member. LEAN_BREAK=truth-receivers: none
-function truthReceiverChanges(side) {
+export function truthReceiverChanges(side) { // (design/truth-receivers.md "The writer uses the truth changes") a second caller: new-unit.mjs searchMeets keep
   if (broken('truth-receivers') || !side.env.untyped) return [];
   const out = [], done = [];
   for (const { v } of side.env.siteState.truthPrims ?? []) {
