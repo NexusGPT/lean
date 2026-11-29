@@ -44,5 +44,9 @@ under the same proof; a witness is replayed as every witness is.
 - waits-parent.js / waits-candidate.js: rule on WITNESS, try 104 `differs: trace@35` with both sides `pending`;
   LEAN_BREAK=quiet-pending PASS-bounded, the same never-taken words.
 - waits-parent.js / waits-same.js (an inert change): PASS-bounded with the rule.
+- steps-parent.js / steps-candidate.js (`relayInto`: two stop steps, the sink's stop waits forever): base PASS-bounded
+  "no input completes line 41 (`run();`): the condition at line 37 ... never took its false branch (parent)", 267 tries;
+  rule on WITNESS in 118 tries, try 118 `differs: trace@49`, the parent's read `get arg1[Symbol(kSlot)].phase` of a stop
+  step: a read alone, with no settle on either side, parts the two.
 - tests/w9ab-world-calls.mjs `world-clock`: base 36513e755b PASS (ASK words), first form FAIL (PASS-bounded), narrowed
   form PASS. Its `await-units` check is red on the base too (NEW, "refused 0 of 12"), not this rule's.
