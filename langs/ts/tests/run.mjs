@@ -1064,6 +1064,7 @@ async function adviceLabels(add) {
     ['render-program-class', scriptRow('runtime', 'render-program-class', 'an object of a class of the program is read whole, its tag named', [path.join(here, 'render-program-class.mjs')], lastLine)],
     ['idle-climb-own', scriptRow('runtime', 'idle-climb-own', 'a change marked climb is climbed once, idle or not', [path.join(here, 'idle-climb-own.mjs')], lastLine)],
     ['creation-gates', scriptRow('runtime', 'creation-gates', 'the gates on the way to a callback, a coerced read and an absent key lead the search into the callback', [path.join(here, 'creation-gates.mjs')], lastLine)],
+    ['load-coerced-names', scriptRow('runtime', 'load-coerced-names', 'a package member the load coerced is a name its stand-in states: the test file loads under the runner model', [path.join(here, 'load-coerced-names.mjs')], lastLine)],
     ['arm-steps', scriptRow('runtime', 'arm-steps', 'a try that left a target arm its entry ran is no step: the search stays in the branch of the changed statement', [path.join(here, 'arm-steps.mjs')], lastLine)],
     ['arm-steps-meets', scriptRow('runtime', 'arm-steps-meets', 'arm-steps refuses a meet that left the arm, never an unblock or a climb whose answer the arm\'s guard reads', [path.join(here, 'arm-steps-meets.mjs')], lastLine)],
     ['typed-member-places', scriptRow('runtime', 'typed-member-places', 'a member of the world answer of an imported function has a place: a gate on it takes a change', [path.join(here, 'typed-member-places.mjs')], lastLine)],

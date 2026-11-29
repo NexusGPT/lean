@@ -33,6 +33,7 @@
   "runtime/creation-gates": 2,
   "runtime/arm-steps": 2,
   "runtime/arm-steps-meets": 2,
+  "runtime/load-coerced-names": 1,
   "runtime/typed-member-places": 2,
   "runtime/script-runtime-global": 2,
   "runtime/unread-install": 2,
