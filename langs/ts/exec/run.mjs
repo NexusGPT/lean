@@ -2622,7 +2622,7 @@ if (!globalThis.__leanLateHooks) { globalThis.__leanLateHooks = true; process.on
 export async function observe(side, spec, args, ms) {
   const ws0 = worldDeadline.stop; // (design/clock-cuts.md) the await bound's note before this observation: a later one is its own
   side.env.clockCutDetail = side.env.refusalDetail = null;
-  try { const o = await observeWindow(side, spec, args, ms); if (o && o.harness === 'timeout' && !broken('clock-cuts')) Object.defineProperty(o, 'cutBy', { value: cutKind(side.env, o, ws0), enumerable: false }); return o; }
+  try { const o = await observeWindow(side, spec, args, ms); if (o && o.harness === 'timeout' && !broken('clock-cuts')) Object.defineProperty(o, 'cutBy', { value: cutKind(side.env, o, ws0), enumerable: false }); if (o?.quietStop && !broken('clock-cuts')) Object.defineProperty(o.quietStop, 'cutBy', { value: cutKind(side.env, o.quietStop, ws0), enumerable: false }); return o; }
   finally { if (side.env?.escapes?.window) closeEscapes(side.env); } // a run that stopped before its drives closes its window
 }
 // the module's own state (SEMANTICS.md observation item 2): a binding of the unit's file keeps what a call wrote into it
@@ -2685,7 +2685,7 @@ async function observeWindow(side, spec, args, ms) {
   let outcomeSite = null;
   if (env.siteState) { env.siteState.completed = null; env.siteState.fault = null; }
   openEscapes(env); // every function first rendered from here to the drives is driven at the end (driveWindow)
-  let outcome, outcomeValue, hasOutcome = false, returnedPromise = null, thrownValue;
+  let outcome, outcomeValue, hasOutcome = false, returnedPromise = null, thrownValue, quietStop = null;
   lateErrors.length = 0; lateKeep.during = 0;
   env.worldRefused = false; // (lane hs-load-rest2) set when the world refused an answer past the deadline of the work lane B waited on (fake.mjs worldDeadline)
   try {
@@ -2731,7 +2731,12 @@ async function observeWindow(side, spec, args, ms) {
     if (returnedPromise) outcome.promise = returnedPromise;
   } catch (e) {
     if (e && isTimeout(e)) { callTimedOut(); return describeTimeout({ harness: 'timeout', at: `timed out at ${stoppedAt(env)}` }, env, e); }
-    if (e instanceof Unsettled) return describeTimeout({ harness: 'timeout', at: e.message }, env, e); // a promise nothing will settle is an input that never ends: skipped as a timed-out one is (both sides alike, or one side named), only at once and with where it waits
+    if (e instanceof Unsettled && !side.pendingOutcome) return describeTimeout({ harness: 'timeout', at: e.message }, env, e); // a promise nothing will settle is an input that never ends: skipped as a timed-out one is (both sides alike, or one side named), only at once and with where it waits
+    // (lane h30-ask, design/quiet-pending.md) on the pair path a quiet stop (Unsettled: nothing armed, nothing moved for
+    // IDLE_TURNS turns and the wall allowance) is an outcome, `pending`, observed with what the run did up to it (the
+    // trace, the heap, the module): a side whose promise settles and a side whose promise never does differ there, and two
+    // sides that never settle are compared by what each did. A wall timeout stays a skipped input. LEAN_BREAK=quiet-pending
+    if (e instanceof Unsettled) { quietStop = describeTimeout({ harness: 'timeout', at: e.message }, env, e); outcomeSite = env.siteState?.completed ?? env.siteState?.current?.site ?? null; outcome = { pending: 'never settled' }; if (returnedPromise) outcome.promise = returnedPromise; } else {
     if (e instanceof BudgetError) return { harness: `budget: ${e.message}` };
     if (e instanceof Suspended || (e && typeof e.then === 'function')) return { harness: `suspense: ${e instanceof Suspended ? e.message.slice(10) : 'a thenable thrown during render'}` }; // ASK:suspense, never a crash and never a thrown-value outcome
     if (e instanceof RenderLoop) return { harness: e.message }; // ASK:render-loop: React would throw or never settle
@@ -2741,6 +2746,7 @@ async function observeWindow(side, spec, args, ms) {
     outcomeSite = env.siteState?.completed ?? env.siteState?.current?.site ?? null;
     outcome = { threw: render(e) }; thrownValue = e;
     if (returnedPromise) outcome.promise = returnedPromise;
+    }
   }
   if (env.worldRefused) { callTimedOut(); return describeTimeout({ harness: 'timeout', at: `timed out at ${stoppedAt(env)} (the world answered nothing past the call's bound)` }, env); } // a run the world refused past its bound is a timed-out input, whatever the unit made of the refusal
   // drain microtasks so pending work settles
@@ -2763,7 +2769,8 @@ async function observeWindow(side, spec, args, ms) {
   if (env.callEndAt === undefined) env.callEndAt = env.cache.size; // (design/call-answers-first.md) the answers past this mark are the drives'
   env.heapAfterDrive = broken('drive-heap') || (env.signatureMapped && !broken('drive-heap-mapped')) ? null : () => { try { return graph.after(args, own, outcomeValue, hasOutcome); } catch (e) { if (e instanceof BudgetError) return { budget: e.message }; throw e; } }; // (m-hard-ask, design/drive-boundaries.md) the handed-in objects, observed again after each drive
   let drives; try { drives = await driveWindow(env, ms); } finally { env.heapAfterDrive = null; } if (drives.length) result.drives = drives; // every function the observation shows, driven (design/callbacks.md)
-  Object.defineProperty(result, 'raw', { value: hasOutcome ? { returned: outcomeValue } : { threw: thrownValue } }); // the values themselves, not their renderings: a unit no parent holds is checked against its declared types (new-unit.mjs)
+  Object.defineProperty(result, 'raw', { value: hasOutcome ? { returned: outcomeValue } : outcome && Object.hasOwn(outcome, 'pending') ? { pending: true } : { threw: thrownValue } }); // the values themselves, not their renderings: a unit no parent holds is checked against its declared types (new-unit.mjs)
+  if (quietStop) Object.defineProperty(result, 'quietStop', { value: quietStop }); // (design/quiet-pending.md) the harness stop the pending outcome stands for: the pair reads it again when the two sides agree
   return Object.defineProperty(result, 'site', { value: outcomeSite });
 }
 
@@ -4708,8 +4715,12 @@ async function runPairOnce(opts) {
   const quietInfo = () => ({ faults: true, handles: quietHandles }); // (lane m-loadfail, design/quiet-pass.md) a witness found in the quiet pass says it: every replay mounts the same quiet world
   const drawnOf = (sides) => (measuring() && witnessLine({ parentFile: parent, unit, input: crumb.input }), { ...keptChoices(sides), ...(quiet && !broken('quiet-pass') ? { quiet: quietInfo() } : {}), ...(sides.parent.parentDrawn ? { parentArgs: sides.parent.parentDrawn } : {}), record: ((r) => (quiet && !broken('quiet-pass') ? { ...r, quiet: quietInfo() } : r))(witnessRecord({ seed, leanHead: opts.recordHead ?? 'unknown', input: crumb.input, sides, invocation: { kind: 'call', isMethod: spec.isMethod, isStatic: spec.isStatic, accessor: spec.accessor ?? null } })), args: sides.parent.drawn, ...(JSON.stringify(sides.parent.drawn) !== JSON.stringify(sides.candidate.drawn) ? { drawnCandidate: sides.candidate.drawn } : {}), ...(sides.parent.observed ? { observed: sides.parent.observed } : {}) }); // (lane w9cz) a witness on an observed input names the test that made the call
   const observeSide = async (sides, name) => { crumb.side = name; noteCutSide(sides[name].env, sides[name].args, name); tellCrumb(); captureActive(sides[name].env, true); try { // (m-hard-ask, design/realm-guard.md) the guard after each side's input: in the finally below
-    const inj = crumb.phase === 'lane B' ? injectedCut(name, crumb.input) : null; if (inj) return inj; realmGive(sides[name].realmHeld); sides[name].realmHeld = null; return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); realmGuard(name, `input ${crumb.input}`, crumb.input, true); } }; // the side being observed joins the breadcrumb
-  const observePair = (sides, record) => (record ? recording(records, async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')]) : (async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')])());
+    const inj = crumb.phase === 'lane B' ? injectedCut(name, crumb.input) : null; if (inj) return inj; realmGive(sides[name].realmHeld); sides[name].realmHeld = null; if (!broken('quiet-pending')) sides[name].pendingOutcome = true; return await observe(sides[name], spec, sides[name].inputs, ms); } finally { captureActive(sides[name].env, false); realmGuard(name, `input ${crumb.input}`, crumb.input, true); } }; // the side being observed joins the breadcrumb
+  // (design/quiet-pending.md) a quiet stop is evidence of a difference, never of sameness: when the two observations of
+  // an input are equal and a side stopped quietly (its outcome `pending`), each such side reads as its harness stop again,
+  // so the input is skipped and its never-settled words stay, as before the rule
+  const quietPair = (pair) => (Array.isArray(pair) && pair.some((o) => o?.quietStop) && JSON.stringify(pair[0]) === JSON.stringify(pair[1]) ? pair.map((o) => o?.quietStop ?? o) : pair);
+  const observePair = (sides, record) => (record ? recording(records, async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')]) : (async () => [await observeSide(sides, 'parent'), await observeSide(sides, 'candidate')])()).then(quietPair);
   const observeBoth = (sides, record) => {
     let pair = observePair(sides, record);
     if (sides.jointKey !== undefined) pair = pair.then(observations => {
