@@ -3518,7 +3518,7 @@ async function survivorSearch({ audit, kills, usable, rerun, admit, prepare, sam
     search: for (const s of starts) {
       const from = memberOk && s.receiver ? (Number.isInteger(s.draw) && s.recipe && !broken('survivor-start-draw') ? s.draw : s.i) : s.draw ?? s.i, base = s.recipe?.changes ?? []; // (the lead, design/survivor-start-draw.md) a searched receiver case starts from the draw its recipe names, not from its own index
       const moves = broken('hs-survivor-search-faults') ? [] : faultMoves(s);
-      const fenced = (ms) => (memberOk && s.receiver?.kind === 'constructed' ? ms.filter((mv) => typeof mv.at?.[0] === 'number' || (!broken('survivor-arg-places') && mv.at?.[0] === 'world' && /^arg\d+(?:[.\[(]|$)/.test(String(mv.at[1])))) : ms); // a constructed receiver: the method's arguments only; (the lead, design/bound-numbers.md) a world answer below an argument's handle is the argument's
+      const fenced = (ms) => (memberOk && s.receiver?.kind === 'constructed' ? ms.filter((mv) => typeof mv.at?.[0] === 'number' || (!broken('ctor-moves') && typeof mv.at?.[0] === 'string' && /^ctor\d+$/.test(mv.at[0])) || (!broken('survivor-arg-places') && mv.at?.[0] === 'world' && /^arg\d+(?:[.\[(]|$)/.test(String(mv.at[1])))) : ms); // a constructed receiver: the method's arguments only; (the lead, design/bound-numbers.md) a world answer below an argument's handle is the argument's
       // (lane h31-default, design/omitted-defaults.md) a changed default survives where every case passes the argument:
       // its first moves leave each argument the start passed out (undefined: the parameter's default decides), the writer's
       // gates judging each run as any case's. LEAN_BREAK=omitted-defaults: no such move, as before

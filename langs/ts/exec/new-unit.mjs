@@ -2490,8 +2490,12 @@ function memberSearch({ candidate, spec, decl, declared, reading, project, optio
       if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) { meets.blockOnly = true; try { await this.run(recipe); } finally { meets.blockOnly = false; } } // (lane hs-writer-reach) a start's own run (its unblock moves), no meets
       const i = drawOf(recipe.from), env = Environment.writer(seed, i); env.shapes = spec;
       const drawn = inputsFor(spec, seed, i, env), inputs = freshInput(i < edges ? edgeInput(drawn, plan[i]) : drawn);
-      if (!applyRecipe(inputs, recipe)) return [];
-      return meets.changes(recipe, inputs, spec, literals);
+      if (!applyRecipe(inputs, memberRecipeOf(recipe))) return [];
+      const found = await meets.changes(recipe, inputs, spec, literals);
+      if (kindOf(recipe.from) !== 'constructed' || !ctor?.spec || broken('ctor-moves')) return found;
+      const ce = Environment.writer(seed, i); ce.shapes = ctor.spec; // (design/ctor-moves.md) the constructor's arguments as memberCall draws them
+      const ctorArgs = inputsFor(ctor.spec, seed + CTOR_SEED, i, ce, 'ctor'); if (!applyRecipe(ctorArgs, ctorRecipeOf(recipe))) return found;
+      return [...(found ?? []), ...ctorLeafMoves(ctorArgs, literals, recipe)];
     },
     async run(recipe, rejected) {
       const kind = kindOf(recipe.from);
@@ -2603,6 +2607,31 @@ export const RECEIVER_MS = 30000; // the CPU time a unit's receiver draws may ta
 // (lane w9cx) the receiver draws' bound: RECEIVER_MS of the thread's CPU (exec/cpu-clock.mjs boundNow), the wall a far guard
 const receiverUntil = () => ({ at: boundNow() + RECEIVER_MS, wall: Date.now() + RECEIVER_MS * FAR_GUARD });
 const CTOR_SEED = 7; // the constructor's draws are seeded apart from the method's (the same seed would draw the same values for both)
+// (lane h32-ctor, design/ctor-moves.md) a constructed receiver's constructor arguments are places of the member's search:
+// a change whose place is `ctor<k>` (the k-th constructor argument, then the path of a leaf in it) applies to the drawn
+// constructor arguments before their admission and the construction (memberCall); the member's own changes apply to its
+// own inputs as before. The search offers, per leaf of the drawn constructor arguments (a record's, by the declared types
+// the draw followed; never a handle's), the other boolean, and the strings and numbers the targets' conditions name.
+// LEAN_BREAK=ctor-moves: no such change is offered, as before
+const CTOR_PLACE = /^ctor(\d+)$/;
+const isCtorChange = (c) => typeof c?.at?.[0] === 'string' && CTOR_PLACE.test(c.at[0]);
+const memberRecipeOf = (recipe) => (recipe && recipe.changes.some(isCtorChange) ? { ...recipe, changes: recipe.changes.filter((c) => !isCtorChange(c)) } : recipe);
+const ctorRecipeOf = (recipe) => ({ changes: (recipe?.changes ?? []).filter(isCtorChange).map((c) => ({ ...c, at: [Number(CTOR_PLACE.exec(c.at[0])[1]), ...c.at.slice(1)] })) });
+const CTOR_LEAF_DEPTH = 3, CTOR_LEAF_VALUES = 4;
+function ctorLeafMoves(ctorArgs, literals, recipe) {
+  const out = [], have = new Set((recipe?.changes ?? []).filter(isCtorChange).map((c) => JSON.stringify([c.at, c.value])));
+  const strings = (literals?.strings ?? []).slice(0, CTOR_LEAF_VALUES), numbers = (literals?.numbers ?? []).slice(0, CTOR_LEAF_VALUES);
+  const offer = (at, value) => { if (!have.has(JSON.stringify([at, value]))) out.push({ at, op: 'set', value, tier: 0, source: 'ctor' }); };
+  const walk = (v, at, depth) => {
+    if (typeof v === 'boolean') { offer(at, !v); return; }
+    if (typeof v === 'string') { for (const s of strings) if (s !== v) offer(at, s); return; }
+    if (typeof v === 'number') { for (const n of numbers) if (n !== v) offer(at, n); return; }
+    if (!v || typeof v !== 'object' || v.__isFake || Array.isArray(v) || depth >= CTOR_LEAF_DEPTH) return;
+    for (const k of Object.keys(v)) walk(v[k], [...at, k], depth + 1);
+  };
+  (ctorArgs ?? []).forEach((v, k) => walk(v, [`ctor${k}`], 0));
+  return out;
+}
 // how the module exports the class a member belongs to: its name, 'default', or false
 // the name a module exports a top-level binding under (a function, a constant, a class), `false` when under none: an
 // `export` on its declaration (`decl`), `export default name`, `export { name as x }`, and a CommonJS module's
@@ -2853,6 +2882,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const making = kind === 'constructed' && ctorUnit(spec);
   if (kind === 'constructed' && ctor.spec && !making) {
     env.shapes = ctor.spec; ctorArgs = inputsFor(ctor.spec, seed + CTOR_SEED, i, env, 'ctor'); env.shapes = spec;
+    if (recipe && !broken('ctor-moves')) { const cr = ctorRecipeOf(recipe); if (cr.changes.length && !applyRecipe(ctorArgs, cr)) return { skip: 'changeNotApplied', loaded: null }; } // (design/ctor-moves.md) before the admission and the construction
     const ok =admitted(ctor.spec.declared, ctorArgs, { nullable, exactOptional });
     standIn = ok !== 'yes' && standInAdmits(ctor.spec.declared, ctorArgs, { nullable, exactOptional });
     if (ok !== 'yes' && !standIn) return { skip: 'ctorNotAdmitted', loaded: null };
@@ -2911,7 +2941,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const built = boundNow() - t0;
   const drawn = inputsFor(spec, seed, i, env);
   const inputs = recipe ? freshInput(step ? edgeInput(drawn, step) : drawn) : step ? edgeInput(drawn, step) : drawn;
-  if (recipe && !applyRecipe(inputs, recipe)) { env.answers = null; return { skip: 'changeNotApplied', loaded }; } // (lane hs-member-search) a search's change that does not apply: no call
+  if (recipe && !applyRecipe(inputs, memberRecipeOf(recipe))) { env.answers = null; return { skip: 'changeNotApplied', loaded }; } // (lane hs-member-search) a search's change that does not apply: no call
   if (meets) meets.arm(env); // the call's meet pairs, not the load's or the construction's
   env.argPool = [...(env.argPool ?? []), ...inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake)];
   const shown = inputs.map((x) => render(x));
