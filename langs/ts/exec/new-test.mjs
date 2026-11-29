@@ -2785,7 +2785,9 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     // (a callback the unit handed the package): reached through the binding's import (new-unit.mjs caseRecord boundFns)
     if (realGraph()) for (const bf of c.boundFns ?? []) { const bb = c.bound?.get(bf.key); if (bb && !where.has(bf.fn)) where.set(bf.fn, { expr: access(bb.expr, bf.at), route: bf.route ?? null }); } // route: from the outcome, as the unit's declared type reads it
     let r = 0; const driven = broken('hs-drive-args') ? [] : [...new Set([...driveArgHandles(c.drives), ...(c.handles ?? inputHandles([...c.args, ...(c.receiver?.args ?? [])], new Set(callbacks.map((x) => x.path))) ?? []), ...(c.made ?? [])])];
+    const toWorld = broken('handed-drives') ? null : handedToWorld(c); // (design/handed-drives.md)
     for (const [di, dv] of c.drives.entries()) {
+      if (toWorld?.size && !where.has(dv.$fn) && drivenAlone(dv)) continue; // (design/handed-drives.md) reached only through what the unit handed the world: lean's own probe, no part of the case
       if (dv.undriven || dv.constructed !== undefined || dv.methods || dv.steps || dv.slots || (dv.again ?? []).some((x) => x.steps) || (dv.omitted ?? []).some((x) => x.steps)) throw refuse('driveShape', `drive ${dv.$fn}: ${dv.undriven ?? 'a class, an iterator or a hook'}`);
       const spiedOnly = (tr) => (tr ?? []).every((t) => t.op === 'call' && shared.spies.has(t.path)); // a call of a callback the test spies on is the spy's (asserted after)
       if (!stubbed && (!spiedOnly(dv.trace) || dv.pending || (dv.omitted ?? []).some((x) => !spiedOnly(x.trace)))) throw refuse('driveWorld', `drive ${dv.$fn} asked the world`); // (lane w9as) stubbed: the case's stubs answer it
@@ -2818,6 +2820,22 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
   body.push(...post, ...wroteLines(c, expectStyle ? 'expect' : 'assert', (v) => src(v)));
   return { body: [...shared.defs, ...body], asserts, name: c.drives.length ? `${short(call, 60)} hands out ${c.drives.length} function(s), called ${calls} time(s)` : `${short(call, 60)} with ${callbacks.map((x) => `${shared.spies.get(x.path)} called ${x.calls.length} time(s)`).join(', ')}`, async, spies: !!callbacks.length, calls, callbackCalls: callbacks.reduce((n, x) => n + x.calls.length, 0) };
 }
+// (design/handed-drives.md) a case whose world received a function of the unit's realm as an argument of a call (a
+// value its module builds that is callable: a node builder's node) hands lean functions to drive that the case never
+// calls: the handed value, its members, what they return. A drive no path from the outcome reaches and that asked
+// nothing of the world (no request, no armed work, in any of its forms; driven or left undriven at lean's own depth or
+// budget) is lean's probe, not the case's: the test leaves it out (the call's argument is asserted by its type,
+// expect.any(Function)) instead of refusing the case. A call of a callback the test spies on is the case's own, not the
+// world's: what the unit hands its callbacks is handed-instances' (design/handed-instances.md).
+// LEAN_BREAK=handed-drives: refused, as before
+function handedToWorld(c) {
+  const out = new Set();
+  const walk = (x, d = 0) => { if (!x || typeof x !== 'object' || d > 12) return; if (typeof x.$fn === 'string') { out.add(x.$fn); return; } for (const v of Array.isArray(x) ? x : Object.values(x)) walk(v, d + 1); };
+  const spied = new Set((c.callbacks ?? []).map((x) => x.path)); // a spied callback's call is the case's own (handed-instances)
+  for (const t of c.world?.trace ?? []) if (t.op === 'call' && !spied.has(t.path)) walk(t.args);
+  return out;
+}
+const drivenAlone = (dv) => !dv.pending && ![dv, ...(dv.again ?? []), ...(dv.omitted ?? [])].some((x) => (x.trace ?? []).length);
 // a drive that asked the world beyond the calls of a callback the test spies on (its requests, its omitted forms', armed work)
 const drivesAsk = (c, spied) => (c.drives ?? []).some((d) => d.pending || [...(d.trace ?? []), ...(d.omitted ?? []).flatMap((x) => x.trace ?? [])].some((t) => !(t.op === 'call' && spied.has(t.path))));
 // a case the test restates: a plain one (its arguments and outcome print as values), or a handed one with its body.
