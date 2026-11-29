@@ -118,3 +118,23 @@ place must be in `env.untyped`).
   times, the flag already true on that draw); with LEAN_BREAK=truth-falsy, 4 of 5, 284 tries, "every unreached target
   had its turn" (/root/fast/h2t-six2-r3.json, /root/fast/h2t-six2-x-truth-falsy.json).
 - Test tests/truth-falsy.mjs.
+
+## The writer's path only, and a first read is a step for any change (the lead's ruling, 29 Nov evening)
+
+- truth-read-steps and truth-falsy act on the writer's path only: the hook `mu` enters truth sites in `metSites` and
+  notes `truthFalsy` only when the writer's meets armed it (`siteState.writerTruth`, set by new-unit.mjs
+  `searchMeets.arm`). On the pair path the hook and truthReceiverChanges give what they gave before these rules. The pair
+  path's twin waits for its own measurement.
+- Read: exec/search.mjs searchInputs climbed a try on `newRead` only for a meet change. A change of a member's argument
+  (`arg1 set true`) or of a constructor leaf is no meet change, so its run's first read of the next truth test was noted
+  (`r` in the trace) and dropped: the writer's search did not go on from it.
+- Rule (switch LEAN_BREAK=read-steps-any): searchInputs takes an option `readSteps`; only the writer's reach search
+  (exec/new-test.mjs) passes it. Under it a try that is no meet change and no unblock move, whose run read a site its
+  entry never read (`newRead`), is a step, counted against NEW_READ_DEPTH like a meet change's. The pair path passes
+  nothing and is unchanged.
+- Measured (stand-ins of my own, --n 30, seed 1, the object route off: LEAN_BREAK=truth-writer-changes, as
+  tests/ctor-moves.mjs runs), tries with the step / without: k1 10 / 85, g4 84 / 157, g2 143 / 207, g1 152 / 180,
+  d4 78 / 110, f8 77 / 77, g5 175 / 171, six2 112 / 111; every one completes the statement either way. With the object
+  route on, all eight complete in 2 to 8 tries and the step changes nothing (/root/fast/h2t-*-twon.json, -twoff.json,
+  -on.json, -off.json).
+- Test tests/read-steps-any.mjs on tests/fixtures/truth-receivers/ctor_flags (= k1).
