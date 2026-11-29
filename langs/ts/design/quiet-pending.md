@@ -25,6 +25,13 @@ promise settles and a side whose promise never does differ at the outcome, and t
 by what each did. A wall timeout (the await bound, a call bound, a world refusal) stays a skipped input, as before. The
 written-test path (new-unit observations, no pair side) is unchanged.
 
+A quiet stop is evidence of a difference, never of sameness (`quietPair` in `observePair`): when the two observations
+of an input are equal and a side stopped quietly, each such side reads as its harness stop again (kept on the
+observation as `quietStop`), so the input is skipped and the never-settled words of the row stay as before. The first
+form of the rule (commit b5ed9401c7) read such an input as equal: tests/w9ab-world-calls.mjs `world-clock` (one file on
+both sides, a promise nothing settles) turned from ASK "every input timed out (2 of 2); first: unsettled: ..." to
+PASS-bounded; the narrowed form reads the ASK again.
+
 Why it is sound: the Unsettled stop is the run's own proof that the unit's promise waits on nothing lean answers
 (nothing armed, no trace, pending or timer change for IDLE_TURNS turns and the wall allowance). Both sides are observed
 under the same proof; a witness is replayed as every witness is.
@@ -37,3 +44,5 @@ under the same proof; a witness is replayed as every witness is.
 - waits-parent.js / waits-candidate.js: rule on WITNESS, try 104 `differs: trace@35` with both sides `pending`;
   LEAN_BREAK=quiet-pending PASS-bounded, the same never-taken words.
 - waits-parent.js / waits-same.js (an inert change): PASS-bounded with the rule.
+- tests/w9ab-world-calls.mjs `world-clock`: base 36513e755b PASS (ASK words), first form FAIL (PASS-bounded), narrowed
+  form PASS. Its `await-units` check is red on the base too (NEW, "refused 0 of 12"), not this rule's.
