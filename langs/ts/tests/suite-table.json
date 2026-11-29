@@ -50,10 +50,6 @@
   "tests/w9cx-cpu-bounds.mjs": {
    "finding": "the count of tries moves with the machine load (204 alone, 174 beside two spinning processes): the processor share ends the search before the input bound",
    "since": "a691db0643"
-  },
-  "tests/w9ey-hunk-sites.mjs": {
-   "finding": "past the cap a hunk holds a second witness (by reversion beside by site) while the rule keeps a hunk's first only",
-   "since": "e38e763879"
   }
  },
  "open": {

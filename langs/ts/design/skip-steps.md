@@ -24,3 +24,12 @@ changes' children run, each judged as any try.
 LEAN_BREAK=skip-steps: ASK "no input reached the body: every one of the 30 inputs threw at a guard", 37 tries, stop "no
 change left". Rule on: WITNESS in 18 tries, changes `world arg0[Symbol(kBrand)] = "source"`,
 `world arg1[Symbol(kBrand)] = "sink"`, `world arg1[Symbol(kInner)].mode = "closing"`.
+
+## An expected-red test turned green (the lead, 29 Nov)
+
+tests/w9ey-hunk-sites.mjs was expected red since e38e763879 (past the cap a hunk holds a second witness, by reversion
+beside by site, while the rule keeps a hunk's first only). With this rule the test passes (8 checks; the whole suite
+c85a and three runs alone); with LEAN_BREAK=skip-steps it fails with its old line, and with each other rule of 28 Nov
+switched off it passes. On that fixture the search no longer makes the second witness. The rule that keeps a hunk's
+first witness was not changed, so the finding is absent on this fixture, not repaired in general. The test left
+tests/suite-table.json `expected`.
