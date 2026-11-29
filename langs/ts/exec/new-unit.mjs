@@ -2446,7 +2446,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       meets.arm(env); applyWorldEdits(env, recipe); // (lane hs-member-search) the run's meet pairs recorded, the recipe's world changes applied
       const observation = await observe({ env, unit: picked }, spec, inputs, ms);
       const answers = env.answers ?? []; env.answers = null;
-      meets.keep(recipe, env, Object.hasOwn(observation.outcome, 'threw'), answers, ownFieldsOf(picked0));
+      meets.keep(recipe, env, !!observation.outcome && Object.hasOwn(observation.outcome, 'threw'), answers, ownFieldsOf(picked0)); /* (the lead, 29 Nov) a stopped observation holds no outcome: the next line turns it away, this read must not throw first (the draw loop's twin guards it the same way) */
       if (observation.harness) { rejected?.('observation-stopped'); return null; }
       // (lane hs-writer-reach) an input admitted only through a stand-in (lean's handle for a type it cannot read) is a
       // case of the test alone, as runNew's draw of it is (lane w9av): marked so, never a fact
