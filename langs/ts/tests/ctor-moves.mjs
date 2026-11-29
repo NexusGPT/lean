@@ -13,7 +13,9 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 const BREAK = process.argv.includes('--break');
-const env = {...process.env, ...(BREAK ? {LEAN_BREAK: [process.env.LEAN_BREAK, 'ctor-moves'].filter(Boolean).join(',')} : {})};
+// (the lead) the writer's truth changes are off here (LEAN_BREAK=truth-writer-changes): with them an object receiver whose
+// world answer takes the falsy value completes the last statement first, and this test is of the constructor's route
+const env = {...process.env, LEAN_BREAK: [process.env.LEAN_BREAK, 'truth-writer-changes', ...(BREAK ? ['ctor-moves'] : [])].filter(Boolean).join(',')};
 const here = path.dirname(fileURLToPath(import.meta.url)), F = path.join(here, 'fixtures', 'ctor-moves', 'candidate.ts');
 let checks = 0; const failed = [];
 const ok = (c, m) => { checks++; if (!c) failed.push(m); };
