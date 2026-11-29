@@ -408,8 +408,9 @@ export function answerEchoes(env) {
   const calls = [], seen = new Map();
   for (const r of env.trace) if (r.op === 'call' && typeof r.path === 'string') { const k = (seen.get(r.path) ?? 0) + 1; seen.set(r.path, k); const texts = (r.args ?? []).filter((a) => typeof a === 'string' && a.length > 0); if (texts.length) calls.push({ at: `${r.path}()#${k}`, texts: [...new Set(texts)].slice(0, 2) }); }
   if (!calls.length) return [];
-  const out = [], leaves = worldLeavesOf(env), paths = [...env.cache.keys()].filter((q) => typeof q === 'string');
-  for (const [q, v] of env.cache) if (typeof q === 'string' && (v === undefined || (v && v.__isFake)) && calls.some((c) => q.startsWith(`${c.at}.`)) && !paths.some((r) => r.startsWith(`${q}.`))) leaves.push({ path: q, keys: [], value: v, handle: true });
+  const out = [], leaves = worldLeavesOf(env), opened = new Set(); // opened: every cached path cut at each of its dots (a path with a cached path below it)
+  for (const r of env.cache.keys()) if (typeof r === 'string') for (let i = r.indexOf('.'); i > 0; i = r.indexOf('.', i + 1)) opened.add(r.slice(0, i));
+  for (const [q, v] of env.cache) if (typeof q === 'string' && (v === undefined || (v && v.__isFake)) && !opened.has(q) && calls.some((c) => q.startsWith(`${c.at}.`))) leaves.push({ path: q, keys: [], value: v, handle: true });
   for (const c of calls.reverse()) for (const l of leaves) {
     if (out.length >= ECHOES) return out;
     if ((typeof l.value !== 'string' && !l.handle) || !(l.path === c.at || l.path.startsWith(`${c.at}.`))) continue;
