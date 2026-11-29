@@ -25,6 +25,7 @@ ok(out[0]?.value === 'lit:{"gained":0,"lost":0}' && out[1]?.value === 'lit:{"gai
 ok(absentMeetChanges(side(two, cache, ['m.f()#1']), [{ a: 3, bs: [9] }]).length === 0, 'no gate compared an absent value: no change');
 ok(absentMeetChanges(side(two, cache, null), pairs).length === 0 && absentMeetChanges(side(two, [['m.n()#1', 7]], ['m.n()#1']), pairs).length === 0, 'no untyped answer holds the primitive: no change');
 ok(absentMeetChanges(side([{ v: 7, k: 'gained' }], cache, ['m.n()#1']), [{ a: undefined, bs: [NaN, 2] }]).map((c) => c.value).join('|') === 'lit:{"gained":2}', 'a number receiver takes a record too; a value JSON cannot hold is no member value');
+ok(absentMeetChanges(side([{ v: 'xxx', k: 'gained' }], cache, ['m.f()#1']), [{ a: undefined, bs: [5] }, { a: undefined, bs: [0, -1, 1], bound: true }]).map((c) => c.value).join('|') === 'lit:{"gained":0}|lit:{"gained":-1}|lit:{"gained":1}', "an order compare's boundary values go first (design/absent-bounds.md)");
 for (const m of failed) console.log(`FAIL ${m}`);
 console.log(`primitive-receivers: ${checks} checks, ${failed.length} failed${BREAK ? ' (--break primitive-receivers: expected to fail)' : ''}`);
 process.exit(failed.length ? 1 : 0);

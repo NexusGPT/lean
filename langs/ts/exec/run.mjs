@@ -325,7 +325,9 @@ export function absentMeetChanges(side, pairs) {
   // type is there to break: the untyped menu admits any value. LEAN_BREAK=primitive-receivers: none
   const prim = [];
   if (!broken('primitive-receivers') && side.env.untyped) {
-    const ps = side.env.siteState.heldPrims ?? [], vals = bs.filter((b) => typeof b === 'string' || typeof b === 'boolean' || (typeof b === 'number' && Number.isFinite(b) && !Object.is(b, -0))).slice(0, MEET_ABSENT), done = [];
+    const ps = side.env.siteState.heldPrims ?? [], edge = [], done = [];
+    for (const m of pairs) if (m.bound && m.a === undefined && m.at === undefined && !m.empty) for (const b of m.bs) if (!edge.some((x) => Object.is(x, b))) edge.push(b); /* (design/absent-bounds.md) an order compare's boundary first: the exact value alone parts `>` from `>=` */
+    const vals = [...edge, ...bs.filter((b) => !edge.some((x) => Object.is(x, b)))].filter((b) => typeof b === 'string' || typeof b === 'boolean' || (typeof b === 'number' && Number.isFinite(b) && !Object.is(b, -0))).slice(0, MEET_ABSENT);
     for (const { v } of ps) {
       if (done.some((x) => Object.is(x, v))) continue;
       done.push(v);

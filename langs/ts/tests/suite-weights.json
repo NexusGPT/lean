@@ -41,6 +41,7 @@
   "runtime/bound-numbers": 2,
   "runtime/failure-place": 1,
   "runtime/primitive-receivers": 2,
+  "runtime/absent-bounds": 4,
   "runtime/new-unit-read-steps": 2,
   "runtime/tparam-answers-held": 2,
   "runtime/reobserved-reach": 2,

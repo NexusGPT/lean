@@ -1,0 +1,22 @@
+{
+ "why": "The absent side of an order compare (exec/search.mjs meetTable `held` on an order compare's member read and boundaryPairsOf; exec/run.mjs absentMeetChanges; design/absent-bounds.md). visit hands its node to isDeep (levels.ts), which compares `n.depth` with the module constant DEEP by `>`; the node's declared type names only `name`, so every drawn node lacks `depth`, `undefined > 4` is false and every input returns at the guard on both sides: PASS-bounded, the changed line never reached, under LEAN_BREAK=absent-bounds and before the rule. With the rule the compare's receiver is held and the absent side is met by the boundary (4, 3, 5): the search's change sets the absent member (`arg0.depth set 5`), the parent pushes the name, the candidate the name with a slash: WITNESS.",
+ "laneBOnly": true,
+ "scope": [],
+ "equal": {},
+ "b": {
+  "visit": "WITNESS"
+ },
+ "bUnder": {
+  "LEAN_BREAK=absent-bounds": {
+   "visit": "PASS-bounded"
+  }
+ },
+ "break": [
+  {
+   "mechanism": "absent-bounds",
+   "b": {
+    "visit": "PASS-bounded"
+   }
+  }
+ ]
+}

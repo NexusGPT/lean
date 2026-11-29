@@ -958,7 +958,7 @@ export function meetTable(sf, spans) {
       // (lane m-reach, design/m-reach-absent-members.md) a member a compare or a switch reads (`o.k === X`, `switch (o.k)`):
       // its receiver held as an argument's is (`state.mk`), so a plain input object that lacks the member takes the value the
       // compare met (run.mjs absentMeetChanges). LEAN_BREAK=m-reach-absent-members: none
-      if (!broken('m-reach-absent-members') && !broken('hs-meet-callees')) { const sides = ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind) ? [n.left, n.right] : ts.isSwitchStatement(n) ? [n.expression] : []; for (const x of sides) { const a = unparen(x); if (ts.isPropertyAccessExpression(a) && !a.questionDotToken && ts.isIdentifier(a.name) && (ts.isIdentifier(a.expression) || ts.isPropertyAccessExpression(a.expression)) && !out.some((y) => y.key === keyOf(a.expression))) out.push({ k: out.length, key: keyOf(a.expression), kind: 'held', name: a.name.text }); } }
+      if (!broken('m-reach-absent-members') && !broken('hs-meet-callees')) { const sides = ts.isBinaryExpression(n) && (MEET_OPS.has(n.operatorToken.kind) || (BOUND_OPS.has(n.operatorToken.kind) && !broken('absent-bounds'))) ? [n.left, n.right] : ts.isSwitchStatement(n) ? [n.expression] : []; /* (design/absent-bounds.md) an order compare's member read holds its receiver too */ for (const x of sides) { const a = unparen(x); if (ts.isPropertyAccessExpression(a) && !a.questionDotToken && ts.isIdentifier(a.name) && (ts.isIdentifier(a.expression) || ts.isPropertyAccessExpression(a.expression)) && !out.some((y) => y.key === keyOf(a.expression))) out.push({ k: out.length, key: keyOf(a.expression), kind: 'held', name: a.name.text }); } }
       // (design/copy-source.md) an object literal that spreads a value (`{ ...row, k: v }`): the copy is held with the
       // value it spread (`state.cs`, `state.cp`), so a member a compare reads absent on the copy is a member of the source
       // (run.mjs absentMeetChanges). LEAN_BREAK=copy-source: none
@@ -1339,6 +1339,11 @@ export function meetPairOf(held, v) {
 // side of it (`bound`: met from the operand only). LEAN_BREAK=hs-meet-bound: none
 const BOUND_SPAN = 2 ** 52;
 export function boundaryPairsOf(l, r, ops) {
+  // (design/absent-bounds.md) one side absent (undefined), the other a number N: the compare is false whatever its
+  // operator, and it sits on its boundary where the absent side holds N. One pair: the absent side met by N and one
+  // either side of it; a place that lacks the member takes them (run.mjs absentMeetChanges: a plain input object, an
+  // answer of the world held as a primitive). `bound`: never met backwards. LEAN_BREAK=absent-bounds: none
+  if ((l === undefined) !== (r === undefined) && !broken('absent-bounds')) { const n = l === undefined ? r : l; return typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= BOUND_SPAN ? [{ a: undefined, bs: [n, n - 1, n + 1], bound: true }] : []; }
   if (typeof l !== 'number' || typeof r !== 'number' || !Number.isFinite(l) || !Number.isFinite(r) || l === r) return [];
   const D = l - r, out = [];
   for (const { v, sign } of ops) {

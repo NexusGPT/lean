@@ -32,4 +32,4 @@ itself. The order compare never stood at its boundary, so `>` and `>=` gave the 
   case a meet made it. A truth test of an untyped answer that no meet moves is a separate cause.
 
 LEAN_BREAK=primitive-receivers: no receiver is recorded and no record is offered, as before.
-tests/primitive-receivers.mjs: the two parts on written values (9 checks), red with the switch.
+tests/primitive-receivers.mjs: the two parts on written values (10 checks), red with the switch.
