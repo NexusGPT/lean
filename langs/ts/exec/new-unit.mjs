@@ -2369,6 +2369,9 @@ const ownFieldsOf = (picked) => { try { const r = picked?.receiver; return typeo
 // search's unblock moves (search.mjs unblockChanges) and its climb (`further`) reads the stop. Before, only the
 // outcome's throw counted. LEAN_BREAK=drive-throw-unblock: the outcome's throw alone
 const driveThrew = (o) => !broken('drive-throw-unblock') && (o?.drives ?? []).some((d) => d && typeof d === 'object' && Object.hasOwn(d, 'threw'));
+// (design/held-values.md) the search run's changes, on the case it made: the writer judges a searched case before the
+// kept case carries its recipe (new-test.mjs heldChangesOf reads them). LEAN_BREAK=held-values: none
+const heldOn = (k, recipe) => { if (k && typeof k === 'object' && !broken('held-values') && recipe?.changes?.length) Object.defineProperty(k, 'heldChanges', { value: recipe.changes, configurable: true, writable: true }); return k; };
 const searchMeets = () => {
   const by = new Map(), blocks = new Map(), lists = new Map(), sites = new Map(), key = (recipe) => JSON.stringify(recipeText(recipe)); // sites (design/new-unit-read-steps.md): the compared sites each recipe's run read
   return {
@@ -2460,7 +2463,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       if (!strict && !only) { rejected?.('declared-input'); return null; }
       const world = broken('closed-call') ? [] : [...graph, ...observation.trace.map(({ op, path: p }) => `${op} ${p}`)];
       const c = callCase({ i: recipe.from, step, shown, env, observation, decl, threw: Object.hasOwn(observation.outcome, 'threw'), thenable, sync, world, answers, graph });
-      return { case: c && only ? withRunRecord({ ...c, standIn: true }, c) : c, hits: new Set(env.siteState.hits) };
+      return { case: heldOn(c && only ? withRunRecord({ ...c, standIn: true }, c) : c, recipe), hits: new Set(env.siteState.hits) };
     },
   };
 }
@@ -2525,7 +2528,7 @@ function memberSearch({ candidate, spec, decl, declared, reading, project, optio
       if (r.methods.length) c.methods = r.methods;
       if (r.standIn) Object.defineProperty(c, 'builtOnStandIn', { value: true });
       Object.defineProperty(c, 'replay', { value: (file) => memberCall({ ...argsOf(recipe), file }), enumerable: false }); // the mutant loop's run: the same draw, the same changes, no meets kept
-      return { case: c, hits: new Set(r.env.siteState.hits ?? []) };
+      return { case: heldOn(c, recipe), hits: new Set(r.env.siteState.hits ?? []) };
     },
   };
 }
