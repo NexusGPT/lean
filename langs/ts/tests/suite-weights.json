@@ -31,6 +31,7 @@
   "runtime/render-program-class": 2,
   "runtime/idle-climb-own": 2,
   "runtime/creation-gates": 2,
+  "runtime/arm-steps": 2,
   "runtime/typed-member-places": 2,
   "runtime/script-runtime-global": 2,
   "runtime/unread-install": 2,
