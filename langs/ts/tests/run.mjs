@@ -1069,6 +1069,7 @@ async function adviceLabels(add) {
     ['script-runtime-global', scriptRow('runtime', 'script-runtime-global', 'a script for another runtime gets a test that states its global and asserts its console line', [path.join(here, 'script-runtime-global.mjs')], lastLine)],
     ['unread-install', scriptRow('runtime', 'unread-install', 'at a checkout with no install, a declared package the load held is mocked in the written test', [path.join(here, 'unread-install.mjs')], lastLine)],
     ['skip-steps', scriptRow('runtime', 'skip-steps', 'a try skipped for its outcome is still a step', [path.join(here, 'skip-steps.mjs')], lastLine)],
+    ['omitted-defaults', scriptRow('runtime', 'omitted-defaults', 'a changed default is searched with its argument left out', [path.join(here, 'omitted-defaults.mjs')], lastLine)],
     ['quiet-pending', scriptRow('runtime', 'quiet-pending', 'a promise nothing settles is an outcome on the pair path', [path.join(here, 'quiet-pending.mjs')], lastLine)],
     ['member-holds-stated', scriptRow('runtime', 'member-holds-stated', 'the written test states what the collection of the receiver was made to hold', [path.join(here, 'member-holds-stated.mjs')], lastLine)],
     ['held-refs', scriptRow('runtime', 'held-refs', 'two places the search made one object are one object in the written test', [path.join(here, 'held-refs.mjs')], lastLine)],

@@ -3492,7 +3492,7 @@ async function survivorSearch({ audit, kills, usable, rerun, admit, prepare, sam
   const alive = (kills?.planted ?? []).filter((m) => m.killer === null && !m.load && m.virtual);
   if (!alive.length || broken('hs-survivor-search')) return null;
   const clock = kills.clock, found = []; let tried = 0, refused = 0, unsettled = 0, stop = null;
-  const bySource = { own: 0 }; // (m-hard-ask, design/survivor-moves.md) the runs each added kind of move made
+  const bySource = { own: 0, omitted: 0 }; // (m-hard-ask, design/survivor-moves.md) the runs each added kind of move made
   // (m-hard-ask, design/member-survivor-search.md) a member's survivors are searched through the member search (searchOwn
   // with `member`): its starts are the receiver cases, a run is memberSearch.run on the case's own draw (its kind and draw
   // by `from`, the case's index), and a constructed receiver's moves are its method's arguments alone: the receiver is
@@ -3508,6 +3508,10 @@ async function survivorSearch({ audit, kills, usable, rerun, admit, prepare, sam
     // changed value shows where the unit goes on to use it. LEAN_BREAK=hs-hard-new-tests-starts: the usable cases' order
     const further = (c) => (broken('hs-hard-new-tests-starts') ? 0 : -(c.reached?.length ?? 0));
     const starts = [...usable.filter((c) => t && c.reached?.includes(t)).map((c, k) => [c, k]).sort((x, y) => further(x[0]) - further(y[0]) || x[1] - y[1]).map(([c]) => c), ...usable.filter((c) => !(t && c.reached?.includes(t)))].filter((c) => !c.script && (memberOk && c.receiver ? true : !c.replay && !c.receiver)) /* a member's case holds its own replay (memberSearch): a start */.slice(0, SURVIVOR_STARTS);
+    // (lane h31-default, design/omitted-defaults.md) a changed default sits on the signature, before every statement: no
+    // statement is the survivor's, so its starts are the usable cases that complete the most statements (the default's
+    // reader is among them), not the first in order. LEAN_BREAK=omitted-defaults: the usable cases' order, as before
+    if (!t && m.kind === 'changed-default' && !broken('omitted-defaults')) starts.splice(0, starts.length, ...usable.map((c, k) => [c, k]).sort((x, y) => further(x[0]) - further(y[0]) || x[1] - y[1]).map(([c]) => c).filter((c) => !c.script && (memberOk && c.receiver ? true : !c.replay && !c.receiver)).slice(0, SURVIVOR_STARTS));
     if (!starts.length) audit?.skip('no-start');
     let literals = null; if (searchOwn && (!searchOwn.member || memberOk) && t) { try { literals = searchOwn.plan([t]).literals; } catch { literals = null; } }
     let n = 0;
@@ -3515,6 +3519,10 @@ async function survivorSearch({ audit, kills, usable, rerun, admit, prepare, sam
       const from = memberOk && s.receiver ? (Number.isInteger(s.draw) && s.recipe && !broken('survivor-start-draw') ? s.draw : s.i) : s.draw ?? s.i, base = s.recipe?.changes ?? []; // (the lead, design/survivor-start-draw.md) a searched receiver case starts from the draw its recipe names, not from its own index
       const moves = broken('hs-survivor-search-faults') ? [] : faultMoves(s);
       const fenced = (ms) => (memberOk && s.receiver?.kind === 'constructed' ? ms.filter((mv) => typeof mv.at?.[0] === 'number' || (!broken('survivor-arg-places') && mv.at?.[0] === 'world' && /^arg\d+(?:[.\[(]|$)/.test(String(mv.at[1])))) : ms); // a constructed receiver: the method's arguments only; (the lead, design/bound-numbers.md) a world answer below an argument's handle is the argument's
+      // (lane h31-default, design/omitted-defaults.md) a changed default survives where every case passes the argument:
+      // its first moves leave each argument the start passed out (undefined: the parameter's default decides), the writer's
+      // gates judging each run as any case's. LEAN_BREAK=omitted-defaults: no such move, as before
+      if (m.kind === 'changed-default' && !broken('omitted-defaults') && Array.isArray(s.args)) moves.unshift(...fenced(s.args.map((v, k) => (v === undefined ? null : { at: [k], op: 'set', value: undefined, tier: 0, source: 'omitted' })).filter(Boolean)));
       if (literals && !s.via && !broken('hs-survivor-search-literals')) { try { const all = (await searchOwn.changes({ from, changes: base }, literals)) ?? []; const first = all.filter((c) => c.tier === 0 || (c.tier === MEET_TIER && (c.member || c.own || c.truth) && !broken('w9g31-survivor-meets'))); moves.push(...fenced(first)); if (!broken('hs-hard-new-tests-tiers')) moves.push(...fenced(all).filter((c) => !first.includes(c) && c.tier !== MEET_TIER && c.op === 'set' && typeof c.value === 'number').sort((a, b) => a.tier - b.tier)); } catch { /* no input change */ } } // (lane w9g31) the meets-tier changes that decide a guard of the survivor's statement (a compared member, an owned key, a truth key: search.mjs changesOf) are moves too: before, only tier 0 was, so a member the condition compares never told a survivor apart. LEAN_BREAK=w9g31-survivor-meets: tier 0 alone
       // (m-hard-ask, design/survivor-moves.md) a start with no move at all (no world call to fail, no change the guards'
       // literals give): M2, each parameter set to each literal of the survivor's own statement and the conditions guarding
