@@ -208,6 +208,7 @@ export function classAnswer(env, name) {
 }
 const WELL_KNOWN = new Set(Object.getOwnPropertyNames(Symbol).map((k) => Symbol[k]).filter((s) => typeof s === 'symbol')); // the language's own protocol keys, shared by every realm
 const worldKind = (v) => (v && (typeof v === 'object' || typeof v === 'function') && v.__isFake ? 'fake' : v === null ? 'null' : v === undefined ? 'undefined' : Array.isArray(v) ? 'list' : v === '' ? 'empty' : v === 0 ? 'zero' : v === false ? 'false' : v === true ? 'true' : 'other');
+const DRIVE_MEMBER = /^drive#\d+(?:\.call\d+)?\.arg\d+(?:\.[^.[\]#]+|\[\d+\])+$/; // (design/drive-draws-answered.md) a member read through a drive's argument
 const HOLDS_MARK = '\u0000holds:'; // (the lead, design/collection-holds.md) run.mjs holdsChanges writes it: the collection holds the run's object at the path after the mark
 const OWN_HANDLE_MARK = '\u0000own-handle'; // (p-reach-guards, design/own-deref-unblock.md) run.mjs ownDerefChanges writes it
 const entryKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among an edit's keys
@@ -652,6 +653,18 @@ export class Environment {
     const parsed = sh.jsonKeys?.length && depthOf(path) > 0 && sh.jsonKeys.includes(/\.([A-Za-z_$][\w$]*)$/.exec(path)?.[1]); // (lane hs-state) a member the unit hands to JSON.parse: a JSON text one time in five
     let v = u < 0.4 || (here && this.calledHere(path)) ? this.fake(path) : parsed && u < 0.6 ? JSON_TEXTS[Math.floor(((u - 0.4) / 0.2) * JSON_TEXTS.length)] : pool[Math.min(pool.length - 1, Math.floor(((u - 0.4) / 0.6) * pool.length))];
     if (v === EMPTY_LIST) v = [];
+    // (design/drive-draws-answered.md) a member read through a drive's argument (`drive#k[.callj].argi.<member>...`) is an
+    // answer of the world like any other: listed as answered and untyped (no type reached it), and the recipe's change
+    // at its path applies (a kind, as answer() applies it; an edit, as every answer takes it), so the moves the search
+    // has for a world answer (unblock after a throw, the truth changes, a compare's meet) reach it. What is drawn is
+    // unchanged. LEAN_BREAK=drive-draws-answered: none of it, as before
+    if (here && !this.loading && !broken('drive-draws-answered') && DRIVE_MEMBER.test(path)) {
+      const set = this.worldSet?.get(path);
+      if (set === 'fake') v = this.fake(path); else if (set !== undefined && KIND_SET_VALUES.has(set)) v = this.kindSet(path, set);
+      v = this.edited(path, v);
+      if (!isReading()) this.answered.push({ path, kind: worldKind(v) });
+      (this.untyped ??= new Set()).add(path);
+    }
     this.cache.set(path, v);
     return v;
   }
