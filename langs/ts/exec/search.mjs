@@ -2651,6 +2651,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     }
     const leaves = [...new Set(all.map((c) => JSON.stringify(c.at)))];
     const turn = leaves.length ? Math.floor(rng() * leaves.length) : 0;
+    const callHit = !broken('call-past') && [...(goals ?? T)].some((t) => reached.has(t) && GUARD_CHAINS.has(`${t}!`)); // (design/answer-echo.md) a reached call statement of a hunk with no witness
     const rank = new Map(leaves.map((l, i) => [l, (i - turn + leaves.length) % leaves.length]));
     const nth = new Map(); // a change's place among its leaf's changes of the same tier
     const kindOf = (c) => (c.meet ? (c.once ? 'kind' : `meet:${c.op}`) : 'value'), kn = new Map(); // (m-hard-ask, idle-moves) a change's place among the changes of its kind in its tier
@@ -2658,7 +2659,7 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     if (!broken('read-chain-order') && GUARD_CHAINS.size) { // (lane m-hard-survivors, design/read-chain-order.md) the guards at the entry's frontier: a target not reached whose other outcome the entry's run took
       const front = [...T].filter((t) => !reached.has(t) && GUARD_CHAINS.has(t) && (other(t) ? e.hits?.has?.(other(t)) : /:s\d+$/.test(t) && !broken('statement-chains'))), chains = front.flatMap((t) => GUARD_CHAINS.get(t)); // ("A statement's containers") an unreached statement target that has chains is at every entry's frontier
       const used = past ? [...(goals ?? T)].filter((t) => reached.has(t) && GUARD_CHAINS.has(`${t}>`)).flatMap((t) => GUARD_CHAINS.get(`${t}>`)) : []; // (design/past-reach.md) past reach: what reads what the reached statement wrote
-      for (const x of placed) { const r = chains.length ? chainMatch(placeSteps(x.c.at), chains) : { m: 0, whole: false }; x.whole = r.whole && r.m > 0 ? 0 : 1; x.cm = r.m; x.front = x.whole === 0; if (used.length) { const u = chainMatch(placeSteps(x.c.at), used); if (u.whole && u.m > 0) { x.whole = -1; x.cm = Math.max(x.cm, u.m); x.use = true; } } if (past && (x.c.join || (x.c.empties && x.use))) x.whole = -2; if (past && x.c.echo) x.whole = -2; } // past reach the meets of the entry's own run go first: they are made for the gates that run met, a later lookup's join among them
+      for (const x of placed) { const r = chains.length ? chainMatch(placeSteps(x.c.at), chains) : { m: 0, whole: false }; x.whole = r.whole && r.m > 0 ? 0 : 1; x.cm = r.m; x.front = x.whole === 0; if (used.length) { const u = chainMatch(placeSteps(x.c.at), used); if (u.whole && u.m > 0) { x.whole = -1; x.cm = Math.max(x.cm, u.m); x.use = true; } } if (past && (x.c.join || (x.c.empties && x.use))) x.whole = -2; if (x.c.echo && (past || callHit)) x.whole = -2; } // past reach the meets of the entry's own run go first: they are made for the gates that run met, a later lookup's join among them
     }
     // (m-hard-ask, design/idle-moves.md "the order within a kind") a change's turn among its kind's changes is its place in
     // the order the search takes without the turns (frontier chain, tier, the leaf's own n-th change, the leaves' rotation):
@@ -2668,9 +2669,10 @@ export async function searchInputs({ seed = 1, targets, start, run, changes, max
     // LEAN_BREAK=kind-turns-in-order: the turns counted in the given order, as idle-moves first made them
     const before = (a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i;
     if (idlePart('kinds') && !broken('kind-turns-in-order')) { const turns = new Map(); for (const x of [...placed].sort(before)) { if (x.c.op === 'only') continue; const kk = `${x.c.tier}|${kindOf(x.c)}`, t = turns.get(kk) ?? 0; turns.set(kk, t + 1); x.km = t; } }
-    // (design/answer-echo.md) an echo (run.mjs answerEchoes) is a move past reach alone: it is made for a reached
-    // statement whose run showed no difference, and goes first there; before reach it is no change of the entry
-    return placed.filter((x) => ((!x.c.empties && !x.c.pastList) || !!x.use) && (!x.c.echo || !!past)).sort((a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || (idlePart('kinds') ? a.km - b.km : 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i).map((x) => ({ c: x.c, leaf: x.leaf, done: false, ...(x.use ? { use: true } : {}), ...(x.front ? { front: true } : {}) })); // use (design/past-reach.md): a change at a chain read past reach; front (design/read-chain-order.md "A kept try at a frontier chain")
+    // (design/answer-echo.md) an echo (run.mjs answerEchoes) is made for a reached call statement whose run showed no
+    // difference: it is offered, and first, past reach or once such a statement (a target of a hunk with no witness, `<tag>!`)
+    // is reached; before that it is no change of the entry
+    return placed.filter((x) => ((!x.c.empties && !x.c.pastList) || !!x.use) && (!x.c.echo || !!past || callHit)).sort((a, b) => (a.whole ?? 1) - (b.whole ?? 1) || a.c.tier - b.c.tier || (b.cm ?? 0) - (a.cm ?? 0) || (idlePart('kinds') ? a.km - b.km : 0) || a.m - b.m || rank.get(a.leaf) - rank.get(b.leaf) || a.i - b.i).map((x) => ({ c: x.c, leaf: x.leaf, done: false, ...(x.use ? { use: true } : {}), ...(x.front ? { front: true } : {}) })); // use (design/past-reach.md): a change at a chain read past reach; front (design/read-chain-order.md "A kept try at a frontier chain")
   };
   // a leaf whose changes moved no branch outcome of the entry (every probe, either side) twice is inert: its other changes
   // wait until every live leaf's are tried

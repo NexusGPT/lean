@@ -23,15 +23,18 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const dir = path.join(here, 'fixtures', 'reached-call', 'dispatch');
 let checks = 0; const failed = [];
 const ok = (c, m) => { checks++; if (!c) failed.push(m); };
-// part 1: the pair, lane B with its search
-const r = spawnSync(process.execPath, [path.join(here, '..', 'check.mjs'), '--candidate', path.join(dir, 'candidate.ts'), '--parent', path.join(dir, 'parent.ts'), '--unit', 'route', '--n', '30', '--seed', '1', '--no-project', '--json'], {encoding: 'utf8', env, maxBuffer: 1 << 27});
-let f = null; try { f = JSON.parse(r.stdout); } catch { f = {verdict: `unparsed (exit ${r.status}): ${String(r.stderr).slice(-200)}`}; }
-const b = f.certificate?.lanes?.B?.bound ?? {}, where = f.witness?.where ?? null, st = b.search?.statements ?? {};
-const said = JSON.stringify({verdict: f.verdict, field: where?.field ?? null, hunk: b.hunks?.[0]?.verdict ?? null, stop: b.search?.stop ?? null, tried: b.search?.tried ?? null, completed: st.completed ?? null}).slice(0, 600);
-ok(f.verdict === 'WITNESS', `the pair is a WITNESS (${said})`);
-ok(b.hunks?.[0]?.verdict === 'witness', `the dropped call's hunk holds the witness (${said})`);
-ok((st.completed ?? []).some((x) => x.side === 'parent' && x.line === 109), `the search completes the dropped call, parent line 109 (${said})`);
-ok(where?.field === 'heap', `the two sides differ in what the cleanup removes (the holder's slots) (${said})`);
+// part 1: the pair, lane B with its search, on seed 1 (the statement reached last: past reach) and seed 2 (two other
+// targets of the hunk stay unreached: the echo comes from the reached call statement, past reach never opens)
+for (const seed of ['1', '2']) {
+  const r = spawnSync(process.execPath, [path.join(here, '..', 'check.mjs'), '--candidate', path.join(dir, 'candidate.ts'), '--parent', path.join(dir, 'parent.ts'), '--unit', 'route', '--n', '30', '--seed', seed, '--no-project', '--json'], {encoding: 'utf8', env, maxBuffer: 1 << 27});
+  let f = null; try { f = JSON.parse(r.stdout); } catch { f = {verdict: `unparsed (exit ${r.status}): ${String(r.stderr).slice(-200)}`}; }
+  const b = f.certificate?.lanes?.B?.bound ?? {}, where = f.witness?.where ?? null, st = b.search?.statements ?? {};
+  const said = JSON.stringify({seed, verdict: f.verdict, field: where?.field ?? null, hunk: b.hunks?.[0]?.verdict ?? null, stop: b.search?.stop ?? null, tried: b.search?.tried ?? null, completed: st.completed ?? null}).slice(0, 600);
+  ok(f.verdict === 'WITNESS', `the pair is a WITNESS (${said})`);
+  ok(b.hunks?.[0]?.verdict === 'witness', `the dropped call's hunk holds the witness (${said})`);
+  ok((st.completed ?? []).some((x) => x.side === 'parent' && x.line === 109), `the search completes the dropped call, parent line 109 (${said})`);
+  ok(where?.field === 'heap', `the two sides differ in what the cleanup removes (the holder's slots) (${said})`);
+}
 // part 2: the echo on a hand-made world (a typed answer's text member, an untyped member answered undefined)
 {
   const prior = process.env.LEAN_BREAK; if (BREAK) process.env.LEAN_BREAK = [prior, ...NAMES].filter(Boolean).join(',');
