@@ -42,6 +42,8 @@
   "runtime/omitted-defaults": 2,
   "runtime/quiet-pending": 2,
   "runtime/member-holds-stated": 2,
+  "runtime/drive-draws-answered": 2,
+  "runtime/drive-throw-unblock": 2,
   "runtime/held-refs": 2,
   "runtime/answer-holds": 2,
   "runtime/bound-numbers": 2,

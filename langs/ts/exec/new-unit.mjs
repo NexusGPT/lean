@@ -2364,6 +2364,11 @@ const VARIED_SEEDS = [1000003, 2000006]; // (design/observed-members.md) the sec
 const listedPaths = (answers) => { if (broken('hs-newcode-tests-empty-list')) return []; const out = []; for (const a of answers ?? []) if (a.op === 'list' && a.size > 0 && !a.drive && typeof a.path === 'string' && !a.path.startsWith('drive#') && /[.[]/.test(a.path) && !out.includes(a.path) && out.length < EMPTY_LISTS_PER_RUN) out.push(a.path); return out; };
 const emptyListChanges = (paths) => paths.map((p) => ({ at: ['world', p], op: 'world-kind', value: 'list', tier: MEET_TIER, emptyList: true }));
 const ownFieldsOf = (picked) => { try { const r = picked?.receiver; return typeof r?.__own === 'function' ? r.__own() : null; } catch { return null; } }; // (the lead, design/collection-holds.md)
+// (design/drive-throw-unblock.md) a run whose unit returned but whose drive threw (a function the unit handed out, driven
+// by lean's observer, threw on an answer of the world) stopped there as a thrown call stops: its last answers are the
+// search's unblock moves (search.mjs unblockChanges) and its climb (`further`) reads the stop. Before, only the
+// outcome's throw counted. LEAN_BREAK=drive-throw-unblock: the outcome's throw alone
+const driveThrew = (o) => !broken('drive-throw-unblock') && (o?.drives ?? []).some((d) => d && typeof d === 'object' && Object.hasOwn(d, 'threw'));
 const searchMeets = () => {
   const by = new Map(), blocks = new Map(), lists = new Map(), sites = new Map(), key = (recipe) => JSON.stringify(recipeText(recipe)); // sites (design/new-unit-read-steps.md): the compared sites each recipe's run read
   return {
@@ -2447,7 +2452,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       meets.arm(env); applyWorldEdits(env, recipe); // (lane hs-member-search) the run's meet pairs recorded, the recipe's world changes applied
       const observation = await observe({ env, unit: picked }, spec, inputs, ms);
       const answers = env.answers ?? []; env.answers = null;
-      meets.keep(recipe, env, !!observation.outcome && Object.hasOwn(observation.outcome, 'threw'), answers, ownFieldsOf(picked0)); /* (the lead, 29 Nov) a stopped observation holds no outcome: the next line turns it away, this read must not throw first (the draw loop's twin guards it the same way) */
+      meets.keep(recipe, env, (!!observation.outcome && Object.hasOwn(observation.outcome, 'threw')) || driveThrew(observation), answers, ownFieldsOf(picked0)); /* (the lead, 29 Nov) a stopped observation holds no outcome: the next line turns it away, this read must not throw first (the draw loop's twin guards it the same way) */
       if (observation.harness) { rejected?.('observation-stopped'); return null; }
       // (lane hs-writer-reach) an input admitted only through a stand-in (lean's handle for a type it cannot read) is a
       // case of the test alone, as runNew's draw of it is (lane w9av): marked so, never a fact
@@ -2963,7 +2968,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const methods = kind === 'static' || making ? null : ownCalls(env, Cls, base ?? self, name);
   let observation; try { observation = await observe({ env, unit: call }, spec, inputs, ms); } finally { methods?.done(); }
   const answers = env.answers ?? []; env.answers = null;
-  if (meets && keepAs) meets.keep(keepAs, env, Object.hasOwn(observation.outcome ?? {}, 'threw'), answers, ownFieldsOf(picked) ?? ownValues()); // (design/member-holds.md) the receiver's own fields; (lane hs-member-search) what the call compared and did not meet, and the world changes that meet it
+  if (meets && keepAs) meets.keep(keepAs, env, Object.hasOwn(observation.outcome ?? {}, 'threw') || driveThrew(observation), answers, ownFieldsOf(picked) ?? ownValues()); // (design/member-holds.md) the receiver's own fields; (lane hs-member-search) what the call compared and did not meet, and the world changes that meet it
   // the receiver's own fields after the call (`left`), and whether the call changed any of them
   const after = own(), left = {};
   for (const [k, v] of Object.entries(after)) { try { left[k] = !broken('value-kind-form') && ownRendered.has(k) ? ownRendered.get(k) : JSON.parse(v); } catch { left[k] = { $deep: true }; } } // the rendered field itself (the same JSON), its kind kept

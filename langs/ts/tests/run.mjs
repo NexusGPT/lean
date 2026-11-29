@@ -1078,6 +1078,8 @@ async function adviceLabels(add) {
     ['ctor-moves', scriptRow('runtime', 'ctor-moves', 'the constructor arguments of a constructed receiver are places of the search of its member', [path.join(here, 'ctor-moves.mjs')], lastLine)],
     ['omitted-defaults', scriptRow('runtime', 'omitted-defaults', 'a changed default is searched with its argument left out', [path.join(here, 'omitted-defaults.mjs')], lastLine)],
     ['quiet-pending', scriptRow('runtime', 'quiet-pending', 'a promise nothing settles is an outcome on the pair path', [path.join(here, 'quiet-pending.mjs')], lastLine)],
+    ['drive-draws-answered', scriptRow('runtime', 'drive-draws-answered', 'a member drawn through a drive\'s argument is an answer the search changes', [path.join(here, 'drive-draws-answered.mjs')], lastLine)],
+    ['drive-throw-unblock', scriptRow('runtime', 'drive-throw-unblock', 'a drive\'s throw gives the search its unblock moves', [path.join(here, 'drive-throw-unblock.mjs')], lastLine)],
     ['member-holds-stated', scriptRow('runtime', 'member-holds-stated', 'the written test states what the collection of the receiver was made to hold', [path.join(here, 'member-holds-stated.mjs')], lastLine)],
     ['held-refs', scriptRow('runtime', 'held-refs', 'two places the search made one object are one object in the written test', [path.join(here, 'held-refs.mjs')], lastLine)],
     ['answer-holds', scriptRow('runtime', 'answer-holds', 'a looked-up plain object the world answered is named by its place', [path.join(here, 'answer-holds.mjs')], lastLine)],
