@@ -3492,7 +3492,7 @@ async function survivorSearch({ audit, kills, usable, rerun, admit, prepare, sam
   const alive = (kills?.planted ?? []).filter((m) => m.killer === null && !m.load && m.virtual);
   if (!alive.length || broken('hs-survivor-search')) return null;
   const clock = kills.clock, found = []; let tried = 0, refused = 0, unsettled = 0, stop = null;
-  const bySource = { own: 0, omitted: 0 }; // (m-hard-ask, design/survivor-moves.md) the runs each added kind of move made
+  const bySource = { own: 0, omitted: 0, ctor: 0 }; // (m-hard-ask, design/survivor-moves.md) the runs each added kind of move made; ctor (design/ctor-moves.md): a constructor-place move
   // (m-hard-ask, design/member-survivor-search.md) a member's survivors are searched through the member search (searchOwn
   // with `member`): its starts are the receiver cases, a run is memberSearch.run on the case's own draw (its kind and draw
   // by `from`, the case's index), and a constructed receiver's moves are its method's arguments alone: the receiver is
@@ -3562,7 +3562,7 @@ async function survivorSearch({ audit, kills, usable, rerun, admit, prepare, sam
   }
   if (stop) audit?.stop('budget');
   if (stop && kills.shareMs) stop = `the unit's share of ${Math.round(kills.shareMs / 1000)} s CPU: mutants not scored: budget`; // (lane m-speed, design/verdict-first.md)
-  return { cases: found, summary: { survivors: alive.length, told: told.length, tried, kept: found.length, refused, unsettled, ...(stop ? { stop } : {}), ...(bySource.own ? { bySource } : {}), ...(memberMoves.args || memberMoves.fields || memberMoves.other ? { memberMoves } : {}), sites: told } };
+  return { cases: found, summary: { survivors: alive.length, told: told.length, tried, kept: found.length, refused, unsettled, ...(stop ? { stop } : {}), ...(bySource.own || bySource.omitted || bySource.ctor ? { bySource } : {}), ...(memberMoves.args || memberMoves.fields || memberMoves.other ? { memberMoves } : {}), sites: told } };
 }
 
 // (lane w9bj) what each receiver kind of a member drew, as a reason reads it: a kind refused names why, a drawn one its
