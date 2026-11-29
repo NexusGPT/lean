@@ -84,10 +84,13 @@ place must be in `env.untyped`).
   `metSites`, the read steps of `newRead` (design/new-unit-read-steps.md).
 - Rule: hook `mu` enters `<file>:truth:<site>` in `metSites` whenever it runs while meets are recorded, on both paths.
   A change after which the run reads a truth test its entry never read is a read step.
-- Stand-in tests/fixtures/truth-receivers/writer_flags (`Desk.guard`, six negated members of a typed settings field):
-  on, the try `arg1 set true` that returns is marked a read step (`r`); off, it is not. The statement stays unreached
-  with this rule alone (284 tries either way): the step is there, the change the next try needs is rules 2 and 3.
-- Test tests/truth-read-steps.mjs.
+- Stand-in tests/fixtures/truth-receivers/writer_flags (`Desk.guard`, six negated members of a typed settings field),
+  measured at the rule's commit: on, the try `arg1 set true` that returns is marked a read step (`r`); off, it is not;
+  the statement stays unreached with this rule alone (284 tries either way).
+- Stand-in tests/fixtures/truth-receivers/writer_steps (eight `if (!state.<m>) return` guards in a row), all truth
+  rules on: on, 18 of 18 statements, 17 tries; LEAN_BREAK=truth-read-steps, 17 of 18, 272 tries (/root/fast/h2t-steps-*.json).
+- Test tests/truth-read-steps.mjs (writer_steps: its first form read the `r` mark on writer_flags, where truth-falsy now
+  completes the statement without turning the flag in the search).
 
 ## The writer uses the truth changes (switch LEAN_BREAK=truth-writer-changes; helper h32-truth, 29 Nov)
 
