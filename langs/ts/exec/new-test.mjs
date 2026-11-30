@@ -3095,10 +3095,15 @@ export function literalPlaceRefused(c, declared, imports = null) {
   for (const [p, shape] of c.restatedObjects ?? []) {
     if (shape === 'primitive') continue; // lean's own answer to its coercion
     if (p === 'this' || p.startsWith('this.')) continue; // the receiver the test builds: an object of its fields
-    const replies = !broken('reply-places'), m = (replies ? REPLY_PLACE : PLACE).exec(p), dm = m ? null : (replies ? REPLY_DRIVE_PLACE : DRIVE_PLACE).exec(p);
-    const im = !m && !dm && mods ? importedPlace(p, mods) : null;
-    if (!m && !dm && !im) return `${p}: a handle whose place's type the writer has not read`;
-    if (im) { const w = placeSpec(im.spec, im.segs, decl?.defs); if (w.no) return `${p}: a handle whose place's type the writer has not read (${w.no})`; if (!admitsLiteral(w.sp, shape, decl?.defs)) return `${p}: restated as ${shape === 'list' ? 'a list' : 'an object'} where its declared type (${w.sp.kind}) admits none`; continue; }
+    // (design/redraw-open-places.md) the answer of a spied callback (`<callback>#fn()#k`) is read as the call it is
+    // (`<callback>()#k`): a declared return type is checked as today; where nothing readable constrains the place (no
+    // declaration reached it, or a drive that declares no parameters) it admits the literal as an untyped place does,
+    // and the re-drawn case is still judged by its literal run. LEAN_BREAK=redraw-open-places: refused, as before
+    const open = !broken('redraw-open-places'), spiedAt = open && /#fn\(\)#\d+/.test(p), q = spiedAt ? p.replace(/#fn\(\)#/g, '()#') : p;
+    const replies = !broken('reply-places'), m = (replies ? REPLY_PLACE : PLACE).exec(q), dm = m ? null : (replies ? REPLY_DRIVE_PLACE : DRIVE_PLACE).exec(q);
+    const im = !m && !dm && mods ? importedPlace(q, mods) : null;
+    if (!m && !dm && !im) { if (spiedAt) continue; return `${p}: a handle whose place's type the writer has not read`; }
+    if (im) { const w = placeSpec(im.spec, im.segs, decl?.defs); if (w.no) { if (spiedAt) continue; return `${p}: a handle whose place's type the writer has not read (${w.no})`; } if (!admitsLiteral(w.sp, shape, decl?.defs)) return `${p}: restated as ${shape === 'list' ? 'a list' : 'an object'} where its declared type (${w.sp.kind}) admits none`; continue; }
     // a drive's argument: the handed-out function's declared parameter (handedBody, as driveAdmitted judged it)
     const dp = dm ? c.drivePlaces?.get(dm[1]) : null, k = Number((m ?? dm)[2]);
     const d = dm ? (dp ? { params: dp.params, defs: dp.defs } : null) : m[1] === 'arg' ? decl : c.receiver?.declared;
@@ -3107,9 +3112,9 @@ export function literalPlaceRefused(c, declared, imports = null) {
     if (sp && at.rest) sp = sp.kind === 'array' ? sp.of : sp.kind === 'tuple' ? sp.items[k - d.params.indexOf(at)] ?? null : sp.all || sp.kind === 'opaque' ? ANY : null;
     if (!sp && dm && d?.params?.open && k >= d.params.length) sp = ANY; // (lane hs-fn-drive) past the declaration of a value typed Function or any
     const m3 = (m ?? dm)[3];
-    if (!sp) return `${p}: a handle whose place's type the writer has not read (${dm && !dp ? 'no declared parameters of the drive' : `parameter ${k} undeclared`})`;
+    if (!sp) { if (open && (spiedAt || (dm && !dp))) continue; return `${p}: a handle whose place's type the writer has not read (${dm && !dp ? 'no declared parameters of the drive' : `parameter ${k} undeclared`})`; }
     const segs = m3 ? (replies ? placeSegments(m3) : segmentsOf(m3)) ?? [] : [];
-    { const w = placeSpec(sp, segs, d?.defs); if (w.no) return `${p}: a handle whose place's type the writer has not read (${w.no})`; sp = w.sp; } // (design/reply-places.md)
+    { const w = placeSpec(sp, segs, d?.defs); if (w.no) { if (spiedAt) continue; return `${p}: a handle whose place's type the writer has not read (${w.no})`; } sp = w.sp; } // (design/reply-places.md)
     if (!admitsLiteral(sp, shape, d?.defs)) return `${p}: restated as ${shape === 'list' ? 'a list' : 'an object'} where its declared type (${sp.kind}) admits none`;
   }
   return null;

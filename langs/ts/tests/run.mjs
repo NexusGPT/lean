@@ -1083,6 +1083,7 @@ async function adviceLabels(add) {
     ['held-values', scriptRow('runtime', 'held-values', 'the value the receiver\'s collection was made to hold is restated, and the test holds the one object in both places', [path.join(here, 'held-values.mjs')], lastLine)],
     ['spied-answers', scriptRow('runtime', 'spied-answers', 'a spied callback\'s handle answer is restated as a literal the spy returns', [path.join(here, 'spied-answers.mjs')], lastLine)],
     ['bound-receivers', scriptRow('runtime', 'bound-receivers', 'a lookup bound to a name a method is called on answers an object', [path.join(here, 'bound-receivers.mjs')], lastLine)],
+    ['redraw-open-places', scriptRow('runtime', 'redraw-open-places', 'the re-draw admits a literal where no declaration constrains its place', [path.join(here, 'redraw-open-places.mjs')], lastLine)],
     ['member-holds-stated', scriptRow('runtime', 'member-holds-stated', 'the written test states what the collection of the receiver was made to hold', [path.join(here, 'member-holds-stated.mjs')], lastLine)],
     ['held-refs', scriptRow('runtime', 'held-refs', 'two places the search made one object are one object in the written test', [path.join(here, 'held-refs.mjs')], lastLine)],
     ['answer-holds', scriptRow('runtime', 'answer-holds', 'a looked-up plain object the world answered is named by its place', [path.join(here, 'answer-holds.mjs')], lastLine)],
