@@ -1673,6 +1673,29 @@ export function sandbox(env, root) {
   const quietMeets = () => !!env.siteState.meetOnly && siteBound;
   env.siteState.mi = (file, k, v, C) => { const ms = env.siteState.meets; if (ms && ms.length < 64 && !quietMeets()) { const pair = ctorPairOf(v, C); if (pair && !ms.some((x) => x.cls === pair.cls && x.at === pair.at)) ms.push(pair); } return v; }; // (lane m-hard-ask-shape-gaps) a constructor identity's receiver, back unchanged
   env.siteState.mr = (file, k, v, C) => { const ms = env.siteState.meets; if (ms && ms.length < 64 && !quietMeets()) { const pair = classPairOf(v, C); if (pair && !ms.some((x) => x.cls === pair.cls && x.at === pair.at)) ms.push(pair); } }; // (lane m-reach, design/m-reach-class-meets.md) a class test's two sides
+  // (design/survivor-clock-meets.md) a difference whose one operand is a clock reading of the writer's run and whose other
+  // is a number the world answered (found by identity among the run's last answers): a meet that gives that answer the
+  // reading at offsets the run read: one below and one above it, and, for each number the difference meets next in its
+  // statement (`state.mk`: a divisor, a comparand), half and one and a half of that number past it. The writer's path
+  // only (siteState.writerTruth). LEAN_BREAK=survivor-clock-meets: none
+  const clockOffsets = (S, key, y) => { const out = [y - 1, y + 1]; for (const K of S.clockNext?.get(key) ?? []) out.push(y + Math.round(K / 2), y + Math.round(1.5 * K)); return out; };
+  env.siteState.ma = (file, k, v) => { const S = env.siteState; if (S.writerTruth && S.meets && !broken('survivor-clock-meets')) (S.clockLeft ??= new Map()).set(`${file}:${k}`, v); return v; };
+  env.siteState.mb = (file, k, v) => {
+    const S = env.siteState; if (!S.writerTruth || !S.meets || S.meets.length >= 64 || broken('survivor-clock-meets') || !S.clockReads?.size) return v;
+    const key = `${file}:${k}`, l = S.clockLeft?.get(key);
+    // the world's operand: a number it answered, or a handle of its the difference coerces (its number is the coercion's)
+    for (const [x, y] of [[l, v], [v, l]]) if ((typeof x === 'number' || ((typeof x === 'object' || typeof x === 'function') && x !== null && x.__isFake)) && typeof y === 'number' && S.clockReads.has(y) && !S.clockReads.has(x)) {
+      let at = null, seen = 0; for (const [p, w] of env.cache) { if (++seen > 4096) break; if (typeof p === 'string' && Object.is(w, x)) at = p; } if (env.callAnswers) for (const [p, w] of env.callAnswers) if (typeof p === 'string' && Object.is(w?.value, x)) at = p; // the last answer that is this value
+      if (at && !S.meets.some((m) => m.clock && m.at === at)) S.meets.push({ at, a: x, bs: clockOffsets(S, key, y), clock: key, y });
+    }
+    return v;
+  };
+  env.siteState.mk = (file, k, v) => {
+    const S = env.siteState; if (!S.writerTruth || !S.meets || broken('survivor-clock-meets') || typeof v !== 'number' || !Number.isFinite(v) || v === 0) return v;
+    const key = `${file}:${k}`, ks = (S.clockNext ??= new Map()).get(key) ?? []; if (ks.includes(v) || ks.length >= 4) return v; ks.push(v); S.clockNext.set(key, ks);
+    for (const m of S.meets) if (m.clock === key) for (const b of [m.y + Math.round(v / 2), m.y + Math.round(1.5 * v)]) if (!m.bs.includes(b)) m.bs.push(b);
+    return v;
+  };
   env.siteState.mz = (file, k, v) => { const ms = env.siteState.meets; if (ms && ms.length < 64 && !quietMeets()) { const pair = absorbPairOf(v); if (pair && !ms.some((x) => Object.is(x.a, pair.a) && x.at === pair.at && x.bs.length === 1 && x.bs[0] === 0)) ms.push(pair); } return v; }; // an operand of a flag or product compared with 0 (search.mjs meetTable 'absorb')
   // (p-reach-guards, design/flag-meets.md) a flag test (search.mjs meetTable 'flag'): its left held (`fl`), its right
   // with it (`fr`), its result recorded against both (`fe`, flagPairsOf); every value back unchanged, nothing coerced here
@@ -1717,7 +1740,7 @@ export function sandbox(env, root) {
   env.siteState.v = (file, k, v) => { if (env.siteState.values && probes?.has(file)) { const p = probes.get(file); env.siteState.values.push(seenValue(v)); env.siteState.valueAt.push(env.answered.length); env.siteState.valueKeys?.push(k); if (p.values?.[k]?.own !== false) { env.siteState.ranOwn = true; noteHunks(env, p.valueHunks?.[k], 'value'); } } return v; }; // a value probe of a changed line (search.mjs valueMarks): its value, by a reading that runs no code of the program, the value goes back unchanged; valueKeys: which site each value is (the hunks' reading, design/w9cw-hunk-witnesses.md)
   const react = reactRuntime(env);
   const epoch = CLOCK_EPOCH;
-  const dateNow = (...args) => epoch + env.clock('Date.now', args);
+  const dateNow = (...args) => { const v = epoch + env.clock('Date.now', args); const S = env.siteState; if (S?.writerTruth && S.meets && !broken('survivor-clock-meets') && (S.clockReads ??= new Set()).size < 64) S.clockReads.add(v); return v; }; // (design/survivor-clock-meets.md) the writer's run keeps its clock readings
   const own = new Map(); // a member the unit's code (a test's stub) sets on Date: kept on this side, never written through to the host's Date (lane w9al)
   // (lane m-hard-ask-next-gates) a date text handed to the Date constructor or Date.parse is a parser's argument (parserGlobals below)
   const parseSeenDate = (v) => { const S = env.siteState; if (broken('parser-texts') || !S?.meets || S.meetOnly || S.meets.length >= 64) return; const p = parseMeetOf(v, 'date', null); if (p && !S.meets.some((x) => x.parse === p.parse && x.at === p.at)) S.meets.push(p); };

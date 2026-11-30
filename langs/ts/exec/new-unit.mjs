@@ -2462,7 +2462,10 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
     further: (recipe) => meets.further(recipe),
     newRead: (recipe) => meets.newRead(recipe), // (design/new-unit-read-steps.md)
     startMeets: (from, mt) => meets.start(from, mt), // (m-hard-ask, design/new-unit-starts.md) a drawn case's own meets, its search's first changes
-    async changes(recipe, literals, { blocks = false } = {}) {
+    async changes(recipe, literals, { blocks = false, own = false } = {}) {
+      // (design/survivor-clock-meets.md) a survivor's start (own): its own run once, its meets kept (the clock's among
+      // them); a draw's meets alone hold no clock meet. LEAN_BREAK=survivor-clock-meets: the draw's, as before
+      if (own && !recipe.changes.length && !broken('survivor-clock-meets')) { const ok = JSON.stringify(recipeText(recipe)); if (!(meets.ownRan ??= new Set()).has(ok)) { meets.ownRan.add(ok); try { await this.run(recipe); } catch { /* the start's run: its moves stay the draw's */ } } }
       if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) { meets.blockOnly = true; try { await this.run(recipe); } finally { meets.blockOnly = false; } } // (lane hs-writer-reach) a start's own run: what it consumed of the world and whether it threw (its unblock moves), no meets
       const env = Environment.writer(seed, recipe.from); env.shapes = spec;
       const { inputs } = inputsOf(recipe.from, env);
@@ -2529,7 +2532,10 @@ function memberSearch({ candidate, spec, decl, declared, reading, project, optio
     },
     further: (recipe) => meets.further(recipe),
     newRead: (recipe) => meets.newRead(recipe), // (design/new-unit-read-steps.md)
-    async changes(recipe, literals, { blocks = false } = {}) {
+    async changes(recipe, literals, { blocks = false, own = false } = {}) {
+      // (design/survivor-clock-meets.md) a survivor's start (own): its own run once, its meets kept (the clock's among
+      // them); a draw's meets alone hold no clock meet. LEAN_BREAK=survivor-clock-meets: the draw's, as before
+      if (own && !recipe.changes.length && !broken('survivor-clock-meets')) { const ok = JSON.stringify(recipeText(recipe)); if (!(meets.ownRan ??= new Set()).has(ok)) { meets.ownRan.add(ok); try { await this.run(recipe); } catch { /* the start's run: its moves stay the draw's */ } } }
       if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) { meets.blockOnly = true; try { await this.run(recipe); } finally { meets.blockOnly = false; } } // (lane hs-writer-reach) a start's own run (its unblock moves), no meets
       const i = drawOf(recipe.from), env = Environment.writer(seed, i); env.shapes = spec;
       const drawn = inputsFor(spec, seed, i, env), inputs = freshInput(i < edges ? edgeInput(drawn, plan[i]) : drawn);
