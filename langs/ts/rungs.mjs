@@ -904,6 +904,7 @@ function endIteration(P, C, p, c) {
   const fresh = a.fresh || b.fresh, stable = !!(a.fresh?.stable || b.fresh?.stable);
   return { rule: 'end-iteration', line: lineOf(C, c), parent: p.getText(), candidate: c.getText(),
     ...(fresh ? { assumptions: [TYPED_FRESH, ...(stable ? [STABLE_READS] : [])] } : {}),
+    ...(stable ? { inputAssumptions: [STABLE_READS] } : {}), // (the lead, 30 Nov) an assumption about inputs, marked as one
     words: fresh ? `the extra iteration at \`${a.i} === ${a.X}.length\` reads \`${a.X}[${a.i}]\` past the end of the typed array the unit built (undefined) and its body does nothing with it${stable ? ' (each path to the loop builds it: two reads of one member with no write between give one value)' : ''}`
       : `the extra iteration at \`${a.i} === ${a.X}.length\` reads \`${a.X}[${a.i}]\` past the end (undefined) and its body does nothing with it` };
 }
@@ -1118,6 +1119,10 @@ export function rewritten(P, C, env) {
   if (!sites.length) return no('no rewrite site');
   return yes('rewritten', { rewrites: sites, environment: env.evidence ?? 'caller-established identical environment',
     assumptions: ['values hold their declared types', ...(sites.some(s => s.rule === 'end-iteration' && !s.assumptions) ? ['an array\'s element past its length is undefined (no indexed property on Array.prototype or Object.prototype)'] : []), ...new Set(sites.flatMap(s => s.assumptions ?? [])), ...(sites.some(s => s.rule === 'null-body-status') ? ['a response whose status is 101, 103, 204, 205 or 304 has a null body (Fetch standard), so its json() rejects'] : []), ...commuteAssumptions(sites), ...notes],
+    // (the lead, 30 Nov) the assumptions about inputs the proof used, marked apart from the others (all stay in
+    // `assumptions`): present only when one was used, so a reader tells "equal on every input" from "equal under an
+    // input assumption" by this field, never by a sentence's words
+    ...(sites.some((s) => s.inputAssumptions?.length) ? { inputAssumptions: [...new Set(sites.flatMap((s) => s.inputAssumptions ?? []))] } : {}),
     contract: 'the module outside the unit corresponds; inside it the trees are equal but at the rewritten sites, each pair equal in every state' });
 }
 export function decideRungs(P,C,env) {

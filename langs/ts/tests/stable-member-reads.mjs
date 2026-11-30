@@ -41,10 +41,17 @@ const pair = (name, brk = []) => run(fixture(name), PAIRS[name], brk);
   ok(f.status === 'decided-equal' && f.rung === 'rewritten' && f.evidence.rewrites.length === 1 && f.evidence.rewrites[0].rule === 'end-iteration' && f.evidence.rewrites[0].line === 4, `fresh_typed decided by end-iteration at line 4 (${why(f)})`);
   ok(assumes(f, TYPED_FRESH) && !assumes(f, STABLE_READS), `fresh_typed names the typed array fact and not stable member reads (${why(f)})`);
   ok(!/past its length is undefined \(no indexed property on Array/.test(f.evidence.assumptions.join(' ')), 'fresh_typed does not name the plain array assumption');
+  ok(!('inputAssumptions' in f.evidence), 'fresh_typed marks no input assumption');
+  // the older proofs of the rung mark none either
+  for (const [name, unit] of [['dead_change_end_read', 'presentMask'], ['dead_change_nan_number', 'wrap'], ['commute_independent_writes', 'enter']]) {
+    const o = run(['parent.ts', 'candidate.ts'].map((x) => path.join(here, 'pairs', name, x)), unit);
+    ok(o.status === 'decided-equal' && !('inputAssumptions' in o.evidence), `${name} is decided and marks no input assumption (${why(o)})`);
+  }
   for (const name of ['checked_kind', 'form_kind', 'module_shape', 'counter_value']) {
     const r = pair(name);
     ok(r.status === 'decided-equal' && r.rung === 'rewritten' && r.evidence.rewrites.length === 1 && r.evidence.rewrites[0].rule === 'end-iteration', `${name} decided by end-iteration (${why(r)})`);
     ok(assumes(r, STABLE_READS) && assumes(r, TYPED_FRESH), `${name} names stable member reads and the typed array fact (${why(r)})`);
+    ok(JSON.stringify(r.evidence.inputAssumptions) === JSON.stringify([STABLE_READS]), `${name} marks stable member reads as its one input assumption (${JSON.stringify(r.evidence.inputAssumptions)})`);
   }
   ok(STABLE_READS.startsWith('stable member reads: '), 'the assumption is named in its own words');
   const back = run(fixture('checked_kind').reverse(), PAIRS.checked_kind);
