@@ -628,7 +628,9 @@ function explorePaths(S, X, loop, stable) {
     if (!sym) return false;
     if (stableMemo.has(sym)) return stableMemo.get(sym);
     const dd = sym.declarations?.length === 1 ? sym.declarations[0] : null;
-    let ok = !!dd && dd.getSourceFile() === S.sf && (ts.isParameter(dd) || ts.isVariableDeclaration(dd)) && ts.isIdentifier(dd.name);
+    // (review of c3a947d583) a let or a const only: a var is undefined until its declaration runs, maybe inside code the model
+    // does not run, and a parameter may be written through a mapped arguments object
+    let ok = !!dd && dd.getSourceFile() === S.sf && ts.isVariableDeclaration(dd) && ts.isVariableDeclarationList(dd.parent) && !!(dd.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) && ts.isIdentifier(dd.name);
     if (ok && !(ts.isVariableDeclaration(dd) && ts.isVariableDeclarationList(dd.parent) && (dd.parent.flags & ts.NodeFlags.Const))) walk(S.sf, (n) => { if (ok && ts.isIdentifier(n) && n !== dd.name && refOf(S, n) === sym && refWritten(n)) ok = false; });
     stableMemo.set(sym, ok);
     return ok;

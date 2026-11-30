@@ -97,6 +97,7 @@ const REVIEW = [
   ['shorthand_ctor', 'Store.pack', 'a `.constructor` const handed out through a shorthand property'],
   ['exported_map', 'Store.pack', 'a lookup map the module exports'],
   ['alias_sink', 'widenMarks', 'a fresh array aliased by a const and the alias handed out'],
+  ['var_pick', 'widenMarks', 'a var read before its declaration runs'],
 ];
 for (const [name, unit, what] of REVIEW) { const r = run(fixture(name), unit); ok(r.status === 'undecided', `${name}: ${what} is not decided (${why(r)})`); }
 
