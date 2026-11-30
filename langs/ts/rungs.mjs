@@ -669,7 +669,12 @@ function explorePaths(S, X, loop, stable) {
       if (ts.isIdentifier(e)) {
         if (typedCtor(S, e)) return { k: 'ctor', name: e.text };
         const s = symOf(S, e);
-        if (s === X) return atom();
+        if (s === X) { // (review of c3a947d583) a fresh X read as a value other than a truth test or a strict compare escapes
+          let t = e; while (ts.isParenthesizedExpression(t.parent)) t = t.parent;
+          const q = t.parent, test = (ts.isPrefixUnaryExpression(q) && q.operator === K.ExclamationToken) || (ts.isBinaryExpression(q) && (q.operatorToken.kind === K.EqualsEqualsEqualsToken || q.operatorToken.kind === K.ExclamationEqualsEqualsToken));
+          if (xs && xs.k === 'fresh' && !test) xs = { k: 'unknown' };
+          return atom();
+        }
         if (env.has(s)) return env.get(s);
         return stableBinding(s) ? keyed(`v${sid(s)}`) : atom();
       }
