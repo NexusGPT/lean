@@ -32,7 +32,7 @@ const inline = (parent, candidate, unit, brk = []) => {
 };
 const why = (r) => JSON.stringify({ status: r.status, rung: r.rung, why: r.why, rewrites: r.evidence?.rewrites, assumptions: r.evidence?.assumptions }).slice(0, 700);
 const assumes = (r, a) => (r.evidence?.assumptions ?? []).includes(a);
-const PAIRS = { fresh_typed: 'widenMarks', open_list: 'markSentinels', checked_kind: 'Widener.widen', loose_count: 'countGaps', form_kind: 'Packer.pack', write_between: 'Packer.pack', call_between: 'Packer.pack', module_shape: 'Store.widen' };
+const PAIRS = { counter_value: 'Store.widen', fresh_typed: 'widenMarks', open_list: 'markSentinels', checked_kind: 'Widener.widen', loose_count: 'countGaps', form_kind: 'Packer.pack', write_between: 'Packer.pack', call_between: 'Packer.pack', module_shape: 'Store.widen' };
 const pair = (name, brk = []) => run(fixture(name), PAIRS[name], brk);
 
 // 1. decides
@@ -41,7 +41,7 @@ const pair = (name, brk = []) => run(fixture(name), PAIRS[name], brk);
   ok(f.status === 'decided-equal' && f.rung === 'rewritten' && f.evidence.rewrites.length === 1 && f.evidence.rewrites[0].rule === 'end-iteration' && f.evidence.rewrites[0].line === 4, `fresh_typed decided by end-iteration at line 4 (${why(f)})`);
   ok(assumes(f, TYPED_FRESH) && !assumes(f, STABLE_READS), `fresh_typed names the typed array fact and not stable member reads (${why(f)})`);
   ok(!/past its length is undefined \(no indexed property on Array/.test(f.evidence.assumptions.join(' ')), 'fresh_typed does not name the plain array assumption');
-  for (const name of ['checked_kind', 'form_kind', 'module_shape']) {
+  for (const name of ['checked_kind', 'form_kind', 'module_shape', 'counter_value']) {
     const r = pair(name);
     ok(r.status === 'decided-equal' && r.rung === 'rewritten' && r.evidence.rewrites.length === 1 && r.evidence.rewrites[0].rule === 'end-iteration', `${name} decided by end-iteration (${why(r)})`);
     ok(assumes(r, STABLE_READS) && assumes(r, TYPED_FRESH), `${name} names stable member reads and the typed array fact (${why(r)})`);
@@ -102,6 +102,21 @@ const REVIEW = [
   ['class_text', 'Packer.pack', 'module code that reads the class text'],
 ];
 for (const [name, unit, what] of REVIEW) { const r = run(fixture(name), unit); ok(r.status === 'undecided', `${name}: ${what} is not decided (${why(r)})`); }
+
+// 2c. (the lead, 30 Nov: the real file's `shaderLocation: slot`) a counter in an object or array literal is written only
+// when the literal is an assignment target; in a literal used as a value it is read
+{
+  const keyed = (stmt, op) => `function keep(x) { return x; }\nexport function f(source, o, xs) {\n  const out = new Uint32Array(source);\n  let j = 0;\n${stmt}\n  const first = source[j];\n  keep(first);\n  for (let k = 0; k ${op} out.length; k++) {\n    if (out[k] === 7) out[k] = 9;\n  }\n  return out;\n}\n`;
+  const at = (stmt) => inline(keyed(stmt, '<'), keyed(stmt, '<='), 'f');
+  for (const stmt of ['  keep({ at: j });', '  keep([j]);', '  keep({ j });', '  const box = { at: j, list: [j] };\n  keep(box);', '  o.at = { at: j };']) {
+    const r = at(stmt);
+    ok(r.status === 'decided-equal', `a counter as a value in a literal is read: ${stmt.trim()} (${why(r)})`);
+  }
+  for (const stmt of ['  ({ j } = o);', '  [j] = xs;', '  ({ a: j } = o);', '  for (j of xs) keep(j);', '  ({ a: [j] } = o);', '  ({ j = 1 } = o);', '  ({ a: [j] = [] } = o);']) {
+    const r = at(stmt);
+    ok(r.status === 'undecided', `a counter in an assignment pattern is written: ${stmt.trim()} (${why(r)})`);
+  }
+}
 
 // 3. break rows
 ok(pair('checked_kind', ['stable-member-reads']).status === 'undecided', 'break stable-member-reads: checked_kind falls back (not decided)');

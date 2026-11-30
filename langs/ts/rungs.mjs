@@ -505,6 +505,20 @@ const refWritten = (id) => {
   if (ts.isVariableDeclaration(p) && p.initializer === x) return false;
   if (ts.isForStatement(p) && (p.condition === x || p.incrementor === x)) return false;
   if ((ts.isForOfStatement(p) || ts.isForInStatement(p)) && p.expression === x) return false;
+  // (the lead, 30 Nov) in an object or array literal (a property's value, a shorthand, an element, a spread) a reference
+  // is written only when the literal is an assignment target: the left of `=`, a for-in or for-of head, or nested in
+  // such a pattern (a default `= v` inside it included); in a literal used as a value it is read
+  if ((ts.isPropertyAssignment(p) && p.initializer === x) || (ts.isShorthandPropertyAssignment(p) && p.name === x) || ts.isArrayLiteralExpression(p) || ts.isSpreadElement(p) || ts.isSpreadAssignment(p)) {
+    const literal = (n) => ts.isObjectLiteralExpression(n) || ts.isArrayLiteralExpression(n);
+    let y = x;
+    for (;;) {
+      const q = y.parent;
+      if ((ts.isPropertyAssignment(q) && q.initializer === y) || ts.isShorthandPropertyAssignment(q) || ts.isSpreadElement(q) || ts.isSpreadAssignment(q) || literal(q) || ts.isParenthesizedExpression(q)) { y = q; continue; }
+      if (ts.isBinaryExpression(q) && q.operatorToken.kind === K.EqualsToken && q.left === y && literal(y)) return true;
+      if ((ts.isForOfStatement(q) || ts.isForInStatement(q)) && q.initializer === y) return true;
+      return !literal(y);
+    }
+  }
   return true;
 };
 // a number by construction: a numeric literal; a conditional of two; a let or const of this file whose initialiser is
