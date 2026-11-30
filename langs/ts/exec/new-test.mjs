@@ -43,11 +43,16 @@ export const CASES = 12; // the cases a proposed test holds at most (design/cons
 // time (a stage inside another is not counted twice); new-unit.mjs runNew prints one stderr line `lean new-unit-trace`
 // at the unit's end, never in a record (a CPU reading in a record breaks two runs' byte-equality)
 export const stageClock = (() => {
-  if (process.env.LEAN_UNIT_TRACE !== '1') return { on: false, enter() {}, leave() {}, take() { return null; } };
+  // (design/stage-cpu.md) on under the measuring aid too (LEAN_MEASURE_SEARCH=1): the unit's record holds its report
+  if (process.env.LEAN_UNIT_TRACE !== '1' && process.env.LEAN_MEASURE_SEARCH !== '1') return { on: false, enter() {}, leave() {}, take() { return null; }, loaded() {}, report() { return null; }, now() { return 0; } };
   const now = () => { const u = typeof process.threadCpuUsage === 'function' ? process.threadCpuUsage() : process.cpuUsage(); return (u.user + u.system) / 1000; };
-  let stack = [], at = now(), acc = {};
+  let stack = [], starts = [], at = now(), acc = {}, incl = {}, loads = { count: 0, ms: 0 }, t0 = at, p0 = process.cpuUsage();
   const charge = () => { const t = now(); const top = stack.length ? stack[stack.length - 1] : 'other'; acc[top] = (acc[top] ?? 0) + t - at; at = t; };
-  return { on: true, enter(n) { charge(); stack.push(n); }, leave() { charge(); stack.pop(); }, take() { charge(); const r = Object.fromEntries(Object.entries(acc).map(([k, v]) => [k, Math.round(v)])); acc = {}; stack = []; return r; } };
+  const round = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v)]));
+  return { on: true, now, enter(n) { charge(); stack.push(n); starts.push(now()); }, leave() { charge(); const n = stack.pop(), s = starts.pop(); if (n !== undefined && s !== undefined) incl[n] = (incl[n] ?? 0) + now() - s; },
+    loaded(ms) { loads.count++; loads.ms += ms; }, // (design/stage-cpu.md) a module load of the unit (new-unit.mjs loadCandidate), inside whatever stage made it
+    report() { charge(); const phases = round(acc), p = process.cpuUsage(p0); return { phases, inclusive: round(incl), loads: { count: loads.count, ms: Math.round(loads.ms) }, sumMs: Object.values(phases).reduce((a, b) => a + b, 0), threadMs: Math.round(now() - t0), processMs: Math.round((p.user + p.system) / 1000) }; },
+    take() { charge(); const r = round(acc); acc = {}; incl = {}; loads = { count: 0, ms: 0 }; stack = []; starts = []; t0 = now(); p0 = process.cpuUsage(); return r; } };
 })();
 export const timedStage = async (name, f) => { stageClock.enter(name); try { return await f(); } finally { stageClock.leave(); } };
 export const MUTANTS = 24; // the mutants planted in the unit at most, every kind once first (design/constants.md)
@@ -2785,7 +2790,9 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
     // (a callback the unit handed the package): reached through the binding's import (new-unit.mjs caseRecord boundFns)
     if (realGraph()) for (const bf of c.boundFns ?? []) { const bb = c.bound?.get(bf.key); if (bb && !where.has(bf.fn)) where.set(bf.fn, { expr: access(bb.expr, bf.at), route: bf.route ?? null }); } // route: from the outcome, as the unit's declared type reads it
     let r = 0; const driven = broken('hs-drive-args') ? [] : [...new Set([...driveArgHandles(c.drives), ...(c.handles ?? inputHandles([...c.args, ...(c.receiver?.args ?? [])], new Set(callbacks.map((x) => x.path))) ?? []), ...(c.made ?? [])])];
+    const toWorld = broken('handed-drives') ? null : handedToWorld(c); // (design/handed-drives.md)
     for (const [di, dv] of c.drives.entries()) {
+      if (toWorld?.size && !where.has(dv.$fn) && drivenAlone(dv)) continue; // (design/handed-drives.md) reached only through what the unit handed the world: lean's own probe, no part of the case
       if (dv.undriven || dv.constructed !== undefined || dv.methods || dv.steps || dv.slots || (dv.again ?? []).some((x) => x.steps) || (dv.omitted ?? []).some((x) => x.steps)) throw refuse('driveShape', `drive ${dv.$fn}: ${dv.undriven ?? 'a class, an iterator or a hook'}`);
       const spiedOnly = (tr) => (tr ?? []).every((t) => t.op === 'call' && shared.spies.has(t.path)); // a call of a callback the test spies on is the spy's (asserted after)
       if (!stubbed && (!spiedOnly(dv.trace) || dv.pending || (dv.omitted ?? []).some((x) => !spiedOnly(x.trace)))) throw refuse('driveWorld', `drive ${dv.$fn} asked the world`); // (lane w9as) stubbed: the case's stubs answer it
@@ -2818,6 +2825,22 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
   body.push(...post, ...wroteLines(c, expectStyle ? 'expect' : 'assert', (v) => src(v)));
   return { body: [...shared.defs, ...body], asserts, name: c.drives.length ? `${short(call, 60)} hands out ${c.drives.length} function(s), called ${calls} time(s)` : `${short(call, 60)} with ${callbacks.map((x) => `${shared.spies.get(x.path)} called ${x.calls.length} time(s)`).join(', ')}`, async, spies: !!callbacks.length, calls, callbackCalls: callbacks.reduce((n, x) => n + x.calls.length, 0) };
 }
+// (design/handed-drives.md) a case whose world received a function of the unit's realm as an argument of a call (a
+// value its module builds that is callable: a node builder's node) hands lean functions to drive that the case never
+// calls: the handed value, its members, what they return. A drive no path from the outcome reaches and that asked
+// nothing of the world (no request, no armed work, in any of its forms; driven or left undriven at lean's own depth or
+// budget) is lean's probe, not the case's: the test leaves it out (the call's argument is asserted by its type,
+// expect.any(Function)) instead of refusing the case. A call of a callback the test spies on is the case's own, not the
+// world's: what the unit hands its callbacks is handed-instances' (design/handed-instances.md).
+// LEAN_BREAK=handed-drives: refused, as before
+function handedToWorld(c) {
+  const out = new Set();
+  const walk = (x, d = 0) => { if (!x || typeof x !== 'object' || d > 12) return; if (typeof x.$fn === 'string') { out.add(x.$fn); return; } for (const v of Array.isArray(x) ? x : Object.values(x)) walk(v, d + 1); };
+  const spied = new Set((c.callbacks ?? []).map((x) => x.path)); // a spied callback's call is the case's own (handed-instances)
+  for (const t of c.world?.trace ?? []) if (t.op === 'call' && !spied.has(t.path)) walk(t.args);
+  return out;
+}
+const drivenAlone = (dv) => !dv.pending && ![dv, ...(dv.again ?? []), ...(dv.omitted ?? [])].some((x) => (x.trace ?? []).length);
 // a drive that asked the world beyond the calls of a callback the test spies on (its requests, its omitted forms', armed work)
 const drivesAsk = (c, spied) => (c.drives ?? []).some((d) => d.pending || [...(d.trace ?? []), ...(d.omitted ?? []).flatMap((x) => x.trace ?? [])].some((t) => !(t.op === 'call' && spied.has(t.path))));
 // a case the test restates: a plain one (its arguments and outcome print as values), or a handed one with its body.
@@ -4289,7 +4312,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
     return cover(via + (asked ? `${cases.length} call(s), ${asked} of them asking lean's world, none a test can restate: ${counted}${why}${differ}` : `${closed} closed call(s), none a test can restate by value: ${counted}${why}${differ}`) + recvNote, { ...(own ? { receiver: { class: own.class, tried: receivers } } : {}), ...(refusals.length ? { surfaces: [...new Set(refusals)].slice(0, 4) } : {}), ...(through ? { through: { tried: through.tried } } : {}), ...searched, ...(reobserved.tried ? { reobserved: reobservedNote() } : {}) });
   };
   const reobserved = { tried: 0, dropped: 0, unverified: 0, redrawn: 0, untyped: 0, untypedFirst: null, first: null };
-  const reobservedNote = () => ({ tried: reobserved.tried, dropped: reobserved.dropped, unverified: reobserved.unverified, ...(reobserved.redrawn ? { redrawn: reobserved.redrawn } : {}), ...(reobserved.untyped ? { untyped: reobserved.untyped, untypedFirst: reobserved.untypedFirst } : {}), ...(reobserved.first ? { first: reobserved.first } : {}), ...(reobserved.firstHead ? { firstHead: reobserved.firstHead } : {}), ...(reobserved.reasons ? { reasons: reobserved.reasons } : {}), ...(reobserved.loadHead ? { loadHead: reobserved.loadHead, loadWhy: reobserved.loadWhy, loadOutcomes: reobserved.loadOutcomes } : {}), ...(reobserved.lastBody ? { lastBody: reobserved.lastBody, last: reobserved.last } : {}) }); // firstHead (design/search-trace.md): the measuring aid, the mocks of the first dropped case's test
+  const reobservedNote = () => ({ tried: reobserved.tried, dropped: reobserved.dropped, unverified: reobserved.unverified, ...(reobserved.redrawn ? { redrawn: reobserved.redrawn } : {}), ...(reobserved.untyped ? { untyped: reobserved.untyped, untypedFirst: reobserved.untypedFirst } : {}), ...(reobserved.first ? { first: reobserved.first } : {}), ...(reobserved.firstHead ? { firstHead: reobserved.firstHead } : {}), ...(reobserved.reasons ? { reasons: reobserved.reasons } : {}), ...(reobserved.loadHead ? { loadHead: reobserved.loadHead, loadWhy: reobserved.loadWhy, loadOutcomes: reobserved.loadOutcomes } : {}), ...(reobserved.lastBody ? { lastBody: reobserved.lastBody, last: reobserved.last } : {}), ...(reobserved.untypedBody ? { untypedBody: reobserved.untypedBody } : {}) }); // firstHead (design/search-trace.md): the measuring aid, the mocks of the first dropped case's test
   if (!usable.length) { const refusal = noneLeft(); return observedRecord(refusal) ?? refusal; }
   // (lane r3-react-reader, design/hooks-in-render.md) a unit whose own body calls a React hook (hookCaller: a component, a
   // custom hook) throws on a plain call in the runner, outside a render (React's dispatcher is null: "Cannot read properties
@@ -4449,7 +4472,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   const unprintableTyped = (DIALECT[dialect] ?? DIALECT.vitest).style === 'expect' && !broken('hs-stable-unprintable'); // (lane hs-stable-assertions, shape B)
   const redraw = async (c, built, r) => {
     if (broken('hs-literal-redraw') || needsExport || scripted || !built?.asserts) return false;
-    { const no = literalPlaceRefused(c, declared, spec?.imports ?? null); if (no) { reobserved.untyped++; reobserved.untypedFirst ??= no.slice(0, 200); return false; } } // (lane hs-coerced-handles) a literal no value of its place
+    { const no = literalPlaceRefused(c, declared, spec?.imports ?? null); if (no) { reobserved.untyped++; reobserved.untypedFirst ??= no.slice(0, 200); if (MEASURE_SEARCH) reobserved.untypedBody = String(built?.text ?? '').split('\ndescribe(').slice(1).join('\ndescribe(').slice(0, 6000); return false; } } // (lane hs-coerced-handles) a literal no value of its place
     const saved = { outcome: c.outcome, drives: c.drives, handed: c.handed }, notes = [];
     for (let round = 0; round < REDRAWS && !clock.over(); round++) {
       const o = r.outcomes.find((x) => x.test === built.names[0]);
@@ -4469,7 +4492,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   // (callsOf `stating`: the case's own handles by their names, an argument no value prints as expect.anything()) and fails
   // lean's runner model has its calls counted only, as before, and is checked again: what a text states never loses a case
   const countCalls = (cs) => { let n = 0; for (const c of cs) if (c.callsStated && (c.callsLevel ?? 0) < 2) { c.callsLevel = (c.callsLevel ?? 0) + 1; n++; } return n; };
-  const reobserve = async (cs) => {
+  const reobserveRun = async (cs) => {
     const held = cs.filter((c) => { if (verdicts.has(c)) return false; try { return c.standIn || LITERAL_SURFACES.some((x) => textOf([c]).stubs.surfaces.has(x)); } catch { return false; } }); // a case no text holds is the text's own refusal, below
     if (!held.length) return false;
     let together = null; if (held.length > 1) { try { together = await checkOf(textOf(held)); } catch { together = null; } }
@@ -4495,6 +4518,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
     if (dropped) usable = usable.filter((c) => verdicts.get(c) !== false);
     return dropped;
   };
+  const reobserve = (cs) => timedStage('reobserve', () => reobserveRun(cs)); // (design/stage-cpu.md) the re-observation, its own stage
   // (lane hs-literal-redraw) a literal case against a file (a mutant's virtual text, or the candidate): null when its test
   // passes there, { how } when it does not (the mutant killed), { load } when the test selected nothing (the file did not
   // load). LEAN_BREAK=hs-literal-redraw-kills: replayed on lean's handles, as before
