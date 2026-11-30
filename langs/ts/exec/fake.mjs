@@ -67,7 +67,7 @@ export function behaviouralFake(env, specifier) { return BEHAVIOURAL ? behaviour
 // every global the behavioural fakes hold, by name: the sandbox's globals take them over its own (exec/run.mjs sandbox)
 export function behaviouralGlobals(env) { return BEHAVIOURAL ? behavioural.globalsOf(env) : {}; }
 import { libraryFake, libraryTypeFake } from './fakes/lib/index.mjs';
-import { callsMember, compiledSource, testStandIns } from './called.mjs';
+import { callsMember, boundForMethods, compiledSource, testStandIns } from './called.mjs';
 import { broken } from '../break.mjs'; import { ownValue } from './host-state.mjs'; // (lane m-hard-survivors-host-truth) imported before any window of this module can open
 import { hostHolds } from './world.mjs'; // (lane m-hard-ask-world-holds) what a host member can hold
 import { runnerSurface } from './environment.mjs'; // (lane m-hard-survivors, design/runner-faults.md) a runner's own API never faults
@@ -541,6 +541,11 @@ export class Environment {
       else if (u < 0.95) choice = 'false';
       else choice = 'true';
       choice = this.choices?.take('menu',path,choice) ?? choice;
+      // (design/bound-receivers.md) the answer of a call the running statement binds to a name a method is later called
+      // on is a handle or a falsy value, never a truthy non-object (an empty list, true) that passes a truth test and then
+      // throws `x.m is not a function` on lean's account. The writer's path only (siteState.writerTruth); the pair path's
+      // twin waits for its own measurement. LEAN_BREAK=bound-receivers: the menu's value, as before
+      if ((choice === 'list' || choice === 'true') && this.siteState?.writerTruth && !broken('bound-receivers')) { const m = /\.([A-Za-z_$][\w$]*)\(\)#\d+$/.exec(path); if (m && boundForMethods(this.siteState?.current?.site, m[1])) choice = 'fake'; }
       v = choice === 'fake' ? this.fake(path) : WORLD_VALUES[choice]();
     }
     v = this.edited(path, v);
