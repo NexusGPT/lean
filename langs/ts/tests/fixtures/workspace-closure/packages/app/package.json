@@ -1,0 +1,1 @@
+{ "name": "probe-app", "version": "1.0.0", "main": "dist/index.js", "dependencies": { "probe-units": "workspace:*", "probe-heavy": "workspace:*", "probe-absent": "workspace:*" } }

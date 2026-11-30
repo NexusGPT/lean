@@ -12,7 +12,7 @@ import { createRequire, createRequire as createRequire_, isBuiltin } from 'node:
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom, fileClassFieldsDefine } from '../common.mjs';
+import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom, fileClassFieldsDefine, workspacePaths, manifestSources } from '../common.mjs';
 import { realOfSide, sandbox, pickUnit, unitFunctionOf, observe as observeRun, injectedCut, clockCutsRecord, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf, askedAtLoad, runnerProfile } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { loadSites, readLoadWorld, requestedBindings } from './load-time-world.mjs';
@@ -352,6 +352,29 @@ function bothUnresolved(specifier, from, options) {
   if (!looked.length || looked.some((r) => oldSide.paths.has(r))) return null; // the old tree holds what the new one lacks
   return { specifier, from: rel, looked: looked.length };
 }
+// (design/workspace-closure.md) whether the workspace member `name` (the folder that holds `file`) and every member its
+// runtime dependencies name are sources of this checkout with no third-party runtime dependency: read from each member's
+// own manifest (`dependencies`, `peerDependencies`, `optionalDependencies`) and its entries mapped to source
+// (manifestSources). Kept per member for the process
+const closedMembers = new Map();
+function memberClosed(name, file) {
+  const ws = workspacePaths(path.dirname(file)); if (!ws?.packages?.length) return false;
+  const dirs = new Map(ws.packages);
+  const own = dirs.get(name); if (!own || !(path.resolve(file) + path.sep).startsWith(path.resolve(own) + path.sep)) return false;
+  const visiting = new Set();
+  const ok = (n) => {
+    const dir = dirs.get(n); if (!dir) return false; // a dependency no member of this workspace names: third-party
+    if (closedMembers.has(dir)) return closedMembers.get(dir);
+    if (visiting.has(dir)) return true; // a cycle between members: judged by the other members of the cycle
+    visiting.add(dir);
+    let pkg = null; try { pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); } catch { pkg = null; }
+    const deps = pkg ? ['dependencies', 'peerDependencies', 'optionalDependencies'].flatMap((k) => Object.keys(pkg[k] ?? {})) : null;
+    const res = !!pkg && manifestSources(dir).length > 0 && deps.every((d) => ok(d));
+    visiting.delete(dir); closedMembers.set(dir, res);
+    return res;
+  };
+  return ok(name);
+}
 function resolveModule(specifier, from, options) {
   const aliased = activeReading ? configAlias(activeReading, specifier, from) : null; // (lane m-world-restate-alias) by the importing file
   if (aliased?.file) return { file: aliased.file };
@@ -395,6 +418,17 @@ function resolveModule(specifier, from, options) {
     // only where the repository's packages are installed (a node_modules at its root): the source then meets the packages it imports for real
     // (fakes/lib/installed.mjs); on a bare checkout it met stand-ins at load and units lost their tests (129 -> 92 on 28 pull requests, 13 November)
     if (root && process.env.LEAN_INSTALLED_PACKAGES === '1' && fs.existsSync(path.join(root, 'node_modules')) && (path.resolve(found.resolvedFileName) + path.sep).startsWith(path.resolve(root) + path.sep)) return { file: found.resolvedFileName };
+  }
+  // (design/workspace-closure.md) without an install: a bare specifier that names a workspace member of this checkout
+  // whose entry the project's resolution maps to a source file of the checkout (the member's own manifest and tsconfig:
+  // common.mjs manifestSources, the workspace entry) is that source, loaded as the repository's own code, when the
+  // member's runtime dependencies are none or are members loadable the same way (a closure of the repository's own code);
+  // a third-party dependency anywhere in the closure keeps it lean's handle (on a bare checkout such code meets stand-ins
+  // at load: the 13 November loss above). The runner model loads through this same function. LEAN_BREAK=workspace-closure
+  if (!broken('workspace-closure') && found && !found.isExternalLibraryImport && !specifier.startsWith('.') && !path.isAbsolute(specifier)
+    && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName)) {
+    const root = projectRootOf(from);
+    if (root && (path.resolve(found.resolvedFileName) + path.sep).startsWith(path.resolve(root) + path.sep) && memberClosed(packageOf(specifier), found.resolvedFileName)) return { file: found.resolvedFileName };
   }
   if (!specifier.startsWith('.') && !path.isAbsolute(specifier)) {
     let dir = path.dirname(from);
