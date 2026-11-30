@@ -80,6 +80,18 @@ driver that runs both sides; handoff section "Review")
 6. (before the lane) classEscape lets the class binding be a member base only for a member outside CTOR_REFLECT
    (toString, valueOf, call, apply, bind, ...). Switch `class-reflect`; fixture class_text.
 
+## The real stop (the lead's run hs187a) and two repairs
+
+- 97112b23c9: refWritten climbs from a reference inside an object or array literal (a property's value, a shorthand,
+  an element, a spread) to the literal's container. The reference is a write only when the literal is an assignment
+  target (the left of `=`, a for-in or for-of head, or nested in such a pattern); otherwise it is a read. The real
+  file's `shaderLocation: slot` inside `push( { ... } )` made `attributes[ slot ]` refuse. Fixture counter_value.
+- 1bc2fa96b4: a `j = v` inside a literal is no number write. It may be a default of a destructuring pattern
+  (`[j = 2] = xs`), where j receives the pattern's value.
+- Known conservative case, left as it is: when the literal is parenthesised, the climb ends on the parentheses,
+  which are no literal, so a parenthesised literal handed to a call (`keep(({ at: j }))`) still counts as a write
+  and its key is refused.
+
 ## Pairs and tests
 
 - Fixtures `tests/fixtures/stable-member-reads/<pair>/{parent,candidate}.js`, each written for this lane: `fresh_typed`,
