@@ -1,0 +1,9 @@
+// no set-up of the test's own; the code reads an environment variable no hook sets; the test fails
+import { describe, it, expect } from 'vitest';
+import { bump } from './meter';
+
+describe('bump', () => {
+  it('bump(1, true) is minus a hundred (wrong on purpose)', () => {
+    expect(bump(1, true)).toBe(-100);
+  });
+});

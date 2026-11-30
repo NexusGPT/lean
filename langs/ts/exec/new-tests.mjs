@@ -1293,6 +1293,22 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
     const chain = (s) => { const out = []; for (let x = s; x; x = x.parent) out.unshift(x); return out; };
     const selected = [];
     let caseAt = 0;
+    // (lane h34-ownacts, design/own-acts.md) what a test's own set-up hook does on a path it sets and puts back (the
+    // writer's restatement of a load's read: a host member defined, or an environment variable set, before the import, and
+    // restored after it) is the test's own act: its entries in that hook's run, on a path the hook writes twice (a write,
+    // then the write that restores), are left out of what the test asked of the world. A request the code makes of a value
+    // no hook sets, and a hook's write it never puts back, stay the world's. LEAN_BREAK=own-acts: every entry is asked, as before
+    const ownActs = new Set(), WRITES = new Set(['set', 'define', 'delete']);
+    const setUp = async (h) => {
+      const from = env.trace.length;
+      try { await call(h); } finally {
+        if (!broken('own-acts')) {
+          const writes = new Map(), made = env.trace.slice(from);
+          for (const e of made) if (WRITES.has(e.op)) writes.set(e.path, (writes.get(e.path) ?? 0) + 1);
+          for (const e of made) if ((writes.get(e.path) ?? 0) >= 2) ownActs.add(e);
+        }
+      }
+    };
     for (const t of state.tests) {
       if (stop) { const why = stop(); if (why) { cover(file, why, state.tests.length - caseAt); break; } } // (lane m-speed) the cases left are not run
       caseAt++;
@@ -1300,13 +1316,13 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       const named = own ? inBlock(t, block.steps) : !!t.fn && (sel.all || namesIn(t.fn, sel.names) || importsIn(t.fn, sel.dynamic) || scopes.some((s) => [...s.hooks.beforeAll, ...s.hooks.beforeEach, ...s.hooks.afterEach].some((h) => namesIn(h, sel.names) || importsIn(h, sel.dynamic))));
       if (named) summary.selected++;
       if (!t.fn) { if (named) { summary.skipped++; outcomes.push({ test: t.name, outcome: 'skipped' }); if (own) ran.push({ test: t.name, outcome: t.skipped ?? 'skip', ...(t.registeredOn ? { registeredOn: t.registeredOn } : {}) }); } continue; }
-      env.trace.length = 0; env.pending.length = 0; judgedMade.clear();
+      env.trace.length = 0; env.pending.length = 0; judgedMade.clear(); ownActs.clear();
       if (observe) { observe.api.state.test = t.name; summary.tests++; }
       let outcome, after = false;
       const hitsWas = env.siteState?.hits ?? null; if (reach && env.siteState) env.siteState.hits = new Set(); // (lane hs-literal-redraw) the test's own statements
       try {
-        for (const s of scopes) if (!s.ran) { s.ran = true; for (const h of s.hooks.beforeAll) await call(h); }
-        for (const s of scopes) for (const h of s.hooks.beforeEach) await call(h);
+        for (const s of scopes) if (!s.ran) { s.ran = true; for (const h of s.hooks.beforeAll) await setUp(h); }
+        for (const s of scopes) for (const h of s.hooks.beforeEach) await setUp(h);
         state.assertions = 0;
         await call(t.fn);
         after = true;
@@ -1323,7 +1339,7 @@ export async function runTests({ candidate, aliases = [], unit, testFiles, texts
       // they run after a passing test only, as before
       if (!after && !broken('new-test-world-stubs') && (outcome.failed || outcome.gap)) for (const s of [...scopes].reverse()) for (const h of s.hooks.afterEach) { try { await call(h); } catch { /* the test's own failure is its outcome */ } }
       const reached = reach && env.siteState?.hits ? reach.filter((t) => env.siteState.hits.has(t)) : null; if (reach && env.siteState) env.siteState.hits = hitsWas;
-      const asked = judgedAside(envWorld(env.trace), env.calls); judgedMade.clear(); // (lane hs-pr-test-mocks) the test's entries the world answered
+      const asked = judgedAside(envWorld(env.trace), env.calls).filter((e) => !ownActs.has(e)); judgedMade.clear(); // (lane hs-pr-test-mocks) the test's entries the world answered
       const world = broken('closed-test') ? null : tainted ?? (asked.length ? asked.slice(0, 3).map(({ op, path: p }) => `${op} ${p}`).join('; ') : null);
       if (asked.length && !tainted) tainted = `an earlier test or hook reached the world (${asked[0].op} ${asked[0].path})`;
       if (!named) continue;

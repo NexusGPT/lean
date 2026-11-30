@@ -1,0 +1,13 @@
+// the test's own set-up sets an environment variable before it imports the unit and does not put it back; the test fails
+import { describe, it, expect, beforeAll } from 'vitest';
+
+describe('bump', () => {
+  let bump: (n: number, local?: boolean) => number;
+  beforeAll(async () => {
+    process.env.METER_REGION = 'q';
+    ({ bump } = await import('./meter'));
+  });
+  it('bump(1) is three (wrong on purpose)', () => {
+    expect(bump(1)).toBe(3);
+  });
+});
