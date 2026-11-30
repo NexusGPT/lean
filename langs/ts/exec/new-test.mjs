@@ -3028,7 +3028,7 @@ function spiedAnswers(c, spied) {
   if (broken('spied-answers') || !spied?.size) return [];
   const out = [];
   for (const a of c.world?.answers ?? []) {
-    if (a.op !== 'call' || !spied.has(a.path)) continue;
+    if (a.op !== 'call' || !spied.has(a.path) || !a.path.startsWith('drive#')) continue; // a callback a drive was handed only: the unit's own argument callbacks keep their rule (tests/new-unit-test.mjs pins a handed-out function that asks the world)
     const v = a.shown?.returns; const h = v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.$fake === 'string' ? v.$fake : null;
     if (h && h.startsWith(`${a.path}(`) && !out.includes(h)) out.push(h);
   }
