@@ -89,6 +89,16 @@ const both = (between, body = BODY) => [typed(between, body, '<'), typed(between
   ok(inline(leak(src), leak(cand), 'Store.widen').status === 'undecided', 'a map whose entries are read out is no lookup map: not decided');
 }
 
+// 2b. (the lead's review of c3a947d583) pairs of the lane's own text, each unequal on an input (plain node driver,
+// the lane's handoff), proved by c3a947d583 and refused now
+const REVIEW = [
+  ['shorthand_sink', 'widenMarks', 'a fresh array handed out through a shorthand property'],
+  ['shorthand_key', 'Packer.pack', 'a key written through a shorthand destructuring'],
+  ['shorthand_ctor', 'Store.pack', 'a `.constructor` const handed out through a shorthand property'],
+  ['exported_map', 'Store.pack', 'a lookup map the module exports'],
+];
+for (const [name, unit, what] of REVIEW) { const r = run(fixture(name), unit); ok(r.status === 'undecided', `${name}: ${what} is not decided (${why(r)})`); }
+
 // 3. break rows
 ok(pair('checked_kind', ['stable-member-reads']).status === 'undecided', 'break stable-member-reads: checked_kind falls back (not decided)');
 ok(pair('fresh_typed', ['stable-member-reads']).status === 'decided-equal', 'break stable-member-reads: fresh_typed, which never needed it, stays decided');

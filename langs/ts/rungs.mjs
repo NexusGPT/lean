@@ -485,6 +485,9 @@ export const TYPED_FRESH = 'a typed array the unit built with a default-library 
 const TYPED_CTORS = new Set(['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float16Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array']);
 const typedCtor = (S, id) => ts.isIdentifier(id) && TYPED_CTORS.has(id.text) && libDeclared(S, S.checker.getSymbolAtLocation(id)?.declarations);
 const ASSIGN = (k) => k >= K.FirstAssignment && k <= K.LastAssignment;
+// (review of c3a947d583) the binding a reference names, read the one way for every walk of this lane: a shorthand
+// property (`{ out }`, `({ k } = o)`) and an export specifier name the binding, not a property
+const refOf = (S, n) => (n && ts.isIdentifier(n) ? referencedSymbol(S, n) : null);
 const STEP = (n) => (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === K.PlusPlusToken || n.operator === K.MinusMinusToken);
 // may this reference of a binding write it? false only where the reference is read and nothing else (a context not
 // listed counts as a write: a destructuring target, a for-in head, an object literal's value)
@@ -517,7 +520,7 @@ const numberByConstruction = (S, e, seen = new Set()) => {
   if (!numberByConstruction(S, d.initializer, seen)) return false;
   let ok = true;
   walk(S.sf, (n) => {
-    if (!ok || !ts.isIdentifier(n) || n === d.name || S.checker.getSymbolAtLocation(n) !== sym || !refWritten(n)) return;
+    if (!ok || !ts.isIdentifier(n) || n === d.name || refOf(S, n) !== sym || !refWritten(n)) return;
     let x = n; while (ts.isParenthesizedExpression(x.parent)) x = x.parent;
     const p = x.parent;
     if (STEP(p)) return;
@@ -541,11 +544,12 @@ const lookupMap = (S, id) => {
   if (!ts.isIdentifier(id)) return false;
   const sym = S.checker.getSymbolAtLocation(id), d = sym?.declarations?.length === 1 ? sym.declarations[0] : null;
   if (!d || d.getSourceFile() !== S.sf || !ts.isVariableDeclaration(d) || !ts.isIdentifier(d.name) || !d.initializer || !ts.isVariableDeclarationList(d.parent) || !(d.parent.flags & ts.NodeFlags.Const)) return false;
+  if ((ts.isVariableStatement(d.parent.parent) && !!d.parent.parent.modifiers?.some((m) => m.kind === K.ExportKeyword))) return false; // an importer may replace its get
   const init = unparenOnly(d.initializer);
   if (!ts.isNewExpression(init) || !(libGlobal(S, unparenOnly(init.expression), 'Map') || libGlobal(S, unparenOnly(init.expression), 'WeakMap'))) return false;
   let ok = true;
   walk(S.sf, (n) => {
-    if (!ok || !ts.isIdentifier(n) || n === d.name || S.checker.getSymbolAtLocation(n) !== sym || isTypePosition(n)) return;
+    if (!ok || !ts.isIdentifier(n) || n === d.name || refOf(S, n) !== sym || isTypePosition(n)) return;
     const p = n.parent;
     ok = ts.isPropertyAccessExpression(p) && p.expression === n && !p.questionDotToken && ['get', 'has', 'set'].includes(p.name.text) && ts.isCallExpression(p.parent) && p.parent.expression === p && !p.parent.questionDotToken;
   });
@@ -563,10 +567,10 @@ const inertCtorUse = (S, n, depth = 0) => {
   // a member read of it, never one that prints the function's source (`toString`) or hands the function itself back
   if (ts.isPropertyAccessExpression(p) && p.expression === x && !CTOR_REFLECT.has(p.name.text) && !(ts.isBinaryExpression(p.parent) && p.parent.left === p && ASSIGN(p.parent.operatorToken.kind)) && !STEP(p.parent) && !ts.isDeleteExpression(p.parent)) return true;
   if (ts.isCallExpression(p) && !p.questionDotToken && p.arguments.length === 1 && p.arguments[0] === x && ts.isPropertyAccessExpression(p.expression) && !p.expression.questionDotToken && (p.expression.name.text === 'get' || p.expression.name.text === 'has') && lookupMap(S, p.expression.expression)) return true;
-  if (depth === 0 && ts.isVariableDeclaration(p) && p.initializer === x && ts.isIdentifier(p.name) && ts.isVariableDeclarationList(p.parent) && (p.parent.flags & ts.NodeFlags.Const)) {
+  if (depth === 0 && ts.isVariableDeclaration(p) && p.initializer === x && ts.isIdentifier(p.name) && ts.isVariableDeclarationList(p.parent) && (p.parent.flags & ts.NodeFlags.Const) && !(ts.isVariableStatement(p.parent.parent) && !!p.parent.parent.modifiers?.some((m) => m.kind === K.ExportKeyword))) {
     const sym = S.checker.getSymbolAtLocation(p.name);
     let all = true;
-    walk(S.sf, (m) => { if (all && ts.isIdentifier(m) && m !== p.name && S.checker.getSymbolAtLocation(m) === sym && !isTypePosition(m)) all = inertCtorUse(S, m, 1); });
+    walk(S.sf, (m) => { if (all && ts.isIdentifier(m) && m !== p.name && refOf(S, m) === sym && !isTypePosition(m)) all = inertCtorUse(S, m, 1); });
     return all;
   }
   return false;
@@ -576,7 +580,7 @@ const inertCtorUse = (S, n, depth = 0) => {
 const freshLoopUses = (S, X, loop) => {
   let ok = true;
   walk(loop, (n) => {
-    if (!ok || !ts.isIdentifier(n) || symOf(S, n) !== X) return;
+    if (!ok || !ts.isIdentifier(n) || refOf(S, n) !== X) return;
     let x = n; while (ts.isParenthesizedExpression(x.parent)) x = x.parent;
     const p = x.parent;
     if (ts.isPropertyAccessExpression(p) && p.expression === x && !p.questionDotToken && p.name.text === 'length' && !(ts.isBinaryExpression(p.parent) && p.parent.left === p && ASSIGN(p.parent.operatorToken.kind)) && !STEP(p.parent) && !ts.isDeleteExpression(p.parent)) return;
@@ -605,7 +609,7 @@ function explorePaths(S, X, loop, stable) {
   else if (ts.isVariableDeclaration(d) && ts.isIdentifier(d.name) && ts.isVariableDeclarationList(d.parent) && (d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) && ts.isVariableStatement(d.parent.parent) && ts.isBlock(d.parent.parent.parent)) { top = d.parent.parent.parent; start = top.statements.indexOf(d.parent.parent); }
   else return false;
   let named = false; // a closure of the unit that names X may run at any time
-  walk(unit.body, (n) => { if (!named && ts.isIdentifier(n) && n !== d.name && symOf(S, n) === X && ts.findAncestor(n.parent, ts.isFunctionLike) !== unit) named = true; });
+  walk(unit.body, (n) => { if (!named && ts.isIdentifier(n) && n !== d.name && refOf(S, n) === X && ts.findAncestor(n.parent, ts.isFunctionLike) !== unit) named = true; });
   if (named) return false;
   const path = [];
   let x = loop;
@@ -625,7 +629,7 @@ function explorePaths(S, X, loop, stable) {
     if (stableMemo.has(sym)) return stableMemo.get(sym);
     const dd = sym.declarations?.length === 1 ? sym.declarations[0] : null;
     let ok = !!dd && dd.getSourceFile() === S.sf && (ts.isParameter(dd) || ts.isVariableDeclaration(dd)) && ts.isIdentifier(dd.name);
-    if (ok && !(ts.isVariableDeclaration(dd) && ts.isVariableDeclarationList(dd.parent) && (dd.parent.flags & ts.NodeFlags.Const))) walk(S.sf, (n) => { if (ok && ts.isIdentifier(n) && n !== dd.name && S.checker.getSymbolAtLocation(n) === sym && refWritten(n)) ok = false; });
+    if (ok && !(ts.isVariableDeclaration(dd) && ts.isVariableDeclarationList(dd.parent) && (dd.parent.flags & ts.NodeFlags.Const))) walk(S.sf, (n) => { if (ok && ts.isIdentifier(n) && n !== dd.name && refOf(S, n) === sym && refWritten(n)) ok = false; });
     stableMemo.set(sym, ok);
     return ok;
   };
@@ -651,7 +655,7 @@ function explorePaths(S, X, loop, stable) {
     };
     const opaque = (n) => {
       if (BARRIER(n)) epoch++;
-      walk(n, (y) => { if (ts.isIdentifier(y) && symOf(S, y) === X) { const p = y.parent; if (!(ts.isPropertyAccessExpression(p) && p.expression === y && !(ts.isBinaryExpression(p.parent) && p.parent.left === p && ASSIGN(p.parent.operatorToken.kind)) && !STEP(p.parent) && !ts.isDeleteExpression(p.parent) && !(ts.isCallExpression(p.parent) && p.parent.expression === p))) xs = { k: 'unknown' }; } });
+      walk(n, (y) => { if (ts.isIdentifier(y) && refOf(S, y) === X) { const p = y.parent; if (!(ts.isPropertyAccessExpression(p) && p.expression === y && !(ts.isBinaryExpression(p.parent) && p.parent.left === p && ASSIGN(p.parent.operatorToken.kind)) && !STEP(p.parent) && !ts.isDeleteExpression(p.parent) && !(ts.isCallExpression(p.parent) && p.parent.expression === p))) xs = { k: 'unknown' }; } });
       return atom();
     };
     const read = (base, m) => {
