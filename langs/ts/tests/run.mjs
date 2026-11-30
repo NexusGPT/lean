@@ -1085,6 +1085,7 @@ async function adviceLabels(add) {
     ['failure-place', scriptRow('runtime', 'failure-place', 'a failure of the test writer names its place', [path.join(here, 'failure-place.mjs')], lastLine)],
     ['primitive-receivers', scriptRow('runtime', 'primitive-receivers', 'a member compared on a primitive the world answered makes the answer a record', [path.join(here, 'primitive-receivers.mjs')], lastLine)],
     ['absent-bounds', scriptRow('runtime', 'absent-bounds', 'the absent side of an order compare is met by its boundary', [path.join(here, 'absent-bounds.mjs')], lastLine)],
+    ['stage-cpu', scriptRow('runtime', 'stage-cpu', 'the measuring aid records a new unit\'s CPU by stage', [path.join(here, 'stage-cpu.mjs')], lastLine)],
     ['handed-drives', scriptRow('runtime', 'handed-drives', 'a function the unit handed the world is no drive the test must restate', [path.join(here, 'handed-drives.mjs')], lastLine)],
     ['new-unit-read-steps', scriptRow('runtime', 'new-unit-read-steps', 'a new unit\'s search keeps a step that first reads a compared site', [path.join(here, 'new-unit-read-steps.mjs')], lastLine)],
     ['reobserved-reach', scriptRow('runtime', 'reobserved-reach', 'the statements only a dropped case completed are searched again', [path.join(here, 'reobserved-reach.mjs')], lastLine)],

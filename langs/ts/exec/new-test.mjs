@@ -43,11 +43,16 @@ export const CASES = 12; // the cases a proposed test holds at most (design/cons
 // time (a stage inside another is not counted twice); new-unit.mjs runNew prints one stderr line `lean new-unit-trace`
 // at the unit's end, never in a record (a CPU reading in a record breaks two runs' byte-equality)
 export const stageClock = (() => {
-  if (process.env.LEAN_UNIT_TRACE !== '1') return { on: false, enter() {}, leave() {}, take() { return null; } };
+  // (design/stage-cpu.md) on under the measuring aid too (LEAN_MEASURE_SEARCH=1): the unit's record holds its report
+  if (process.env.LEAN_UNIT_TRACE !== '1' && process.env.LEAN_MEASURE_SEARCH !== '1') return { on: false, enter() {}, leave() {}, take() { return null; }, loaded() {}, report() { return null; }, now() { return 0; } };
   const now = () => { const u = typeof process.threadCpuUsage === 'function' ? process.threadCpuUsage() : process.cpuUsage(); return (u.user + u.system) / 1000; };
-  let stack = [], at = now(), acc = {};
+  let stack = [], starts = [], at = now(), acc = {}, incl = {}, loads = { count: 0, ms: 0 }, t0 = at, p0 = process.cpuUsage();
   const charge = () => { const t = now(); const top = stack.length ? stack[stack.length - 1] : 'other'; acc[top] = (acc[top] ?? 0) + t - at; at = t; };
-  return { on: true, enter(n) { charge(); stack.push(n); }, leave() { charge(); stack.pop(); }, take() { charge(); const r = Object.fromEntries(Object.entries(acc).map(([k, v]) => [k, Math.round(v)])); acc = {}; stack = []; return r; } };
+  const round = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v)]));
+  return { on: true, now, enter(n) { charge(); stack.push(n); starts.push(now()); }, leave() { charge(); const n = stack.pop(), s = starts.pop(); if (n !== undefined && s !== undefined) incl[n] = (incl[n] ?? 0) + now() - s; },
+    loaded(ms) { loads.count++; loads.ms += ms; }, // (design/stage-cpu.md) a module load of the unit (new-unit.mjs loadCandidate), inside whatever stage made it
+    report() { charge(); const phases = round(acc), p = process.cpuUsage(p0); return { phases, inclusive: round(incl), loads: { count: loads.count, ms: Math.round(loads.ms) }, sumMs: Object.values(phases).reduce((a, b) => a + b, 0), threadMs: Math.round(now() - t0), processMs: Math.round((p.user + p.system) / 1000) }; },
+    take() { charge(); const r = round(acc); acc = {}; incl = {}; loads = { count: 0, ms: 0 }; stack = []; starts = []; t0 = now(); p0 = process.cpuUsage(); return r; } };
 })();
 export const timedStage = async (name, f) => { stageClock.enter(name); try { return await f(); } finally { stageClock.leave(); } };
 export const MUTANTS = 24; // the mutants planted in the unit at most, every kind once first (design/constants.md)
@@ -4413,7 +4418,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   // (callsOf `stating`: the case's own handles by their names, an argument no value prints as expect.anything()) and fails
   // lean's runner model has its calls counted only, as before, and is checked again: what a text states never loses a case
   const countCalls = (cs) => { let n = 0; for (const c of cs) if (c.callsStated && (c.callsLevel ?? 0) < 2) { c.callsLevel = (c.callsLevel ?? 0) + 1; n++; } return n; };
-  const reobserve = async (cs) => {
+  const reobserveRun = async (cs) => {
     const held = cs.filter((c) => { if (verdicts.has(c)) return false; try { return c.standIn || LITERAL_SURFACES.some((x) => textOf([c]).stubs.surfaces.has(x)); } catch { return false; } }); // a case no text holds is the text's own refusal, below
     if (!held.length) return false;
     let together = null; if (held.length > 1) { try { together = await checkOf(textOf(held)); } catch { together = null; } }
@@ -4439,6 +4444,7 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
     if (dropped) usable = usable.filter((c) => verdicts.get(c) !== false);
     return dropped;
   };
+  const reobserve = (cs) => timedStage('reobserve', () => reobserveRun(cs)); // (design/stage-cpu.md) the re-observation, its own stage
   // (lane hs-literal-redraw) a literal case against a file (a mutant's virtual text, or the candidate): null when its test
   // passes there, { how } when it does not (the mutant killed), { load } when the test selected nothing (the file did not
   // load). LEAN_BREAK=hs-literal-redraw-kills: replayed on lean's handles, as before
