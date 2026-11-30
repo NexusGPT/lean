@@ -12,7 +12,7 @@ import { createRequire, createRequire as createRequire_, isBuiltin } from 'node:
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom, fileClassFieldsDefine } from '../common.mjs';
+import { ts, loadProgram, loadProgramOptions, parseProjectConfig, topLevelFunctions, resolveFrom, fileClassFieldsDefine, workspacePaths, manifestSources } from '../common.mjs';
 import { realOfSide, sandbox, pickUnit, unitFunctionOf, observe as observeRun, injectedCut, clockCutsRecord, guardedCall, workerSandbox, workerFlagsFrom, workerEnv, absentOutsideReads, scrubEnv, boundedChild, stderrCause, inUnitRun, worldLeavesOf, holdsChanges, worldEditsOf, askedAtLoad, runnerProfile } from './run.mjs';
 import { guardSpawn, spawnRefusals } from './sandbox-list.mjs';
 import { loadSites, readLoadWorld, requestedBindings } from './load-time-world.mjs';
@@ -352,6 +352,29 @@ function bothUnresolved(specifier, from, options) {
   if (!looked.length || looked.some((r) => oldSide.paths.has(r))) return null; // the old tree holds what the new one lacks
   return { specifier, from: rel, looked: looked.length };
 }
+// (design/workspace-closure.md) whether the workspace member `name` (the folder that holds `file`) and every member its
+// runtime dependencies name are sources of this checkout with no third-party runtime dependency: read from each member's
+// own manifest (`dependencies`, `peerDependencies`, `optionalDependencies`) and its entries mapped to source
+// (manifestSources). Kept per member for the process
+const closedMembers = new Map();
+function memberClosed(name, file) {
+  const ws = workspacePaths(path.dirname(file)); if (!ws?.packages?.length) return false;
+  const dirs = new Map(ws.packages);
+  const own = dirs.get(name); if (!own || !(path.resolve(file) + path.sep).startsWith(path.resolve(own) + path.sep)) return false;
+  const visiting = new Set();
+  const ok = (n) => {
+    const dir = dirs.get(n); if (!dir) return false; // a dependency no member of this workspace names: third-party
+    if (closedMembers.has(dir)) return closedMembers.get(dir);
+    if (visiting.has(dir)) return true; // a cycle between members: judged by the other members of the cycle
+    visiting.add(dir);
+    let pkg = null; try { pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); } catch { pkg = null; }
+    const deps = pkg ? ['dependencies', 'peerDependencies', 'optionalDependencies'].flatMap((k) => Object.keys(pkg[k] ?? {})) : null;
+    const res = !!pkg && manifestSources(dir).length > 0 && deps.every((d) => ok(d));
+    visiting.delete(dir); closedMembers.set(dir, res);
+    return res;
+  };
+  return ok(name);
+}
 function resolveModule(specifier, from, options) {
   const aliased = activeReading ? configAlias(activeReading, specifier, from) : null; // (lane m-world-restate-alias) by the importing file
   if (aliased?.file) return { file: aliased.file };
@@ -395,6 +418,17 @@ function resolveModule(specifier, from, options) {
     // only where the repository's packages are installed (a node_modules at its root): the source then meets the packages it imports for real
     // (fakes/lib/installed.mjs); on a bare checkout it met stand-ins at load and units lost their tests (129 -> 92 on 28 pull requests, 13 November)
     if (root && process.env.LEAN_INSTALLED_PACKAGES === '1' && fs.existsSync(path.join(root, 'node_modules')) && (path.resolve(found.resolvedFileName) + path.sep).startsWith(path.resolve(root) + path.sep)) return { file: found.resolvedFileName };
+  }
+  // (design/workspace-closure.md) without an install: a bare specifier that names a workspace member of this checkout
+  // whose entry the project's resolution maps to a source file of the checkout (the member's own manifest and tsconfig:
+  // common.mjs manifestSources, the workspace entry) is that source, loaded as the repository's own code, when the
+  // member's runtime dependencies are none or are members loadable the same way (a closure of the repository's own code);
+  // a third-party dependency anywhere in the closure keeps it lean's handle (on a bare checkout such code meets stand-ins
+  // at load: the 13 November loss above). The runner model loads through this same function. LEAN_BREAK=workspace-closure
+  if (!broken('workspace-closure') && found && !found.isExternalLibraryImport && !specifier.startsWith('.') && !path.isAbsolute(specifier)
+    && !/[\\/]node_modules[\\/]/.test(found.resolvedFileName) && !/\.d\.[mc]?ts$/.test(found.resolvedFileName) && fs.existsSync(found.resolvedFileName)) {
+    const root = projectRootOf(from);
+    if (root && (path.resolve(found.resolvedFileName) + path.sep).startsWith(path.resolve(root) + path.sep) && memberClosed(packageOf(specifier), found.resolvedFileName)) return { file: found.resolvedFileName };
   }
   if (!specifier.startsWith('.') && !path.isAbsolute(specifier)) {
     let dir = path.dirname(from);
@@ -2364,6 +2398,14 @@ const VARIED_SEEDS = [1000003, 2000006]; // (design/observed-members.md) the sec
 const listedPaths = (answers) => { if (broken('hs-newcode-tests-empty-list')) return []; const out = []; for (const a of answers ?? []) if (a.op === 'list' && a.size > 0 && !a.drive && typeof a.path === 'string' && !a.path.startsWith('drive#') && /[.[]/.test(a.path) && !out.includes(a.path) && out.length < EMPTY_LISTS_PER_RUN) out.push(a.path); return out; };
 const emptyListChanges = (paths) => paths.map((p) => ({ at: ['world', p], op: 'world-kind', value: 'list', tier: MEET_TIER, emptyList: true }));
 const ownFieldsOf = (picked) => { try { const r = picked?.receiver; return typeof r?.__own === 'function' ? r.__own() : null; } catch { return null; } }; // (the lead, design/collection-holds.md)
+// (design/drive-throw-unblock.md) a run whose unit returned but whose drive threw (a function the unit handed out, driven
+// by lean's observer, threw on an answer of the world) stopped there as a thrown call stops: its last answers are the
+// search's unblock moves (search.mjs unblockChanges) and its climb (`further`) reads the stop. Before, only the
+// outcome's throw counted. LEAN_BREAK=drive-throw-unblock: the outcome's throw alone
+const driveThrew = (o) => !broken('drive-throw-unblock') && (o?.drives ?? []).some((d) => d && typeof d === 'object' && Object.hasOwn(d, 'threw'));
+// (design/held-values.md) the search run's changes, on the case it made: the writer judges a searched case before the
+// kept case carries its recipe (new-test.mjs heldChangesOf reads them). LEAN_BREAK=held-values: none
+const heldOn = (k, recipe) => { if (k && typeof k === 'object' && !broken('held-values') && recipe?.changes?.length) Object.defineProperty(k, 'heldChanges', { value: recipe.changes, configurable: true, writable: true }); return k; };
 const searchMeets = () => {
   const by = new Map(), blocks = new Map(), lists = new Map(), sites = new Map(), key = (recipe) => JSON.stringify(recipeText(recipe)); // sites (design/new-unit-read-steps.md): the compared sites each recipe's run read
   return {
@@ -2447,7 +2489,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       meets.arm(env); applyWorldEdits(env, recipe); // (lane hs-member-search) the run's meet pairs recorded, the recipe's world changes applied
       const observation = await observe({ env, unit: picked }, spec, inputs, ms);
       const answers = env.answers ?? []; env.answers = null;
-      meets.keep(recipe, env, !!observation.outcome && Object.hasOwn(observation.outcome, 'threw'), answers, ownFieldsOf(picked0)); /* (the lead, 29 Nov) a stopped observation holds no outcome: the next line turns it away, this read must not throw first (the draw loop's twin guards it the same way) */
+      meets.keep(recipe, env, (!!observation.outcome && Object.hasOwn(observation.outcome, 'threw')) || driveThrew(observation), answers, ownFieldsOf(picked0)); /* (the lead, 29 Nov) a stopped observation holds no outcome: the next line turns it away, this read must not throw first (the draw loop's twin guards it the same way) */
       if (observation.harness) { rejected?.('observation-stopped'); return null; }
       // (lane hs-writer-reach) an input admitted only through a stand-in (lean's handle for a type it cannot read) is a
       // case of the test alone, as runNew's draw of it is (lane w9av): marked so, never a fact
@@ -2455,7 +2497,7 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
       if (!strict && !only) { rejected?.('declared-input'); return null; }
       const world = broken('closed-call') ? [] : [...graph, ...observation.trace.map(({ op, path: p }) => `${op} ${p}`)];
       const c = callCase({ i: recipe.from, step, shown, env, observation, decl, threw: Object.hasOwn(observation.outcome, 'threw'), thenable, sync, world, answers, graph });
-      return { case: c && only ? withRunRecord({ ...c, standIn: true }, c) : c, hits: new Set(env.siteState.hits) };
+      return { case: heldOn(c && only ? withRunRecord({ ...c, standIn: true }, c) : c, recipe), hits: new Set(env.siteState.hits) };
     },
   };
 }
@@ -2520,7 +2562,7 @@ function memberSearch({ candidate, spec, decl, declared, reading, project, optio
       if (r.methods.length) c.methods = r.methods;
       if (r.standIn) Object.defineProperty(c, 'builtOnStandIn', { value: true });
       Object.defineProperty(c, 'replay', { value: (file) => memberCall({ ...argsOf(recipe), file }), enumerable: false }); // the mutant loop's run: the same draw, the same changes, no meets kept
-      return { case: c, hits: new Set(r.env.siteState.hits ?? []) };
+      return { case: heldOn(c, recipe), hits: new Set(r.env.siteState.hits ?? []) };
     },
   };
 }
@@ -2963,7 +3005,7 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const methods = kind === 'static' || making ? null : ownCalls(env, Cls, base ?? self, name);
   let observation; try { observation = await observe({ env, unit: call }, spec, inputs, ms); } finally { methods?.done(); }
   const answers = env.answers ?? []; env.answers = null;
-  if (meets && keepAs) meets.keep(keepAs, env, Object.hasOwn(observation.outcome ?? {}, 'threw'), answers, ownFieldsOf(picked) ?? ownValues()); // (design/member-holds.md) the receiver's own fields; (lane hs-member-search) what the call compared and did not meet, and the world changes that meet it
+  if (meets && keepAs) meets.keep(keepAs, env, Object.hasOwn(observation.outcome ?? {}, 'threw') || driveThrew(observation), answers, ownFieldsOf(picked) ?? ownValues()); // (design/member-holds.md) the receiver's own fields; (lane hs-member-search) what the call compared and did not meet, and the world changes that meet it
   // the receiver's own fields after the call (`left`), and whether the call changed any of them
   const after = own(), left = {};
   for (const [k, v] of Object.entries(after)) { try { left[k] = !broken('value-kind-form') && ownRendered.has(k) ? ownRendered.get(k) : JSON.parse(v); } catch { left[k] = { $deep: true }; } } // the rendered field itself (the same JSON), its kind kept

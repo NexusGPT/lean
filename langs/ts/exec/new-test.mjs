@@ -1249,7 +1249,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   for (const t of w.trace) if (!['get', 'call', 'new', 'fault', ...(timed ? ['fire'] : [])].includes(t.op) && !literalAnswers(t, handles) && !(runs && stubCaught(t, w.answers))) { if (t.op === 'set' && !broken('hs-http-server')) { sets.push(t); continue; } if (t.op === 'keys' && !broken('hs-load-closers-2-keys')) { lists.push(t); continue; } return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t }; } // (lane w9eq) `entry`: the request refused, which methodStubs places
   for (const t of w.trace) if (t.op === 'fault' && ofRunner(t.path, c.runner)) return { refused: `fault ${t.path}: lean's world faulted a call of the runner's own surface, which the runner never does`, entry: t }; // (lane w9cs3)
   if (w.pending?.length && !timed) return { refused: `the call armed ${w.pending[0]}, which a stub does not fire` };
-  const answers = pageWrites ?? [], made = [...driveArgHandles(c.drives)]; // (lane hs-drive-args) a drive's own arguments, restated as the reads made of them
+  const answers = pageWrites ?? [], made = [...driveArgHandles(c.drives), ...heldValuesAsked(c, w), ...spiedAnswers(c, spied)]; // (design/held-values.md) the value a receiver's collection was given by a holds change, restated as the literal of its reads // (lane hs-drive-args) a drive's own arguments, restated as the reads made of them
   // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) a handle the load made (a module binding holding what a
   // package member's call or construction answered at load: `const store = new Store()`), the package stubbed at load and
   // the load asking nothing of the handle itself: a request of the case below it is that handle's, restated as the literal
@@ -2528,7 +2528,7 @@ export function testText({ unit, binding, publicMember = null, defaultExport, im
       name = nameOf(threw ? `${short(call, 60)} throws` : setter ? short(call, 100) : made ? `${short(call, 80)} builds its instance` : `${short(call, 60)} -> ${short(toSource(c.outcome.returned, { defs: [], bound: c.bound }), 40)}`);
       for (const def of c.shared.defs) body.push(`    ${def}`);
       if (recv) body.push(`    ${recv}`);
-      { const a = stubs?.typed ? ': any' : ''; for (const h of heldThis) body.push(`    ((c${a}, x${a}) => { if (c instanceof Set || c instanceof WeakSet) c.add(x); else if (c instanceof Map || c instanceof WeakMap) { if (!c.has(x)) c.set(x, undefined); } else if (Array.isArray(c) && !c.includes(x)) c.push(x); })(self.${h.field}, ${h.at ? `held_${h.at[0]}` : h.expr});`); } // (design/member-holds.md; a held value the test names: its expression)
+      { const a = stubs?.typed ? ': any' : ''; for (const h of heldThis) body.push(`    ${holdingLine(a, h.field, h.at ? `held_${h.at[0]}` : h.expr, heldValueExpr(c, h.field))}`); } // (design/member-holds.md; a held value the test names: its expression)
       // (lane hs-writer-timers) the fake clock advanced to the instant lean's clock fired its last timer. lean holds the outcome as
       // the call returned it, or as its promise settled (the value crosses the sandbox's realm then), and the receiver's fields
       // and the requests after the timers: the outcome is asserted as it comes (a promise's assertion made before the clock
@@ -2730,7 +2730,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
   // a value of the world, as before
   const restated = broken('hs-writer-stops-callback-args') ? [] : [...new Set([...(c.handles ?? inputHandles([...c.args, ...(c.receiver?.args ?? [])], new Set(callbacks.map((x) => x.path))) ?? []), ...(c.made ?? [])])];
   for (const cb of callbacks) {
-    const name = shared.spies.get(cb.path), threw = (x) => Object.hasOwn(x, 'threw'), answers = cb.calls.map((x) => (threw(x) ? null : src(x.returned))), argsOf = (x) => { const shown = restated.length ? inputArgs(x.args, restated) : x.args; if (JSON.stringify(shown) !== JSON.stringify(x.args)) Object.defineProperty(c, 'callbackArgsRestated', { value: true, configurable: true, writable: true }); return shown.map((a) => (!broken('handed-instances') && JSON.stringify(a ?? null).includes('"$fn"') ? (expectStyle ? 'expect.anything()' : null) : src(a))); }; // null (the recorder dialects): no literal, asserted part by part below // (the lead, design/handed-instances.md) an argument that holds a function (an object the unit built) has no literal: any value, in the expect dialects
+    const name = shared.spies.get(cb.path), threw = (x) => Object.hasOwn(x, 'threw'), answers = cb.calls.map((x) => (threw(x) ? null : src(restated.length && !broken('spied-answers') ? inputArgs(x.returned, restated) : x.returned))), argsOf = (x) => { const shown = restated.length ? inputArgs(x.args, restated) : x.args; if (JSON.stringify(shown) !== JSON.stringify(x.args)) Object.defineProperty(c, 'callbackArgsRestated', { value: true, configurable: true, writable: true }); return shown.map((a) => (!broken('handed-instances') && JSON.stringify(a ?? null).includes('"$fn"') ? (expectStyle ? 'expect.anything()' : null) : src(a))); }; // null (the recorder dialects): no literal, asserted part by part below // (the lead, design/handed-instances.md) an argument that holds a function (an object the unit built) has no literal: any value, in the expect dialects
     const thrown = cb.calls.some(threw), thunks = () => cb.calls.map((x, j) => (threw(x) ? `() => { throw ${answerSource(x.threw)}; }` : `() => ${answers[j]}`)); // (lane hs-drive-args) a call lean's fake faulted throws in the spy
     if (expectStyle) {
       if (c.heldSpies?.has(cb.path) && !broken('held-spies')) { const chain = cb.calls.map((x, j) => (threw(x) ? `.mockImplementationOnce(() => { throw ${answerSource(x.threw)}; })` : `.mockReturnValueOnce(${answers[j]})`)).join(''); if (chain) pre.push(`${name}${chain};`); } else // (design/held-spies.md) declared already: its answers here
@@ -2763,7 +2763,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
   const assertThrow = (ex, err, awaited) => { const t = thrownMatcher(err, c); if (awaited) async = true; asserts.push(null); return expectStyle ? (awaited ? `await expect((async () => ${ex})()).rejects.toThrow(${t.expect});` : `expect(() => ${ex}).toThrow(${t.expect});`) : (awaited ? `await assert.rejects(async () => ${ex}, ${t.assert});` : `assert.throws(() => ${ex}, ${t.assert});`); };
   const call = `${member?.ctor ? 'new ' : ''}${binding}(${(c.argsShown ?? c.args).map((a) => src(a)).join(', ')})`; // (lane w9al) an input handle by its stub's name; (lane w3e) a constructor unit is constructed
   body.push(...pre);
-  { const recv = receiverLine(c, classBinding, (a) => src(a)); if (recv) body.push(recv); } // (lane w9bj) after the spies its constructor may be handed
+  { const recv = receiverLine(c, classBinding, (a) => src(a)); if (recv) body.push(recv); if (recv) body.push(...heldDriveLines(c, shared, src, typed)); } // (design/held-values.md) the receiver's collection holds what the search made it hold // (lane w9bj) after the spies its constructor may be handed
   if (member?.ctor && !Object.hasOwn(c.outcome, 'threw')) {
     // (lane w3e) a constructor handed a callback: the instance it builds is bound and its fields asserted (below)
     if (c.drives.length) throw refuse('driveShape', 'a constructor that hands out a function');
@@ -2805,7 +2805,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
             c.standIn = true; // (lane hs-builder-callbacks) admitted through a stand-in: the test's case alone, checked again on its literal
           }
         }
-        const ex = `${callee}(${f.args.map((a) => src(a, 'driveWorld')).join(', ')})`, awaited = !!(dv.async || f.out.promise);
+        const ex = `${callee}(${f.args.map((a, ai) => src(heldArgAt(shared, dv.$fn, f, ai) ?? a, 'driveWorld')).join(', ')})`, awaited = !!(dv.async || f.out.promise);
         if (Object.hasOwn(f.out, 'threw')) { if (anyHandle(f.out.threw)) throw refuse('thrownHandle', 'a drive threw a function'); body.push(assertThrow(ex, f.out.threw, awaited)); continue; }
         if (awaited) async = true;
         const fresh = [...handlesIn(f.out.returned)].filter(([h]) => !where.has(h));
@@ -3012,6 +3012,75 @@ function admitsLiteral(spec, shape, defs, d = 0) {
 // boolean, null, what a lookup compares by value) or a handle the test restates (its path: the name of the literal the
 // test declares for it). A deeper place of an argument and a handle the test does not restate are applied in lean's runs
 // and not written. LEAN_BREAK=member-holds-stated: an argument alone, as before
+// (design/held-values.md) A search change `this.<field>` holds `<ref>` makes the receiver's own collection hold one of the
+// run's objects; a Map or a WeakMap with no value of its own maps it to lean's handle `this.<field>[held]` (fake.mjs
+// holdIn). The unit then works through that value (a nested collection's lookup, a store's call). The rule: that handle
+// is one more handle the test restates as the literal of the reads the case made of it (worldOf `made`, inputsOf), the
+// collection takes it after the receiver is built, and a drive's argument the change names is that collection's key: a
+// handle by its literal's name, a plain object declared once and handed to the drive by that name. Before, every request
+// below the value was one no stub answers, and a drive's case never stated the holding at all.
+// LEAN_BREAK=held-values: none of it, as before
+// (design/spied-answers.md) a callback the test spies on (a function the unit's handed-out function was driven with)
+// answered, in lean's run, with a handle of lean's world: the spy returns the literal of the reads the case made of that
+// handle, as a handle any world call answered is restated (worldOf `made`, inputsOf). Before, a read below it was a
+// request no stub answers, and the spy's answer printed a value of the world. LEAN_BREAK=spied-answers: as before
+function spiedAnswers(c, spied) {
+  if (broken('spied-answers') || !spied?.size) return [];
+  const out = [];
+  for (const a of c.world?.answers ?? []) {
+    if (a.op !== 'call' || !spied.has(a.path) || !a.path.startsWith('drive#')) continue; // a callback a drive was handed only: the unit's own argument callbacks keep their rule (tests/new-unit-test.mjs pins a handed-out function that asks the world)
+    const v = a.shown?.returns; const h = v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.$fake === 'string' ? v.$fake : null;
+    if (h && h.startsWith(`${a.path}(`) && !out.includes(h)) out.push(h);
+  }
+  return out;
+}
+const HELD_DRIVE_REF = /^drive(#\d+)(?:\.call(\d+))?\.arg(\d+)$/;
+function heldChangesOf(c) {
+  if (broken('held-values')) return [];
+  const chs = c.recipe?.changes ?? c.heldChanges ?? [];
+  return chs.filter((ch) => ch.op === 'world' && ch.at?.[1] === 'this' && ch.at.length === 3 && typeof ch.at[2] === 'string' && /^[A-Za-z_$][\w$]*$/.test(ch.at[2]) && typeof ch.value === 'string' && ch.value.startsWith('\u0000holds:')).map((ch) => ({ field: ch.at[2], ref: ch.value.slice('\u0000holds:'.length), value: `this.${ch.at[2]}[held]` }));
+}
+// the held values a case's requests reach (a request at a path below one): the handles the stubs gate restates
+function heldValuesAsked(c, w) {
+  const out = [];
+  for (const h of heldChangesOf(c)) if (!out.includes(h.value) && (w?.answers ?? []).some((a) => typeof a.path === 'string' && BELOW.some((x) => a.path.startsWith(`${h.value}${x}`)))) out.push(h.value);
+  return out;
+}
+// the expression of the value the test gives the collection: the held handle's literal when the stubs gate restated it
+const heldValueExpr = (c, field) => (!broken('held-values') && (c.made ?? []).includes(`this.${field}[held]`) ? inputName(`this.${field}[held]`) : 'undefined');
+// the statement that makes the receiver's collection hold the key: with the held value's literal, else member-holds' own text
+const holdingLine = (a, field, key, value) => (value === 'undefined'
+  ? `((c${a}, x${a}) => { if (c instanceof Set || c instanceof WeakSet) c.add(x); else if (c instanceof Map || c instanceof WeakMap) { if (!c.has(x)) c.set(x, undefined); } else if (Array.isArray(c) && !c.includes(x)) c.push(x); })(self.${field}, ${key});`
+  : `((c${a}, x${a}, v${a}) => { if (c instanceof Set || c instanceof WeakSet) c.add(x); else if (c instanceof Map || c instanceof WeakMap) { if (!c.has(x)) c.set(x, v); } else if (Array.isArray(c) && !c.includes(x)) c.push(x); })(self.${field}, ${key}, ${value});`);
+// a drive's case: the holdings its changes name at a drive's argument, each after the receiver is built
+function heldDriveLines(c, shared, src, typed) {
+  if (broken('held-values')) return [];
+  const lines = [], a = typed ? ': any' : '', handles = driveArgHandles(c.drives);
+  shared.heldArgs ??= new Map();
+  for (const h of heldChangesOf(c)) {
+    const m = HELD_DRIVE_REF.exec(h.ref); if (!m) continue;
+    const d = (c.drives ?? []).find((x) => x.$fn === m[1]); if (!d) continue;
+    const j = m[2] === undefined ? 0 : Number(m[2]), i = Number(m[3]);
+    const args = j === 0 ? d.args : d.again?.[j - 1]?.args; if (!Array.isArray(args) || i >= args.length) continue;
+    let key;
+    if (handles.includes(h.ref)) key = inputName(h.ref);
+    else {
+      const v = args[i]; if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).some((k) => k.startsWith('$'))) continue;
+      key = shared.heldArgs.get(h.ref) ?? `held_${h.ref.replace(/[^\w$]+/g, '_')}`;
+      if (!shared.heldArgs.has(h.ref)) { shared.defs.push(`const ${key} = ${src(inputArgs(v, [...handles, ...(c.made ?? [])]))};`); shared.heldArgs.set(h.ref, key); }
+    }
+    lines.push(holdingLine(a, h.field, key, heldValueExpr(c, h.field)));
+  }
+  return lines;
+}
+// the name a drive's form is handed at an argument a holding declared (heldDriveLines), or null
+function heldArgAt(shared, fn, f, ai) {
+  if (!shared.heldArgs?.size) return null;
+  const kind = f.route?.[2], j = f.route?.[3], arg = f.args[ai];
+  if (arg && typeof arg === 'object' && Object.hasOwn(arg, '$undefined')) return null;
+  const name = shared.heldArgs.get(kind === 'again' ? `drive${fn}.call${j + 1}.arg${ai}` : `drive${fn}.arg${ai}`);
+  return name ? { $input: name } : null;
+}
 export function heldRefOf(field, ref, nArgs, exprs = null) {
   if (ref.startsWith('in:')) { let at = null; try { at = JSON.parse(ref.slice(3)); } catch { return null; } return Array.isArray(at) && at.length === 1 && Number.isInteger(at[0]) && at[0] < nArgs ? { field, at } : null; }
   if (broken('member-holds-stated')) return null;
@@ -3026,10 +3095,15 @@ export function literalPlaceRefused(c, declared, imports = null) {
   for (const [p, shape] of c.restatedObjects ?? []) {
     if (shape === 'primitive') continue; // lean's own answer to its coercion
     if (p === 'this' || p.startsWith('this.')) continue; // the receiver the test builds: an object of its fields
-    const replies = !broken('reply-places'), m = (replies ? REPLY_PLACE : PLACE).exec(p), dm = m ? null : (replies ? REPLY_DRIVE_PLACE : DRIVE_PLACE).exec(p);
-    const im = !m && !dm && mods ? importedPlace(p, mods) : null;
-    if (!m && !dm && !im) return `${p}: a handle whose place's type the writer has not read`;
-    if (im) { const w = placeSpec(im.spec, im.segs, decl?.defs); if (w.no) return `${p}: a handle whose place's type the writer has not read (${w.no})`; if (!admitsLiteral(w.sp, shape, decl?.defs)) return `${p}: restated as ${shape === 'list' ? 'a list' : 'an object'} where its declared type (${w.sp.kind}) admits none`; continue; }
+    // (design/redraw-open-places.md) the answer of a spied callback (`<callback>#fn()#k`) is read as the call it is
+    // (`<callback>()#k`): a declared return type is checked as today; where nothing readable constrains the place (no
+    // declaration reached it, or a drive that declares no parameters) it admits the literal as an untyped place does,
+    // and the re-drawn case is still judged by its literal run. LEAN_BREAK=redraw-open-places: refused, as before
+    const open = !broken('redraw-open-places'), spiedAt = open && /#fn\(\)#\d+/.test(p), q = spiedAt ? p.replace(/#fn\(\)#/g, '()#') : p;
+    const replies = !broken('reply-places'), m = (replies ? REPLY_PLACE : PLACE).exec(q), dm = m ? null : (replies ? REPLY_DRIVE_PLACE : DRIVE_PLACE).exec(q);
+    const im = !m && !dm && mods ? importedPlace(q, mods) : null;
+    if (!m && !dm && !im) { if (spiedAt) continue; return `${p}: a handle whose place's type the writer has not read`; }
+    if (im) { const w = placeSpec(im.spec, im.segs, decl?.defs); if (w.no) { if (spiedAt) continue; return `${p}: a handle whose place's type the writer has not read (${w.no})`; } if (!admitsLiteral(w.sp, shape, decl?.defs)) return `${p}: restated as ${shape === 'list' ? 'a list' : 'an object'} where its declared type (${w.sp.kind}) admits none`; continue; }
     // a drive's argument: the handed-out function's declared parameter (handedBody, as driveAdmitted judged it)
     const dp = dm ? c.drivePlaces?.get(dm[1]) : null, k = Number((m ?? dm)[2]);
     const d = dm ? (dp ? { params: dp.params, defs: dp.defs } : null) : m[1] === 'arg' ? decl : c.receiver?.declared;
@@ -3038,9 +3112,9 @@ export function literalPlaceRefused(c, declared, imports = null) {
     if (sp && at.rest) sp = sp.kind === 'array' ? sp.of : sp.kind === 'tuple' ? sp.items[k - d.params.indexOf(at)] ?? null : sp.all || sp.kind === 'opaque' ? ANY : null;
     if (!sp && dm && d?.params?.open && k >= d.params.length) sp = ANY; // (lane hs-fn-drive) past the declaration of a value typed Function or any
     const m3 = (m ?? dm)[3];
-    if (!sp) return `${p}: a handle whose place's type the writer has not read (${dm && !dp ? 'no declared parameters of the drive' : `parameter ${k} undeclared`})`;
+    if (!sp) { if (open && (spiedAt || (dm && !dp))) continue; return `${p}: a handle whose place's type the writer has not read (${dm && !dp ? 'no declared parameters of the drive' : `parameter ${k} undeclared`})`; }
     const segs = m3 ? (replies ? placeSegments(m3) : segmentsOf(m3)) ?? [] : [];
-    { const w = placeSpec(sp, segs, d?.defs); if (w.no) return `${p}: a handle whose place's type the writer has not read (${w.no})`; sp = w.sp; } // (design/reply-places.md)
+    { const w = placeSpec(sp, segs, d?.defs); if (w.no) { if (spiedAt) continue; return `${p}: a handle whose place's type the writer has not read (${w.no})`; } sp = w.sp; } // (design/reply-places.md)
     if (!admitsLiteral(sp, shape, d?.defs)) return `${p}: restated as ${shape === 'list' ? 'a list' : 'an object'} where its declared type (${sp.kind}) admits none`;
   }
   return null;

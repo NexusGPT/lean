@@ -67,7 +67,7 @@ export function behaviouralFake(env, specifier) { return BEHAVIOURAL ? behaviour
 // every global the behavioural fakes hold, by name: the sandbox's globals take them over its own (exec/run.mjs sandbox)
 export function behaviouralGlobals(env) { return BEHAVIOURAL ? behavioural.globalsOf(env) : {}; }
 import { libraryFake, libraryTypeFake } from './fakes/lib/index.mjs';
-import { callsMember, compiledSource, testStandIns } from './called.mjs';
+import { callsMember, boundForMethods, compiledSource, testStandIns } from './called.mjs';
 import { broken } from '../break.mjs'; import { ownValue } from './host-state.mjs'; // (lane m-hard-survivors-host-truth) imported before any window of this module can open
 import { hostHolds } from './world.mjs'; // (lane m-hard-ask-world-holds) what a host member can hold
 import { runnerSurface } from './environment.mjs'; // (lane m-hard-survivors, design/runner-faults.md) a runner's own API never faults
@@ -208,6 +208,7 @@ export function classAnswer(env, name) {
 }
 const WELL_KNOWN = new Set(Object.getOwnPropertyNames(Symbol).map((k) => Symbol[k]).filter((s) => typeof s === 'symbol')); // the language's own protocol keys, shared by every realm
 const worldKind = (v) => (v && (typeof v === 'object' || typeof v === 'function') && v.__isFake ? 'fake' : v === null ? 'null' : v === undefined ? 'undefined' : Array.isArray(v) ? 'list' : v === '' ? 'empty' : v === 0 ? 'zero' : v === false ? 'false' : v === true ? 'true' : 'other');
+const DRIVE_MEMBER = /^drive#\d+(?:\.call\d+)?\.arg\d+(?:\.[^.[\]#]+|\[\d+\])+$/; // (design/drive-draws-answered.md) a member read through a drive's argument
 const HOLDS_MARK = '\u0000holds:'; // (the lead, design/collection-holds.md) run.mjs holdsChanges writes it: the collection holds the run's object at the path after the mark
 const OWN_HANDLE_MARK = '\u0000own-handle'; // (p-reach-guards, design/own-deref-unblock.md) run.mjs ownDerefChanges writes it
 const entryKey = (k) => !!k && typeof k === 'object' && Object.hasOwn(k, 'map'); // (lane hs-member-search) a Map's entry among an edit's keys
@@ -540,6 +541,11 @@ export class Environment {
       else if (u < 0.95) choice = 'false';
       else choice = 'true';
       choice = this.choices?.take('menu',path,choice) ?? choice;
+      // (design/bound-receivers.md) the answer of a call the running statement binds to a name a method is later called
+      // on is a handle or a falsy value, never a truthy non-object (an empty list, true) that passes a truth test and then
+      // throws `x.m is not a function` on lean's account. The writer's path only (siteState.writerTruth); the pair path's
+      // twin waits for its own measurement. LEAN_BREAK=bound-receivers: the menu's value, as before
+      if ((choice === 'list' || choice === 'true') && this.siteState?.writerTruth && !broken('bound-receivers')) { const m = /\.([A-Za-z_$][\w$]*)\(\)#\d+$/.exec(path); if (m && boundForMethods(this.siteState?.current?.site, m[1])) choice = 'fake'; }
       v = choice === 'fake' ? this.fake(path) : WORLD_VALUES[choice]();
     }
     v = this.edited(path, v);
@@ -652,6 +658,20 @@ export class Environment {
     const parsed = sh.jsonKeys?.length && depthOf(path) > 0 && sh.jsonKeys.includes(/\.([A-Za-z_$][\w$]*)$/.exec(path)?.[1]); // (lane hs-state) a member the unit hands to JSON.parse: a JSON text one time in five
     let v = u < 0.4 || (here && this.calledHere(path)) ? this.fake(path) : parsed && u < 0.6 ? JSON_TEXTS[Math.floor(((u - 0.4) / 0.2) * JSON_TEXTS.length)] : pool[Math.min(pool.length - 1, Math.floor(((u - 0.4) / 0.6) * pool.length))];
     if (v === EMPTY_LIST) v = [];
+    // (design/drive-draws-answered.md) a member read through a drive's argument (`drive#k[.callj].argi.<member>...`) is an
+    // answer of the world like any other: listed as answered and untyped (no type reached it), and the recipe's change
+    // at its path applies (a kind, as answer() applies it; an edit, as every answer takes it), so the moves the search
+    // has for a world answer (unblock after a throw, the truth changes, a compare's meet) reach it. What is drawn is
+    // unchanged. LEAN_BREAK=drive-draws-answered: none of it, as before
+    // the writer's path only (siteState.writerTruth, armed by the writer's meets, as the truth rules read it): on the pair
+    // path such a change turned pair library_parse's verdict (tests/reply-parse-reads.mjs red)
+    if (here && !this.loading && this.siteState?.writerTruth && !broken('drive-draws-answered') && DRIVE_MEMBER.test(path)) {
+      const set = this.worldSet?.get(path);
+      if (set === 'fake') v = this.fake(path); else if (set !== undefined && KIND_SET_VALUES.has(set)) v = this.kindSet(path, set);
+      v = this.edited(path, v);
+      if (!isReading()) this.answered.push({ path, kind: worldKind(v) });
+      (this.untyped ??= new Set()).add(path);
+    }
     this.cache.set(path, v);
     return v;
   }
