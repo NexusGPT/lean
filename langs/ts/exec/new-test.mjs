@@ -2872,7 +2872,8 @@ async function replayCase(virtual, c, { spec, seed, ms, load, handedParams = nul
     await new Promise((r) => setImmediate(r)); env.trace.length = 0; env.pending.length = 0; if (broken('w9g7-replay-past-load')) env.calls.clear(); else pastLoad(env);
     const drawn = inputsFor(callSpec, seed, draw, env); const inputs = c.recipe ? freshInput(c.step ? edgeInput(drawn, c.step) : drawn) : c.step ? edgeInput(drawn, c.step) : drawn;
     if (c.recipe && !applyRecipe(inputs, c.recipe)) return { load: 'the searched input could not be made again' }; // (lane w3d) a searched case: its draw with the search's changes, as the search ran it
-    if (Number.isInteger(c.recipe?.world) && !broken('writer-full-world')) { enterWorld(env, callSpec, draw, inputs, c.recipe.world); env.quietFaults = true; } // (design/writer-full-world.md) the draw's full-world tier, as ownSearch.run drew it
+    if (Number.isInteger(c.recipe?.world) && !broken('writer-full-world')) { enterWorld(env, callSpec, draw, inputs, c.recipe.world); env.quietFaults = true; }
+    if ((c.armed || c.recipe) && env.siteState && !broken('replay-armed')) env.siteState.writerTruth = true; // (design/replay-armed.md) the case's run was armed (a draw that kept its meets, a searched run): the replay draws as it did // (design/writer-full-world.md) the draw's full-world tier, as ownSearch.run drew it
     env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
     env.callAnswers = new Map(); handedDraws(env, c.via ? c.via.spec?.handedParams ?? null : handedParams, { standIns: true });
     const kinds = worldKinds(c.recipe); if (kinds.length) env.worldSet = new Map(kinds);

@@ -42,6 +42,7 @@
   "runtime/omitted-defaults": 2,
   "runtime/quiet-pending": 2,
   "runtime/survivor-clock-meets": 2,
+  "runtime/replay-armed": 2,
   "runtime/member-holds-stated": 2,
   "runtime/workspace-closure": 2,
   "runtime/redraw-open-places": 2,
