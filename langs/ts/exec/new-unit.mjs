@@ -1019,9 +1019,12 @@ let fileGlobals = null; // (lane r3-entry) { file, globals }: the runner globals
 let plainEmit = false;
 import { drawSearch, drawnWords, moduleTexts } from './env-draw.mjs'; // (lane m-envload, design/env-draw.md)
 export async function loadCandidate(file, env, options, ms, sources = new Map(), extra = {}) {
-  if (!extra?.plain) return loadCandidateMarked(file, env, options, ms, sources, extra);
-  const was = plainEmit; plainEmit = true;
-  try { return await loadCandidateMarked(file, env, options, ms, sources, extra); } finally { plainEmit = was; }
+  const t0 = stageClock.on ? stageClock.now() : 0; // (design/stage-cpu.md) each load of the unit's module, counted
+  try {
+    if (!extra?.plain) return await loadCandidateMarked(file, env, options, ms, sources, extra);
+    const was = plainEmit; plainEmit = true;
+    try { return await loadCandidateMarked(file, env, options, ms, sources, extra); } finally { plainEmit = was; }
+  } finally { if (stageClock.on) stageClock.loaded(stageClock.now() - t0); }
 }
 async function loadCandidateMarked(file, env, options, ms, sources = new Map(), extra = {}) {
   if (fileGlobals && !extra.globals && path.resolve(file) === fileGlobals.file) extra = { ...extra, globals: fileGlobals.globals };
@@ -1607,6 +1610,7 @@ export async function runNew(opts) {
   if (stageClock.on) { stageClock.take(); stageClock.enter('start'); }
   const r = await runNewInner(opts);
   if (walkStoreDir && process.permission && vm.SourceTextModule && r && typeof r === 'object') r.reachWalks = walksToKeep(); // (walk-store) the child's finished walks, to its parent
+  if (MEASURE_SEARCH && stageClock.on && r && typeof r === 'object') r.records = [...(r.records ?? []), { kind: 'new:stage-cpu', unit: opts.unit, ...stageClock.report() }]; // (design/stage-cpu.md) the measuring aid alone
   if (stageClock.on && vm.SourceTextModule && process.permission) console.error(`lean new-unit-trace ${JSON.stringify({ unit: opts.unit, verdict: r?.verdict ?? null, phases: stageClock.take(), ...(graphStore ? { graph: { ...graphStats } } : {}), ...(walkStoreDir ? { walks: { ...walkStats, kept: walkRegistry.length } } : {}) })}`); // (lane m-speed) the measuring aid (new-test.mjs stageClock): the child's stages
   // (lane w9cy) the row names the environment the unit ran under (exec/environment.mjs environmentRow): the runner, its
   // config, the kind, the setup files loaded, the globals and aliases taken from it; a child's row carries its own
