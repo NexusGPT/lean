@@ -1076,6 +1076,7 @@ async function adviceLabels(add) {
     ['script-runtime-global', scriptRow('runtime', 'script-runtime-global', 'a script for another runtime gets a test that states its global and asserts its console line', [path.join(here, 'script-runtime-global.mjs')], lastLine)],
     ['unread-install', scriptRow('runtime', 'unread-install', 'at a checkout with no install, a declared package the load held is mocked in the written test', [path.join(here, 'unread-install.mjs')], lastLine)],
     ['skip-steps', scriptRow('runtime', 'skip-steps', 'a try skipped for its outcome is still a step', [path.join(here, 'skip-steps.mjs')], lastLine)],
+    ['redraw-own-fields', scriptRow('runtime', 'redraw-own-fields', 'a re-drawn instance is restated by its own fields and a round that changes no text ends the re-draw', [path.join(here, 'redraw-own-fields.mjs')], lastLine)],
     ['host-output', scriptRow('runtime', 'host-output', 'a write to the host output is no request of the world and taints no later test', [path.join(here, 'host-output.mjs')], lastLine)],
     ['own-acts', scriptRow('runtime', 'own-acts', 'the own set-up of a written test is its act, not a request of the world', [path.join(here, 'own-acts.mjs')], lastLine)],
     ['ctor-moves', scriptRow('runtime', 'ctor-moves', 'the constructor arguments of a constructed receiver are places of the search of its member', [path.join(here, 'ctor-moves.mjs')], lastLine)],

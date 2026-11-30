@@ -3156,14 +3156,19 @@ const routeText = (route) => (route[0] === 'outcome' ? 'outcome' : `drive ${rout
 // source (a function the run made or the test's own spy echoed back, a value cut by render's depth bound, a cycle) is
 // asserted by its type (`expect.any(Function)`, `expect.any(Object)`), so the leaves the literals fixed around it (its
 // scalars, keys and lengths) are still asserted; before, one such place ended the re-draw and the case was dropped
-function redrawnValue(was, now, depth = 0, typed = false) {
+// (lane h34-ownacts round 3, design/redraw-own-fields.md) `own`: the value is asserted by toEqual, which compares own
+// enumerable keys and never the object's type, so a rendered instance (fake.mjs render: its own fields and `$proto`, the
+// data its prototype carries) is restated by its own fields; before, `$proto` was printed as a field the value never has,
+// and every round failed the same way. LEAN_BREAK=redraw-own-fields: `$proto` stays, as before
+function redrawnValue(was, now, depth = 0, typed = false, own = false) {
   if (!now || typeof now !== 'object' || depth > 12) return now;
+  if (own && !Array.isArray(now) && Object.hasOwn(now, '$proto') && !Object.keys(now).some((k) => k !== '$proto' && k.startsWith('$'))) { const { $proto, ...fields } = now; now = fields; }
   if (typeof now.$fn === 'string') return handled(was) ? was : typed ? { $any: 'Function' } : { $fn: 'run' };
   if (typed && (Object.hasOwn(now, '$deep') || Object.hasOwn(now, '$cycle'))) return { $any: 'Object' };
   const plain = (x) => !!x && typeof x === 'object' && !Object.keys(x).some((k) => k.startsWith('$'));
-  if (Array.isArray(now)) return now.map((x, i) => redrawnValue(Array.isArray(was) ? was[i] : undefined, x, depth + 1, typed));
+  if (Array.isArray(now)) return now.map((x, i) => redrawnValue(Array.isArray(was) ? was[i] : undefined, x, depth + 1, typed, own));
   if (!plain(now)) return now; // a tagged leaf ($date, $map, $error, ...) as rendered
-  return Object.fromEntries(Object.entries(now).map(([k, x]) => [k, redrawnValue(plain(was) && !Array.isArray(was) ? was[k] : undefined, x, depth + 1, typed)]));
+  return Object.fromEntries(Object.entries(now).map(([k, x]) => [k, redrawnValue(plain(was) && !Array.isArray(was) ? was[k] : undefined, x, depth + 1, typed, own)]));
 }
 // (lane hs-stable-assertions, shape A) `was` with each leaf where `now` differs asserted by its type: null when they differ
 // in no leaf, or in shape (a key, a length, a tag, a type), which no type assertion makes equal
@@ -4469,7 +4474,8 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
   // its passing run completed (the probes), and its mutants are judged by its test's run (literalRun). The case's own
   // reading stays (`handleReached`). Against the candidate only: an exported sibling's run (needsExport) has no probes.
   // LEAN_BREAK=hs-literal-redraw: the case is dropped, as before
-  const unprintableTyped = (DIALECT[dialect] ?? DIALECT.vitest).style === 'expect' && !broken('hs-stable-unprintable'); // (lane hs-stable-assertions, shape B)
+  const unprintableTyped = (DIALECT[dialect] ?? DIALECT.vitest).style === 'expect' && !broken('hs-stable-unprintable');
+  const ownFields = (DIALECT[dialect] ?? DIALECT.vitest).style === 'expect' && !broken('redraw-own-fields'); // (design/redraw-own-fields.md) toEqual: own keys only // (lane hs-stable-assertions, shape B)
   const redraw = async (c, built, r) => {
     if (broken('hs-literal-redraw') || needsExport || scripted || !built?.asserts) return false;
     { const no = literalPlaceRefused(c, declared, spec?.imports ?? null); if (no) { reobserved.untyped++; reobserved.untypedFirst ??= no.slice(0, 200); if (MEASURE_SEARCH) reobserved.untypedBody = String(built?.text ?? '').split('\ndescribe(').slice(1).join('\ndescribe(').slice(0, 6000); return false; } } // (lane hs-coerced-handles) a literal no value of its place
@@ -4478,11 +4484,13 @@ async function writeRoute({ candidate, loadWorld: expectedLoad = null, publicCal
       const o = r.outcomes.find((x) => x.test === built.names[0]);
       if (!o || o.outcome !== 'failed' || !Number.isInteger(o.index) || !Object.hasOwn(o, 'actual')) break;
       const route = built.asserts[0]?.[o.index]; if (!route) break; // a throw, a spy's call, a receiver field: no value to re-draw
-      const was = valueAt(c, route), now = redrawnValue(was, o.actual, 0, unprintableTyped);
+      const was = valueAt(c, route), now = redrawnValue(was, o.actual, 0, unprintableTyped, ownFields);
       if (was === undefined || holdsWorld(withoutHandles(now))) break;
       setValueAt(c, route, now); notes.push({ at: routeText(route), ...firstDifference(was, now) }); Object.defineProperty(notes.at(-1), 'route', { value: JSON.stringify(route), enumerable: false }); c.redrawn = notes;
       if (c.handed) { const u = usableCase(c, { ...optsOf(c), stubbed: !broken('new-test-drive-stubs') }); if (!u.ok) break; }
-      try { built = textOf([c]); r = await checkOf(built); } catch { break; }
+      // (design/redraw-own-fields.md) a round whose text is the text that just failed ends the re-draw: run again on a fresh
+      // load it fails the same way. LEAN_BREAK=redraw-same-text: it runs, up to REDRAWS rounds, as before
+      try { const failed = built.text; built = textOf([c]); if (built.text === failed && !broken('redraw-same-text')) break; r = await checkOf(built); } catch { break; }
       const p = r.outcomes.find((x) => x.test === built.names[0]);
       if (r.s.selected === 1 && r.s.passed === 1 && Array.isArray(p?.reached)) { c.literal = true; c.redrawn = notes; c.handleReached = c.reached; c.reached = p.reached; return true; }
     }
