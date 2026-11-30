@@ -131,7 +131,7 @@ function memberEscape(S, name, decl) {
     else if (ts.isElementAccessExpression(n)) {
       const k = n.argumentExpression;
       if (ts.isStringLiteralLike(k) || ts.isNumericLiteral(k)) { if (k.text === name && !isCallee(n)) why = `member ${name} read as a value`; }
-      else if (!symbolKey(S, k) && typeHolds(S, S.checker.getTypeAtLocation(n.expression), name)) why = `computed read on a value that may hold ${name}`;
+      else if (!symbolKey(S, k) && !numberKey(S, k, name) && typeHolds(S, S.checker.getTypeAtLocation(n.expression), name)) why = `computed read on a value that may hold ${name}`;
     } else if (ts.isStringLiteralLike(n) && n.text === name && !(ts.isElementAccessExpression(n.parent) && n.parent.argumentExpression === n) && !(ts.isPropertyAssignment(n.parent) && n.parent.name === n) && !ts.isModuleDeclaration(n.parent) && !(n.parent.moduleSpecifier === n) && !isTypePosition(n)) why = `key ${name} spelled as a string`; // a key handed to the world (a path, a method name) can come back as the member
     else if (ts.isBindingElement(n) && ts.isObjectBindingPattern(n.parent) && ((n.propertyName && memberName({ name: n.propertyName }) === name) || (!n.propertyName && ts.isIdentifier(n.name) && n.name.text === name))) why = `member ${name} destructured`;
   });
@@ -153,7 +153,7 @@ function classEscape(S, cls) {
         ts.isBinaryExpression(p) && p.right === n && p.operatorToken.kind === K.EqualsToken && cjsWriteHead(p.left.expression ?? p.left) ||
         ts.isTypeQueryNode(p) || ts.isQualifiedName(p);
       if (!ok) why = `class ${cls.name.text} used as a value`;
-    } else if ((ts.isPropertyAccessExpression(n) && n.name.text === 'constructor') || (ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression) && n.argumentExpression.text === 'constructor')) why = '.constructor read';
+    } else if (((ts.isPropertyAccessExpression(n) && n.name.text === 'constructor') || (ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression) && n.argumentExpression.text === 'constructor')) && !inertCtorUse(S, n)) why = '.constructor read'; // (lane h34-proof) constructor-inert
     else if (n.kind === K.ThisKeyword) { const c = ts.getThisContainer(n, false, false); if (c && c.modifiers?.some(m => m.kind === K.StaticKeyword) || c && ts.isClassStaticBlockDeclaration(c)) why = 'static receiver is the class'; }
     else if (ts.isDecorator(n)) { const e = ts.isCallExpression(n.expression) ? n.expression.expression : n.expression; const id = ts.isIdentifier(e) ? e : ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) ? e.expression : null; const d = id && S.checker.getSymbolAtLocation(id)?.declarations?.[0]; if (!id || d && d.getSourceFile() === S.sf && !ts.isImportSpecifier(d) && !ts.isImportClause(d) && !ts.isNamespaceImport(d)) why = 'decorator declared in this module receives the class'; }
   });
@@ -462,6 +462,294 @@ const numberTyped = (S, e) => {
 const libGlobal = (S, id, name) => ts.isIdentifier(id) && id.text === name && libDeclared(S, S.checker.getSymbolAtLocation(id)?.declarations);
 const symOf = (S, n) => n && ts.isIdentifier(n) ? S.checker.getSymbolAtLocation(n) : null;
 const lineOf = (S, n) => S.sf.getLineAndCharacterOfPosition(n.getStart()).line + 1;
+// (lane h34-proof, design/stable-member-reads.md) four readings for a loop's end over a typed array the unit built,
+// each naming the ground it stands on:
+// - number-key (sound for every input): a computed key that is a number by construction (numberByConstruction) names
+//   an index, never a member whose name is no number's text, so memberEscape's refusal of a computed read on an open
+//   value does not apply to it. LEAN_BREAK=number-key: such a read refuses, as before
+// - constructor-inert (sound for every input): a `.constructor` read whose value is only compared strictly, a `new`
+//   target, a member-access base, an `instanceof` right side, a key looked up in a Map or WeakMap the module built and
+//   only looks up in, or a const holding it used only so, never flows as a value: these are the uses classEscape allows
+//   the class binding itself, plus the lookup. LEAN_BREAK=constructor-inert: every `.constructor` read refuses, as before
+// - fresh-typed-end (sound for every input): endIteration's X is a typed array the unit built (`new T(...)`, T a
+//   default-library typed array constructor) on every path that reaches the loop (typedFresh, a path model over the
+//   unit's own statements), and the loop touches X only by `X.length` and by a number key. Past its length a typed array
+//   reads undefined without the prototype chain, and its length is the engine's (the assumption TYPED_FRESH, named).
+//   LEAN_BREAK=fresh-typed-end: off
+// - stable-member-reads (sound under the assumption STABLE_READS, named in the certificate only when the proof needed
+//   it): in the path model two reads of one member of one binding with no write, call or construction between give one
+//   value. The model runs first without it; only when that fails does it run with it, and a proof so made lists it.
+//   LEAN_BREAK=stable-member-reads: every member read is its own value
+export const STABLE_READS = 'stable member reads: a property read of an input gives the same value each time it is read with no write between (no accessor, Proxy or implicitly run code changes a member between two reads)';
+export const TYPED_FRESH = 'a typed array the unit built with a default-library constructor reads undefined past its length, and its length is the engine\'s (%TypedArray%.prototype.length)';
+const TYPED_CTORS = new Set(['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float16Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array']);
+const typedCtor = (S, id) => ts.isIdentifier(id) && TYPED_CTORS.has(id.text) && libDeclared(S, S.checker.getSymbolAtLocation(id)?.declarations);
+const ASSIGN = (k) => k >= K.FirstAssignment && k <= K.LastAssignment;
+const STEP = (n) => (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === K.PlusPlusToken || n.operator === K.MinusMinusToken);
+// may this reference of a binding write it? false only where the reference is read and nothing else (a context not
+// listed counts as a write: a destructuring target, a for-in head, an object literal's value)
+const refWritten = (id) => {
+  if (isTypePosition(id)) return false;
+  let x = id;
+  while (ts.isParenthesizedExpression(x.parent) || ts.isAsExpression(x.parent) || ts.isNonNullExpression(x.parent) || ts.isTypeAssertionExpression(x.parent) || ts.isSatisfiesExpression(x.parent)) x = x.parent;
+  const p = x.parent;
+  if (ts.isBinaryExpression(p)) return p.left === x && ASSIGN(p.operatorToken.kind);
+  if (ts.isPrefixUnaryExpression(p) || ts.isPostfixUnaryExpression(p)) return STEP(p);
+  if ((ts.isElementAccessExpression(p) && p.argumentExpression === x) || (ts.isPropertyAccessExpression(p) && p.expression === x) || (ts.isElementAccessExpression(p) && p.expression === x)) return false;
+  if (ts.isConditionalExpression(p) || ts.isCallExpression(p) || ts.isNewExpression(p) || ts.isReturnStatement(p) || ts.isIfStatement(p) || ts.isTemplateSpan(p) || ts.isExpressionStatement(p) || ts.isSwitchStatement(p) || ts.isCaseClause(p) || ts.isTypeOfExpression(p) || ts.isVoidExpression(p) || ts.isAwaitExpression(p) || ts.isThrowStatement(p) || ts.isWhileStatement(p) || ts.isDoStatement(p)) return false;
+  if (ts.isVariableDeclaration(p) && p.initializer === x) return false;
+  if (ts.isForStatement(p) && (p.condition === x || p.incrementor === x)) return false;
+  if ((ts.isForOfStatement(p) || ts.isForInStatement(p)) && p.expression === x) return false;
+  return true;
+};
+// a number by construction: a numeric literal; a conditional of two; a let or const of this file whose initialiser is
+// one and whose every write is ++, --, += or -= of a numeric literal, or = of another (a cycle of such writes keeps
+// every value a number, by induction over the run)
+const numberByConstruction = (S, e, seen = new Set()) => {
+  e = unparenOnly(e);
+  if (ts.isNumericLiteral(e)) return true;
+  if (ts.isConditionalExpression(e)) return numberByConstruction(S, e.whenTrue, seen) && numberByConstruction(S, e.whenFalse, seen);
+  if (!ts.isIdentifier(e)) return false;
+  const sym = S.checker.getSymbolAtLocation(e), d = sym?.declarations?.length === 1 ? sym.declarations[0] : null;
+  if (!d || d.getSourceFile() !== S.sf || !ts.isVariableDeclaration(d) || !ts.isIdentifier(d.name) || !d.initializer || !ts.isVariableDeclarationList(d.parent) || !(d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) return false;
+  if (seen.has(sym)) return true;
+  seen.add(sym);
+  if (!numberByConstruction(S, d.initializer, seen)) return false;
+  let ok = true;
+  walk(S.sf, (n) => {
+    if (!ok || !ts.isIdentifier(n) || n === d.name || S.checker.getSymbolAtLocation(n) !== sym || !refWritten(n)) return;
+    let x = n; while (ts.isParenthesizedExpression(x.parent)) x = x.parent;
+    const p = x.parent;
+    if (STEP(p)) return;
+    if (ts.isBinaryExpression(p) && p.left === x) {
+      const op = p.operatorToken.kind;
+      if ((op === K.PlusEqualsToken || op === K.MinusEqualsToken) && ts.isNumericLiteral(unparenOnly(p.right))) return;
+      if (op === K.EqualsToken && numberByConstruction(S, p.right, seen)) return;
+    }
+    ok = false;
+  });
+  return ok;
+};
+// a number's text: digits (with a sign, a point or an exponent), NaN or Infinity; a member named otherwise is never
+// the key a number converts to
+const NUMBER_TEXT = /^(-?\d|NaN$|-?Infinity$)/;
+const numberKey = (S, k, name) => !broken('number-key') && !NUMBER_TEXT.test(name) && numberByConstruction(S, k);
+// a const of this file bound to `new Map(...)` or `new WeakMap(...)` of the default library, every reference of which
+// is the receiver of its own get, has or set (no own property can shadow them, no entry is ever read out as a key)
+const lookupMap = (S, id) => {
+  id = unparenOnly(id);
+  if (!ts.isIdentifier(id)) return false;
+  const sym = S.checker.getSymbolAtLocation(id), d = sym?.declarations?.length === 1 ? sym.declarations[0] : null;
+  if (!d || d.getSourceFile() !== S.sf || !ts.isVariableDeclaration(d) || !ts.isIdentifier(d.name) || !d.initializer || !ts.isVariableDeclarationList(d.parent) || !(d.parent.flags & ts.NodeFlags.Const)) return false;
+  const init = unparenOnly(d.initializer);
+  if (!ts.isNewExpression(init) || !(libGlobal(S, unparenOnly(init.expression), 'Map') || libGlobal(S, unparenOnly(init.expression), 'WeakMap'))) return false;
+  let ok = true;
+  walk(S.sf, (n) => {
+    if (!ok || !ts.isIdentifier(n) || n === d.name || S.checker.getSymbolAtLocation(n) !== sym || isTypePosition(n)) return;
+    const p = n.parent;
+    ok = ts.isPropertyAccessExpression(p) && p.expression === n && !p.questionDotToken && ['get', 'has', 'set'].includes(p.name.text) && ts.isCallExpression(p.parent) && p.parent.expression === p && !p.parent.questionDotToken;
+  });
+  return ok;
+};
+// a `.constructor` read (or a const holding one, depth 1) whose value is used only where it cannot flow as a value
+const CTOR_REFLECT = new Set(['toString', 'toLocaleString', 'valueOf', 'call', 'apply', 'bind', 'constructor', 'caller', 'arguments']);
+const inertCtorUse = (S, n, depth = 0) => {
+  if (broken('constructor-inert')) return false;
+  let x = n; while (ts.isParenthesizedExpression(x.parent)) x = x.parent;
+  const p = x.parent;
+  if (ts.isBinaryExpression(p) && (p.operatorToken.kind === K.EqualsEqualsEqualsToken || p.operatorToken.kind === K.ExclamationEqualsEqualsToken)) return true;
+  if (ts.isBinaryExpression(p) && p.operatorToken.kind === K.InstanceOfKeyword && p.right === x) return true;
+  if (ts.isNewExpression(p) && p.expression === x) return true;
+  // a member read of it, never one that prints the function's source (`toString`) or hands the function itself back
+  if (ts.isPropertyAccessExpression(p) && p.expression === x && !CTOR_REFLECT.has(p.name.text) && !(ts.isBinaryExpression(p.parent) && p.parent.left === p && ASSIGN(p.parent.operatorToken.kind)) && !STEP(p.parent) && !ts.isDeleteExpression(p.parent)) return true;
+  if (ts.isCallExpression(p) && !p.questionDotToken && p.arguments.length === 1 && p.arguments[0] === x && ts.isPropertyAccessExpression(p.expression) && !p.expression.questionDotToken && (p.expression.name.text === 'get' || p.expression.name.text === 'has') && lookupMap(S, p.expression.expression)) return true;
+  if (depth === 0 && ts.isVariableDeclaration(p) && p.initializer === x && ts.isIdentifier(p.name) && ts.isVariableDeclarationList(p.parent) && (p.parent.flags & ts.NodeFlags.Const)) {
+    const sym = S.checker.getSymbolAtLocation(p.name);
+    let all = true;
+    walk(S.sf, (m) => { if (all && ts.isIdentifier(m) && m !== p.name && S.checker.getSymbolAtLocation(m) === sym && !isTypePosition(m)) all = inertCtorUse(S, m, 1); });
+    return all;
+  }
+  return false;
+};
+// the loop touches X only by `X.length` (read) and by a number key (read or write; a typed array's numeric key never
+// reaches the prototype chain, and no own `length` or prototype change can be made by them)
+const freshLoopUses = (S, X, loop) => {
+  let ok = true;
+  walk(loop, (n) => {
+    if (!ok || !ts.isIdentifier(n) || symOf(S, n) !== X) return;
+    let x = n; while (ts.isParenthesizedExpression(x.parent)) x = x.parent;
+    const p = x.parent;
+    if (ts.isPropertyAccessExpression(p) && p.expression === x && !p.questionDotToken && p.name.text === 'length' && !(ts.isBinaryExpression(p.parent) && p.parent.left === p && ASSIGN(p.parent.operatorToken.kind)) && !STEP(p.parent) && !ts.isDeleteExpression(p.parent)) return;
+    if (ts.isElementAccessExpression(p) && p.expression === x && !p.questionDotToken && !ts.isDeleteExpression(p.parent) && numberByConstruction(S, p.argumentExpression)) return;
+    ok = false;
+  });
+  return ok;
+};
+// The path model (typedFresh): from X's declaration (or the unit's start, X a parameter) to the loop, through the
+// blocks and if arms that hold it, the unit's own statements run over a small set of values: the default-library
+// typed array constructors the region names, booleans, and atoms (a value the model does not take apart: its class,
+// one of those constructors or another value truthy or falsy, is chosen once per atom; every choice is explored).
+// A const, or a binding written nowhere, is one atom per run. Under stable reads, `B.m` (B such a binding or X) is one
+// atom until a write, call, construction, delete, await or yield runs (the epoch). An expression outside the model is
+// an atom; when it names X, a fresh X has escaped. `X = new T(...)` with T a typed array constructor makes X fresh. An
+// if decides by its test (both arms when the test is open); a return, throw, break or continue leaves the region. An
+// if on the path must take the arm holding the loop. Proved when every explored run that reaches the loop has X fresh,
+// and at least one reaches it.
+const MODEL_RUNS = 200000;
+function explorePaths(S, X, loop, stable) {
+  const unit = S.unit.node, d = X.declarations?.length === 1 ? X.declarations[0] : null;
+  if (!d || d.getSourceFile() !== S.sf || d.pos < unit.pos || d.end > unit.end || !unit.body || !ts.isBlock(unit.body)) return false;
+  const param = ts.isParameter(d);
+  let top, start;
+  if (param && d.parent === unit && ts.isIdentifier(d.name)) { top = unit.body; start = -1; }
+  else if (ts.isVariableDeclaration(d) && ts.isIdentifier(d.name) && ts.isVariableDeclarationList(d.parent) && (d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) && ts.isVariableStatement(d.parent.parent) && ts.isBlock(d.parent.parent.parent)) { top = d.parent.parent.parent; start = top.statements.indexOf(d.parent.parent); }
+  else return false;
+  let named = false; // a closure of the unit that names X may run at any time
+  walk(unit.body, (n) => { if (!named && ts.isIdentifier(n) && n !== d.name && symOf(S, n) === X && ts.findAncestor(n.parent, ts.isFunctionLike) !== unit) named = true; });
+  if (named) return false;
+  const path = [];
+  let x = loop;
+  while (x && x !== top) { path.unshift(x); x = x.parent; }
+  if (x !== top || top.statements.indexOf(path[0]) <= start) return false;
+  for (let i = 0; i < path.length - 1; i++) {
+    const a = path[i], b = path[i + 1];
+    if (!(ts.isBlock(a) || (ts.isIfStatement(a) && (a.thenStatement === b || a.elseStatement === b)))) return false;
+  }
+  const names = new Set();
+  walk(top, (n) => { if (ts.isIdentifier(n) && typedCtor(S, n)) names.add(n.text); });
+  const classes = [...names, 'OT', 'OF'];
+  const symIds = new Map(), sid = (s) => { if (!symIds.has(s)) symIds.set(s, symIds.size); return symIds.get(s); };
+  const stableMemo = new Map();
+  const stableBinding = (sym) => {
+    if (!sym) return false;
+    if (stableMemo.has(sym)) return stableMemo.get(sym);
+    const dd = sym.declarations?.length === 1 ? sym.declarations[0] : null;
+    let ok = !!dd && dd.getSourceFile() === S.sf && (ts.isParameter(dd) || ts.isVariableDeclaration(dd)) && ts.isIdentifier(dd.name);
+    if (ok && !(ts.isVariableDeclaration(dd) && ts.isVariableDeclarationList(dd.parent) && (dd.parent.flags & ts.NodeFlags.Const))) walk(S.sf, (n) => { if (ok && ts.isIdentifier(n) && n !== dd.name && S.checker.getSymbolAtLocation(n) === sym && refWritten(n)) ok = false; });
+    stableMemo.set(sym, ok);
+    return ok;
+  };
+  const BARRIER = (n) => { let b = false; walk(n, (y) => { if (!b && (ts.isCallExpression(y) || ts.isNewExpression(y) || ts.isTaggedTemplateExpression(y) || ts.isDeleteExpression(y) || ts.isAwaitExpression(y) || ts.isYieldExpression(y) || (ts.isBinaryExpression(y) && ASSIGN(y.operatorToken.kind)) || STEP(y))) b = true; }); return b; };
+  const run = (choose) => {
+    let epoch = 0, version = 0, atoms = 0, xs = param ? { k: 'input', v: 0 } : null;
+    const env = new Map(), memo = new Map(), cls = new Map();
+    const atom = () => ({ k: 'atom', id: atoms++ });
+    const keyed = (key) => { if (!memo.has(key)) memo.set(key, atom()); return memo.get(key); };
+    const norm = (v) => {
+      if (v.k !== 'atom') return v;
+      if (!cls.has(v.id)) cls.set(v.id, classes[choose(classes.length)]);
+      const c = cls.get(v.id);
+      return c === 'OT' || c === 'OF' ? { k: 'other', t: c === 'OT' } : { k: 'ctor', name: c };
+    };
+    const truthy = (v) => { v = norm(v); return v.k === 'ctor' ? true : v.k === 'bool' ? v.b : v.t; };
+    const eq = (a, b) => {
+      a = norm(a); b = norm(b);
+      if (a.k === 'ctor' && b.k === 'ctor') return a.name === b.name;
+      if (a.k === 'bool' && b.k === 'bool') return a.b === b.b;
+      if (a.k === 'ctor' || b.k === 'ctor') return false; // a constructor against a boolean or a value other than every one named
+      return choose(2) === 1; // two values the model does not know apart (a NaN is not equal to itself)
+    };
+    const opaque = (n) => {
+      if (BARRIER(n)) epoch++;
+      walk(n, (y) => { if (ts.isIdentifier(y) && symOf(S, y) === X) { const p = y.parent; if (!(ts.isPropertyAccessExpression(p) && p.expression === y && !(ts.isBinaryExpression(p.parent) && p.parent.left === p && ASSIGN(p.parent.operatorToken.kind)) && !STEP(p.parent) && !ts.isDeleteExpression(p.parent) && !(ts.isCallExpression(p.parent) && p.parent.expression === p))) xs = { k: 'unknown' }; } });
+      return atom();
+    };
+    const read = (base, m) => {
+      const s = symOf(S, base);
+      if (s === X) return xs && xs.k === 'input' && stable ? keyed(`x${xs.v}.${m}@${epoch}`) : atom();
+      return stable && stableBinding(s) ? keyed(`b${sid(s)}.${m}@${epoch}`) : atom();
+    };
+    const ev = (e) => {
+      e = unparenOnly(e);
+      if (e.kind === K.TrueKeyword || e.kind === K.FalseKeyword) return { k: 'bool', b: e.kind === K.TrueKeyword };
+      if (ts.isIdentifier(e)) {
+        if (typedCtor(S, e)) return { k: 'ctor', name: e.text };
+        const s = symOf(S, e);
+        if (s === X) return atom();
+        if (env.has(s)) return env.get(s);
+        return stableBinding(s) ? keyed(`v${sid(s)}`) : atom();
+      }
+      if (ts.isPropertyAccessExpression(e) && !e.questionDotToken && ts.isIdentifier(e.expression) && ts.isIdentifier(e.name)) return read(e.expression, e.name.text);
+      if (ts.isPrefixUnaryExpression(e) && e.operator === K.ExclamationToken) return { k: 'bool', b: !truthy(ev(e.operand)) };
+      if (ts.isConditionalExpression(e)) return truthy(ev(e.condition)) ? ev(e.whenTrue) : ev(e.whenFalse);
+      if (ts.isBinaryExpression(e)) {
+        const op = e.operatorToken.kind;
+        if (op === K.AmpersandAmpersandToken || op === K.BarBarToken) { const l = ev(e.left); return truthy(l) === (op === K.AmpersandAmpersandToken) ? ev(e.right) : l; }
+        if (op === K.EqualsEqualsEqualsToken || op === K.ExclamationEqualsEqualsToken) { const l = ev(e.left), r = ev(e.right), q = eq(l, r); return { k: 'bool', b: op === K.EqualsEqualsEqualsToken ? q : !q }; }
+      }
+      return opaque(e);
+    };
+    const assignX = (rhs) => {
+      rhs = unparenOnly(rhs);
+      if (ts.isNewExpression(rhs)) {
+        const c = norm(ev(rhs.expression));
+        for (const a of rhs.arguments ?? []) opaque(a);
+        epoch++;
+        xs = c.k === 'ctor' ? { k: 'fresh' } : { k: 'unknown' };
+        return;
+      }
+      ev(rhs);
+      xs = { k: 'input', v: ++version };
+    };
+    const EXIT = 'exit', NEXT = 'next';
+    const stmt = (s) => {
+      if (ts.isBlock(s)) { for (const t of s.statements) if (stmt(t) === EXIT) return EXIT; return NEXT; }
+      if (ts.isEmptyStatement(s)) return NEXT;
+      if (ts.isVariableStatement(s)) {
+        for (const v of s.declarationList.declarations) {
+          if (!ts.isIdentifier(v.name)) { opaque(v); continue; }
+          const sym = symOf(S, v.name);
+          if (sym === X) { if (v.initializer) assignX(v.initializer); else xs = { k: 'input', v: ++version }; continue; }
+          const val = v.initializer ? ev(v.initializer) : atom();
+          if (stableBinding(sym)) env.set(sym, val);
+        }
+        return NEXT;
+      }
+      if (ts.isExpressionStatement(s)) {
+        const e = unparenOnly(s.expression);
+        if (ts.isBinaryExpression(e) && e.operatorToken.kind === K.EqualsToken && ts.isIdentifier(unparenOnly(e.left)) && symOf(S, unparenOnly(e.left)) === X) { assignX(e.right); return NEXT; }
+        opaque(e);
+        return NEXT;
+      }
+      if (ts.isIfStatement(s)) return truthy(ev(s.expression)) ? stmt(s.thenStatement) : s.elseStatement ? stmt(s.elseStatement) : NEXT;
+      if (ts.isReturnStatement(s) || ts.isThrowStatement(s)) { if (s.expression) opaque(s.expression); return EXIT; }
+      if (ts.isBreakStatement(s) || ts.isContinueStatement(s)) return EXIT;
+      opaque(s);
+      return NEXT;
+    };
+    const block = (b, upto, from) => { for (let i = from; i < b.statements.length && b.statements[i] !== upto; i++) if (stmt(b.statements[i]) === EXIT) return false; return true; };
+    if (!param && stmt(top.statements[start]) === EXIT) return 'pruned';
+    if (!block(top, path[0], start + 1)) return 'pruned';
+    for (let i = 0; i < path.length - 1; i++) {
+      const a = path[i], b = path[i + 1];
+      if (ts.isBlock(a)) { if (!block(a, b, 0)) return 'pruned'; continue; }
+      if (truthy(ev(a.expression)) !== (a.thenStatement === b)) return 'pruned';
+    }
+    return xs && xs.k === 'fresh' ? 'fresh' : 'fail';
+  };
+  const choices = [];
+  let runs = 0, reached = 0;
+  for (;;) {
+    let pos = 0;
+    const choose = (n) => { if (pos < choices.length) return choices[pos++].i; choices.push({ i: 0, n }); pos++; return 0; };
+    const r = run(choose);
+    if (r === 'fail') return false;
+    if (r === 'fresh') reached++;
+    if (++runs > MODEL_RUNS) return false;
+    choices.length = pos;
+    while (choices.length && choices[choices.length - 1].i === choices[choices.length - 1].n - 1) choices.pop();
+    if (!choices.length) break;
+    choices[choices.length - 1].i++;
+  }
+  return reached > 0;
+}
+// X is a fresh typed array at the loop: { stable } (whether the proof needed stable member reads), or null
+const typedFresh = (S, X, loop) => {
+  if (broken('fresh-typed-end')) return null;
+  if (explorePaths(S, X, loop, false)) return { stable: false };
+  if (!broken('stable-member-reads') && explorePaths(S, X, loop, true)) return { stable: true };
+  return null;
+};
 // nan-number: the parent's site p and the candidate's c, either way round
 function nanNumber(P, C, p, c) {
   const form = (S, n) => {
@@ -481,7 +769,7 @@ function nanNumber(P, C, p, c) {
 // the body of a loop's extra iteration read with X[i] undefined: true when every statement it runs is decided and does
 // nothing. Values: U (undefined, known), V (some value, read without effect). An expression is read when it can run no
 // code (no call, no write, no getter but an array's own elements and length), a condition decided when its truth is known
-function inertBody(S, body, X, I, loop) {
+function inertBody(S, body, X, I, loop, xFresh = false) {
   const U = 'U', V = 'V', env = new Map();
   const before = n => { const s = symOf(S, n); const d = s?.declarations?.[0]; return !!d && (ts.isParameter(d) || ts.isImportSpecifier(d) || ts.isImportClause(d) || ts.isNamespaceImport(d) || (ts.isVariableDeclaration(d) && d.end <= loop.pos) || ts.isFunctionDeclaration(d)); };
   const value = n => {
@@ -492,7 +780,7 @@ function inertBody(S, body, X, I, loop) {
       if (symOf(S, n.expression) === X) return U;
       return pastEndUndefined(S, n.expression) && value(n.expression) ? V : null;
     }
-    if (ts.isPropertyAccessExpression(n) && !n.questionDotToken && n.name.text === 'length' && ts.isIdentifier(n.expression) && pastEndUndefined(S, n.expression)) return value(n.expression) ? V : null;
+    if (ts.isPropertyAccessExpression(n) && !n.questionDotToken && n.name.text === 'length' && ts.isIdentifier(n.expression) && (pastEndUndefined(S, n.expression) || (xFresh && symOf(S, n.expression) === X))) return value(n.expression) ? V : null;
     const t = truth(n);
     return t === null ? null : V;
   };
@@ -562,7 +850,11 @@ function endIteration(P, C, p, c) {
     const I = symOf(S, ds[0].name);
     if (!ts.isIdentifier(n.left) || symOf(S, n.left) !== I || !ts.isPropertyAccessExpression(n.right) || n.right.questionDotToken || n.right.name.text !== 'length' || !ts.isIdentifier(n.right.expression)) return null;
     const X = symOf(S, n.right.expression);
-    if (!X || !pastEndUndefined(S, n.right.expression)) return null;
+    if (!X) return null;
+    // (lane h34-proof) X untyped or a typed array: the unit built it fresh on every path to the loop, touched there only by
+    // its length and number keys
+    let fresh = null;
+    if (!pastEndUndefined(S, n.right.expression)) { if (!freshLoopUses(S, X, loop)) return null; fresh = typedFresh(S, X, loop); if (!fresh) return null; }
     const inc = loop.incrementor;
     const step = inc && ((ts.isPostfixUnaryExpression(inc) || ts.isPrefixUnaryExpression(inc)) && inc.operator === K.PlusPlusToken && symOf(S, inc.operand) === I ||
       ts.isBinaryExpression(inc) && inc.operatorToken.kind === K.PlusEqualsToken && symOf(S, inc.left) === I && ts.isNumericLiteral(inc.right) && inc.right.text === '1');
@@ -573,13 +865,16 @@ function endIteration(P, C, p, c) {
       if (target && [I, X].includes(symOf(S, target))) written = true;
     });
     if (written) return null;
-    if (!broken('hs-dead-change-inert') && !inertBody(S, loop.statement, X, I, loop)) return null;
-    return { X: n.right.expression.getText(), i: n.left.getText() };
+    if (!broken('hs-dead-change-inert') && !inertBody(S, loop.statement, X, I, loop, !!fresh)) return null;
+    return { X: n.right.expression.getText(), i: n.left.getText(), fresh };
   };
   const a = read(P, p), b = read(C, c);
   if (!a || !b) return null;
+  const fresh = a.fresh || b.fresh, stable = !!(a.fresh?.stable || b.fresh?.stable);
   return { rule: 'end-iteration', line: lineOf(C, c), parent: p.getText(), candidate: c.getText(),
-    words: `the extra iteration at \`${a.i} === ${a.X}.length\` reads \`${a.X}[${a.i}]\` past the end (undefined) and its body does nothing with it` };
+    ...(fresh ? { assumptions: [TYPED_FRESH, ...(stable ? [STABLE_READS] : [])] } : {}),
+    words: fresh ? `the extra iteration at \`${a.i} === ${a.X}.length\` reads \`${a.X}[${a.i}]\` past the end of the typed array the unit built (undefined) and its body does nothing with it${stable ? ' (each path to the loop builds it: two reads of one member with no write between give one value)' : ''}`
+      : `the extra iteration at \`${a.i} === ${a.X}.length\` reads \`${a.X}[${a.i}]\` past the end (undefined) and its body does nothing with it` };
 }
 // null-body-status (lane w9g13, design/w9g13-null-body-status.md): `R.status === L1 ? V : B` and `R.status === L2 ? V : B`
 // (`!==` with the arms swapped alike), L1 and L2 numeric literals among the statuses the Fetch standard gives a null body
@@ -791,7 +1086,7 @@ export function rewritten(P, C, env) {
   if (!sites) return no('the unit differs where no rewrite applies');
   if (!sites.length) return no('no rewrite site');
   return yes('rewritten', { rewrites: sites, environment: env.evidence ?? 'caller-established identical environment',
-    assumptions: ['values hold their declared types', ...(sites.some(s => s.rule === 'end-iteration') ? ['an array\'s element past its length is undefined (no indexed property on Array.prototype or Object.prototype)'] : []), ...(sites.some(s => s.rule === 'null-body-status') ? ['a response whose status is 101, 103, 204, 205 or 304 has a null body (Fetch standard), so its json() rejects'] : []), ...commuteAssumptions(sites), ...notes],
+    assumptions: ['values hold their declared types', ...(sites.some(s => s.rule === 'end-iteration' && !s.assumptions) ? ['an array\'s element past its length is undefined (no indexed property on Array.prototype or Object.prototype)'] : []), ...new Set(sites.flatMap(s => s.assumptions ?? [])), ...(sites.some(s => s.rule === 'null-body-status') ? ['a response whose status is 101, 103, 204, 205 or 304 has a null body (Fetch standard), so its json() rejects'] : []), ...commuteAssumptions(sites), ...notes],
     contract: 'the module outside the unit corresponds; inside it the trees are equal but at the rewritten sites, each pair equal in every state' });
 }
 export function decideRungs(P,C,env) {

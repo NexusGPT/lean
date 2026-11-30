@@ -28,6 +28,7 @@
   "runtime/handed-instances": 2,
   "runtime/method-kinds": 2,
   "runtime/reply-places": 2,
+  "runtime/stable-member-reads": 2,
   "runtime/render-program-class": 2,
   "runtime/idle-climb-own": 2,
   "runtime/creation-gates": 2,

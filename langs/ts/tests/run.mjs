@@ -1065,6 +1065,7 @@ async function adviceLabels(add) {
     ['tparam-answers-held', scriptRow('runtime', 'tparam-answers-held', 'a call place names the answer of a generic method of a value the unit holds', [path.join(here, 'tparam-answers-held.mjs')], lastLine)],
     ['method-kinds', scriptRow('runtime', 'method-kinds', 'a method only one primitive kind has names the kind of its receiver', [path.join(here, 'method-kinds.mjs')], lastLine)],
     ['reply-places', scriptRow('runtime', 'reply-places', 'the type guard of the re-draw reads the place of a reply', [path.join(here, 'reply-places.mjs')], lastLine)],
+    ['stable-member-reads', scriptRow('runtime', 'stable-member-reads', 'a raised loop bound over a typed array the unit built is proved equal, naming stable member reads only when the proof used them', [path.join(here, 'stable-member-reads.mjs')], lastLine)],
     ['render-program-class', scriptRow('runtime', 'render-program-class', 'an object of a class of the program is read whole, its tag named', [path.join(here, 'render-program-class.mjs')], lastLine)],
     ['idle-climb-own', scriptRow('runtime', 'idle-climb-own', 'a change marked climb is climbed once, idle or not', [path.join(here, 'idle-climb-own.mjs')], lastLine)],
     ['creation-gates', scriptRow('runtime', 'creation-gates', 'the gates on the way to a callback, a coerced read and an absent key lead the search into the callback', [path.join(here, 'creation-gates.mjs')], lastLine)],
