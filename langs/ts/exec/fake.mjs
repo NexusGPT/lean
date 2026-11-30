@@ -672,6 +672,10 @@ export class Environment {
       if (!isReading()) this.answered.push({ path, kind: worldKind(v) });
       (this.untyped ??= new Set()).add(path);
     }
+    // (design/survivor-clock-meets.md) a recipe's change at a drive's call answer (`drive#k.arg0.until.getTime()#1`), the
+    // place a clock meet names: applied on every writer run (writerDraws: the case's run, its rerun and a mutant's replay
+    // alike), never on the pair path. LEAN_BREAK=survivor-clock-meets: the drawn value, as before
+    else if (!this.loading && this.writerDraws && !broken('survivor-clock-meets') && /\)#\d+$/.test(path) && this.worldEdits?.has(path)) v = this.edited(path, v);
     this.cache.set(path, v);
     return v;
   }

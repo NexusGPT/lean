@@ -866,6 +866,7 @@ const MEET_LOOKUPS = new Set(['get', 'has', 'includes', 'indexOf']);
 // (the lead, design/list-receivers.md) the list methods that take a callback: what they are called on is a list
 const LIST_CALLBACKS = new Set(['filter', 'map', 'flatMap', 'forEach', 'some', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex', 'reduce', 'reduceRight']);
 const FROM_LOOKUPS = new Set(['includes', 'indexOf']); // (lane w9di) the start index a string's or an array's lookup takes (`indexOf(x, from)`)
+const CLOCK_NEXT_OPS = new Set([ts.SyntaxKind.SlashToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.PercentToken, ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken]); // (design/survivor-clock-meets.md)
 const ABSORB_OPS = new Set([ts.SyntaxKind.AmpersandToken, ts.SyntaxKind.AsteriskToken]);
 const BOUND_OPS = new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken]);
 const unparen = (e) => { while (e && ts.isParenthesizedExpression(e)) e = e.expression; return e; };
@@ -925,9 +926,10 @@ const builtinInstance = (name) => !broken('builtin-instances') && Object.hasOwn(
 export const withArgs = (name) => (builtinInstance(name) && Array.isArray(PARSERS[name].args) ? `${name}:${JSON.stringify(PARSERS[name].args)}` : name);
 export const isNativeClass = (C) => { try { return typeof C === 'function' && /\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(C)); } catch { return false; } };
 export function meetTable(sf, spans, changed = null) { // changed (design/truth-receivers.md "Only a test that guards a change"): the side's changed lines, or null where no unit is changed (every truth test counts)
-  const out = [];
+  const out = [], clockDiffs = [], nextBins = [], fnNodes = []; // (design/survivor-clock-meets.md) the differences, the binaries that may meet them next, the functions between
   const visit = (n) => {
     const s = n.getStart?.(sf) ?? n.pos;
+    if (!broken('survivor-clock-meets') && spans.some(([a, b]) => s >= a && n.end <= b)) { if (ts.isFunctionLike(n)) fnNodes.push(n); else if (ts.isBinaryExpression(n) && CLOCK_NEXT_OPS.has(n.operatorToken.kind)) nextBins.push(n); }
     if (spans.some(([a, b]) => s >= a && n.end <= b)) {
       if (ts.isBinaryExpression(n) && MEET_OPS.has(n.operatorToken.kind)) {
         out.push({ k: out.length, key: keyOf(n), kind: 'compare' });
@@ -939,6 +941,9 @@ export function meetTable(sf, spans, changed = null) { // changed (design/truth-
       // `const isIndex = usage & INDEX; if (isIndex && !isStorage)`: its result decides a gate wherever it goes; each operand
       // is held (`state.fl`, `state.fr`) and the result recorded (`state.fe`, run.mjs): flagPairsOf. An `&` an absorb compare
       // already probes (`(x & F) === 0`) keeps that probe. LEAN_BREAK=flag-meets: none
+      // (design/survivor-clock-meets.md) a difference (`t.getTime() - Date.now()`): its operands are held (`state.ma`,
+      // `state.mb`, run.mjs), so a number the world answered that meets a clock reading there is met with the reading
+      else if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.MinusToken && !broken('survivor-clock-meets') && !out.some((x) => x.key === keyOf(n))) { out.push({ k: out.length, key: keyOf(n), kind: 'clockdiff' }); clockDiffs.push([n, out.length - 1]); }
       else if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.AmpersandToken && !broken('flag-meets') && !out.some((x) => x.kind === 'absorb' && x.key === keyOf(n))) out.push({ k: out.length, key: keyOf(n), kind: 'flag' });
       // (lane hs-meet-callees) a for-of whose collection the run hands as an empty list: the gates of its body never run;
       // the collection is probed (`state.mo`), the left of `xs ?? []` / `xs || []` (the list the program was handed)
@@ -1016,6 +1021,19 @@ export function meetTable(sf, spans, changed = null) { // changed (design/truth-
     ts.forEachChild(n, visit);
   };
   visit(sf);
+  // (design/survivor-clock-meets.md) the numbers a difference meets next in its statement: the other side of each
+  // division, product, remainder or order compare holding it (no function between), at most two; each is read by
+  // `state.mk` against the difference (run.mjs)
+  for (const [d, dk] of clockDiffs) {
+    let n = 0;
+    for (const b of [...nextBins].sort((x, y) => (x.end - x.pos) - (y.end - y.pos))) {
+      if (n >= 2) break;
+      const side = d.pos >= b.left.pos && d.end <= b.left.end ? b.left : d.pos >= b.right.pos && d.end <= b.right.end ? b.right : null; if (!side) continue;
+      if (fnNodes.some((f) => f.pos >= side.pos && f.end <= side.end && d.pos >= f.pos && d.end <= f.end)) continue;
+      const other = side === b.left ? b.right : b.left; if (out.some((x) => x.key === keyOf(other))) continue;
+      out.push({ k: out.length, key: keyOf(other), kind: 'clocknext', of: dk }); n++;
+    }
+  }
   return out;
 }
 // (q-unreached, design/keyed-reads.md) a table read by a computed key (`FORMATS[c.format]`, `KINDS[entry.name]`,
@@ -1212,6 +1230,8 @@ export function meetMarks(sites, abs, stateName) {
       if (e.kind === 'bound' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('rl', e.k, n.left), n.operatorToken, e.line ? f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'rr'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n.right, f.createNumericLiteral(e.line)]) : call('rr', e.k, n.right)); /* e.line: the measuring aid's (the right probe is handed the compare's line) */
       if (e.kind === 'compare' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ml', e.k, n.left), n.operatorToken, call('m', e.k, n.right));
       if (e.kind === 'class' && ts.isBinaryExpression(n)) return f.createParenthesizedExpression(f.createCommaListExpression([f.createCallExpression(f.createPropertyAccessExpression(f.createIdentifier(stateName), 'mr'), undefined, [f.createStringLiteral(abs), f.createNumericLiteral(e.k), n.left, n.right]), n])); // (lane m-reach) a class test: its two names to the probe, then the test, whole
+      if (e.kind === 'clockdiff' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('ma', e.k, n.left), n.operatorToken, call('mb', e.k, n.right)); // (design/survivor-clock-meets.md)
+      if (e.kind === 'clocknext') return call('mk', e.of, n); // (design/survivor-clock-meets.md) a number the difference meets next, read against it
       if (e.kind === 'absorb' && ts.isBinaryExpression(n)) return f.updateBinaryExpression(n, call('mz', e.k, n.left), n.operatorToken, call('mz', e.k, n.right));
       if (e.kind === 'flag' && ts.isBinaryExpression(n)) return call('fe', e.k, f.updateBinaryExpression(n, call('fl', e.k, n.left), n.operatorToken, call('fr', e.k, n.right))); // (p-reach-guards, design/flag-meets.md) a flag test: its operands, then its result
       if (e.kind === 'switch' && ts.isSwitchStatement(n)) { let c = 0; const clauses = n.caseBlock.clauses.map((cl) => (ts.isCaseClause(cl) && c++ < SWITCH_CASES ? f.updateCaseClause(cl, call('mc', e.k, cl.expression), cl.statements) : cl)); return f.updateSwitchStatement(n, call('ms', e.k, n.expression), f.updateCaseBlock(n.caseBlock, clauses)); } // (lane hs-planted-reach) a switch's discriminant held, each case's value recorded against it
@@ -1470,7 +1490,9 @@ export function handleMeets(meets, h) {
 export function worldMeetChanges(...a) { return reading(() => worldMeetRead(...a)); }
 function worldMeetRead(leaves, meets, varied = new Set(), parsed = null, texts = null) {
   const out = [], add = (at, b) => { if (!out.some((c) => JSON.stringify(c.at) === JSON.stringify(at) && Object.is(c.value, b))) out.push({ at, op: 'world', value: b, tier: MEET_TIER + 1, meet: true }); };
-  for (const m of meets) if (m.at !== undefined && varied.has(m.at)) for (const b of m.bs) add(['world', m.at], b);
+  for (const m of meets) if (!m.clock && m.at !== undefined && varied.has(m.at)) for (const b of m.bs) add(['world', m.at], b);
+  // (design/survivor-clock-meets.md) a clock meet: the answer is a number the world gave, typed or not; its moves say so
+  if (!broken('survivor-clock-meets')) for (const m of meets) if (m.clock && typeof m.at === 'string') for (const b of m.bs) if (!out.some((c) => c.at[1] === m.at && Object.is(c.value, b))) out.push({ at: ['world', m.at], op: 'world', value: b, tier: MEET_TIER + 1, meet: true, clock: true });
   // (lane hs-reach-chains) an object met in a lookup (fake.mjs objectMeetOf): an answer of the world on either side the
   // very object on the other (fake.mjs answer `ref:<path>`): an element the argument, the argument an element
   const refTo = (p, r) => { if (varied.has(p) && p !== r && !out.some((c) => c.at[1] === p && c.value === `ref:${r}`)) out.push({ at: ['world', p], op: 'world-kind', value: `ref:${r}`, tier: MEET_TIER + 1, meet: true }); };

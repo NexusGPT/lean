@@ -2895,7 +2895,8 @@ async function replayCase(virtual, c, { spec, seed, ms, load, handedParams = nul
     await new Promise((r) => setImmediate(r)); env.trace.length = 0; env.pending.length = 0; if (broken('w9g7-replay-past-load')) env.calls.clear(); else pastLoad(env);
     const drawn = inputsFor(callSpec, seed, draw, env); const inputs = c.recipe ? freshInput(c.step ? edgeInput(drawn, c.step) : drawn) : c.step ? edgeInput(drawn, c.step) : drawn;
     if (c.recipe && !applyRecipe(inputs, c.recipe)) return { load: 'the searched input could not be made again' }; // (lane w3d) a searched case: its draw with the search's changes, as the search ran it
-    if (Number.isInteger(c.recipe?.world) && !broken('writer-full-world')) { enterWorld(env, callSpec, draw, inputs, c.recipe.world); env.quietFaults = true; } // (design/writer-full-world.md) the draw's full-world tier, as ownSearch.run drew it
+    if (Number.isInteger(c.recipe?.world) && !broken('writer-full-world')) { enterWorld(env, callSpec, draw, inputs, c.recipe.world); env.quietFaults = true; }
+    if ((c.armed || c.recipe) && env.siteState && !broken('replay-armed')) env.siteState.writerTruth = true; // (design/replay-armed.md) the case's run was armed (a draw that kept its meets, a searched run): the replay draws as it did // (design/writer-full-world.md) the draw's full-world tier, as ownSearch.run drew it
     env.argPool = inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake);
     env.callAnswers = new Map(); handedDraws(env, c.via ? c.via.spec?.handedParams ?? null : handedParams, { standIns: true });
     const kinds = worldKinds(c.recipe); if (kinds.length) env.worldSet = new Map(kinds);
@@ -2911,7 +2912,7 @@ async function replayCase(virtual, c, { spec, seed, ms, load, handedParams = nul
   if (c.stubRuns) { const v = stubRunView({ world: { trace: requestsOf(o), answers: env.answers ?? [], pending: [], driveSpans: (o.drives ?? []).map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length })) }, drives: o.drives, outcome: o.outcome }); if (v) o = { ...o, trace: v.world.trace.slice(0, v.world.trace.length - requestsOf({ drives: v.drives }).length), drives: v.drives }; } // (lane hs-newcode-callbacks) as the case was judged
   const requests = requestsOf(o), asked = JSON.stringify(pastRunner(requests.map(({ op, path: p, args }) => ({ op, path: p, args })), c.runner)), was2 = JSON.stringify(pastRunner(c.world?.trace ?? [], c.runner)); // (lane w9cs3) past the runner's surface, on both sides
   if (c.runner) o = { ...o, drives: runnerDrives(o.drives, { trace: requests, answers: env.answers ?? [], outcome: o.outcome }, c.runner) };
-  if (asked !== was2) return { how: c.world ? 'other requests of the world' : 'asked the world' };
+  if (asked !== was2) return { how: c.world ? 'other requests of the world' : 'asked the world', ...(MEASURE_SEARCH ? { differs: (() => { const a = JSON.parse(asked), b = JSON.parse(was2); let i = 0; while (i < a.length && i < b.length && JSON.stringify(a[i]) === JSON.stringify(b[i])) i++; return { i, n: [a.length, b.length], now: JSON.stringify(a[i] ?? null).slice(0, 240), was: JSON.stringify(b[i] ?? null).slice(0, 240) }; })() } : {}) }; // TEMP aid h33 differs
   if (c.callbacks && JSON.stringify(callbackCalls(withDriveFns([...c.args, ...(c.receiver?.args ?? [])], drawnDrives), requests, env, { others: true })) !== JSON.stringify(c.callbacks)) return { how: 'different calls of a callback' };
   if (left && c.left && JSON.stringify(leftShown({ left, receiver: c.receiver }, c)) !== JSON.stringify(leftShown(c))) return { how: 'the receiver left otherwise' }; // (lane w9bj) its fields, as the test asserts them
   if (JSON.stringify(driveView(o.drives)) !== JSON.stringify(driveView(c.drives))) return { how: 'a handed-out function did otherwise' };
@@ -3252,7 +3253,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
     for (const c of cases) {
       const r = c.literal && literal ? await literal(virtual, c) : await replayCase(virtual, c, { spec, seed, ms, load: timedLoad, handedParams, scripted });
       if (r?.load) { entry.load = r.load; break; }
-      if (r) { entry.killer = c.i; entry.how = r.how; break; }
+      if (r) { entry.killer = c.i; entry.how = r.how; if (r.differs) entry.differs = r.differs; break; } // TEMP aid h33 differs
     }
     Object.defineProperty(entry, 'span', {value:[m.site.start, m.site.end]});
     if (m.site.callbackBody) Object.defineProperty(entry, 'callbackBody', { value: m.site.callbackBody });
@@ -3322,7 +3323,7 @@ function mutantsOf(kills, searched = null) {
   const killedN = kills.planted.filter((m) => m.killer !== null).length;
   // (design/written-kills.md) why nothing was killed: no site, the budget, or every planted change survived. LEAN_BREAK=written-none
   const none = broken('written-none') ? null : !kills.planted.length ? (kills.budget ? 'budget' : 'no site') : killedN === 0 ? 'survived' : null;
-  return { planted: kills.planted.length, killed: killedN, ...(none ? { none } : {}), kinds, typechecked: false, ...(kills.budget ? { budget: kills.budget } : {}), ...(searched ? { searched } : {}), sites: kills.planted.map((m) => ({ kind: m.kind, lines: m.lines, was: m.was, ...(m.killer !== null ? { killer: m.killer, how: m.how } : {}), ...(m.load ? { load: m.load } : {}) })) };
+  return { planted: kills.planted.length, killed: killedN, ...(none ? { none } : {}), kinds, typechecked: false, ...(kills.budget ? { budget: kills.budget } : {}), ...(searched ? { searched } : {}), sites: kills.planted.map((m) => ({ kind: m.kind, lines: m.lines, was: m.was, ...(m.killer !== null ? { killer: m.killer, how: m.how } : {}), ...(m.differs ? { differs: m.differs } : {}), ...(m.load ? { load: m.load } : {}) })) }; // TEMP aid h33 differs
 }
 
 // (lane w9al) the specifiers the candidate's file imports, each with the names it imports from it (a package mock holds them all)
@@ -3601,6 +3602,7 @@ async function survivorSearch({ audit, kills, usable, rerun, admit, prepare, sam
   // the constructor's own, never a field set after it. LEAN_BREAK=member-survivor-search: no member is searched, as before
   const memberOk = !!searchOwn?.member && !broken('member-survivor-search');
   const memberMoves = { args: 0, fields: 0, other: 0 }; // (design/member-survivor-search.md) a member's runs by the place each move changes
+  let clockMoves = 0; // (design/survivor-clock-meets.md) the runs a clock meet's move made
   const told = [];
   for (const m of alive) {
     if (m.killer !== null) continue; // told apart by a case an earlier survivor's search kept
@@ -3625,7 +3627,7 @@ async function survivorSearch({ audit, kills, usable, rerun, admit, prepare, sam
       // its first moves leave each argument the start passed out (undefined: the parameter's default decides), the writer's
       // gates judging each run as any case's. LEAN_BREAK=omitted-defaults: no such move, as before
       if (m.kind === 'changed-default' && !broken('omitted-defaults') && Array.isArray(s.args)) moves.unshift(...fenced(s.args.map((v, k) => (v === undefined ? null : { at: [k], op: 'set', value: undefined, tier: 0, source: 'omitted' })).filter(Boolean)));
-      if (literals && !s.via && !broken('hs-survivor-search-literals')) { try { const all = (await searchOwn.changes({ from, changes: base }, literals)) ?? []; const first = all.filter((c) => c.tier === 0 || (c.tier === MEET_TIER && (c.member || c.own || c.truth) && !broken('w9g31-survivor-meets'))); moves.push(...fenced(first)); if (!broken('hs-hard-new-tests-tiers')) moves.push(...fenced(all).filter((c) => !first.includes(c) && c.tier !== MEET_TIER && c.op === 'set' && typeof c.value === 'number').sort((a, b) => a.tier - b.tier)); } catch { /* no input change */ } } // (lane w9g31) the meets-tier changes that decide a guard of the survivor's statement (a compared member, an owned key, a truth key: search.mjs changesOf) are moves too: before, only tier 0 was, so a member the condition compares never told a survivor apart. LEAN_BREAK=w9g31-survivor-meets: tier 0 alone
+      if (literals && !s.via && !broken('hs-survivor-search-literals')) { try { const all = (await searchOwn.changes({ from, changes: base }, literals, { own: true })) ?? []; const first = all.filter((c) => c.tier === 0 || (c.tier === MEET_TIER && (c.member || c.own || c.truth) && !broken('w9g31-survivor-meets'))); /* (design/survivor-clock-meets.md) the start's clock meets first: a world number met with the clock's reading; on a constructed receiver its place is an argument the test hands (the method's, or a handed-out function's) */ if (!broken('survivor-clock-meets')) moves.unshift(...all.filter((c) => c.clock && (!(memberOk && s.receiver?.kind === 'constructed') || /^(?:drive#\d+\.)?arg\d+(?:[.\[(]|$)/.test(String(c.at[1]))))); moves.push(...fenced(first)); if (!broken('hs-hard-new-tests-tiers')) moves.push(...fenced(all).filter((c) => !first.includes(c) && c.tier !== MEET_TIER && c.op === 'set' && typeof c.value === 'number').sort((a, b) => a.tier - b.tier)); } catch { /* no input change */ } } // (lane w9g31) the meets-tier changes that decide a guard of the survivor's statement (a compared member, an owned key, a truth key: search.mjs changesOf) are moves too: before, only tier 0 was, so a member the condition compares never told a survivor apart. LEAN_BREAK=w9g31-survivor-meets: tier 0 alone
       // (m-hard-ask, design/survivor-moves.md) a start with no move at all (no world call to fail, no change the guards'
       // literals give): M2, each parameter set to each literal of the survivor's own statement and the conditions guarding
       // it (a switch's case labels, an equality's operand: the plan's strings and numbers). The writer's gates decide every
@@ -3639,7 +3641,7 @@ async function survivorSearch({ audit, kills, usable, rerun, admit, prepare, sam
       for (const mv of moves) {
         if (n >= SURVIVOR_TRIES) { audit?.stop('move-limit'); break search; }
         if (clock?.over()) { stop = 'the mutant loop\'s bound'; break search; }
-        n++; tried++; if (mv.source) bySource[mv.source]++;
+        n++; tried++; if (mv.source) bySource[mv.source]++; if (mv.clock) clockMoves++;
         if (memberOk && s.receiver) memberMoves[typeof mv.at?.[0] === 'number' ? 'args' : mv.at?.[0] === 'world' ? 'fields' : 'other']++;
         const recipe = { from, changes: [...base.filter((c) => JSON.stringify(c.at) !== JSON.stringify(mv.at)), mv], ...(Number.isInteger(s.recipe?.world) ? { world: s.recipe.world } : {}) }; // (design/writer-full-world.md) a start's full-world tier kept
         let missing = 'no-case', a;
@@ -3664,7 +3666,7 @@ async function survivorSearch({ audit, kills, usable, rerun, admit, prepare, sam
   }
   if (stop) audit?.stop('budget');
   if (stop && kills.shareMs) stop = `the unit's share of ${Math.round(kills.shareMs / 1000)} s CPU: mutants not scored: budget`; // (lane m-speed, design/verdict-first.md)
-  return { cases: found, summary: { survivors: alive.length, told: told.length, tried, kept: found.length, refused, unsettled, ...(stop ? { stop } : {}), ...(bySource.own || bySource.omitted || bySource.ctor ? { bySource } : {}), ...(memberMoves.args || memberMoves.fields || memberMoves.other ? { memberMoves } : {}), sites: told } };
+  return { cases: found, summary: { survivors: alive.length, told: told.length, tried, kept: found.length, refused, unsettled, ...(stop ? { stop } : {}), ...(bySource.own || bySource.omitted || bySource.ctor ? { bySource } : {}), ...(memberMoves.args || memberMoves.fields || memberMoves.other ? { memberMoves } : {}), ...(clockMoves ? { clockMoves } : {}), sites: told } };
 }
 
 // (lane w9bj) what each receiver kind of a member drew, as a reason reads it: a kind refused names why, a drawn one its

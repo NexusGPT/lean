@@ -1840,7 +1840,7 @@ async function runNewInner(opts) {
     { const free = heldFreeOf(observation.raw?.threw); if (free) { runFreeHeld.add(free); if (ownMeets) env.siteState.meetOnly = null; i--; continue; } }
     if (ownMeets) { const h = env.siteState.meetHolds ?? 0; bound.meetHolds = { draws: (bound.meetHolds?.draws ?? 0) + 1, max: Math.max(bound.meetHolds?.max ?? 0, h), total: (bound.meetHolds?.total ?? 0) + h }; } // (m-hard-ask, design/new-unit-starts.md) the values the draws' meet sites held, per call at most
     if (ownMeets) { env.siteState.meetOnly = null; ownMeets.keep({ from: i, changes: [] }, env, !!observation.outcome && Object.hasOwn(observation.outcome, 'threw'), answers); } // (m-merge-lean, candidate 37) a harness stop (a clock cut) carries no outcome
-    const withMeets = (w) => { if (ownMeets) Object.defineProperty(w, 'meets', { value: ownMeets.of({ from: i, changes: [] }), enumerable: false }); return w; };
+    const withMeets = (w) => { if (ownMeets) { Object.defineProperty(w, 'meets', { value: ownMeets.of({ from: i, changes: [] }), enumerable: false }); Object.defineProperty(w, 'armed', { value: true, enumerable: false }); } return w; }; // armed (design/replay-armed.md): the draw's run was armed
     // (lane m-speed, design/load-cpu-bound.md) a stop by the call's wall guard under its CPU bound is the harness's: no
     // observation of the code, the input skipped and counted (as an input the load refused), the draws go on; any other
     // timeout names the bound that stopped it (the call's CPU or the await's scaled wall). LEAN_BREAK=load-cpu-bound: as before
@@ -2466,7 +2466,10 @@ function ownSearch({ abs, spec, decl, declared, edgeSteps, seed, n, ms, options,
     further: (recipe) => meets.further(recipe),
     newRead: (recipe) => meets.newRead(recipe), // (design/new-unit-read-steps.md)
     startMeets: (from, mt) => meets.start(from, mt), // (m-hard-ask, design/new-unit-starts.md) a drawn case's own meets, its search's first changes
-    async changes(recipe, literals, { blocks = false } = {}) {
+    async changes(recipe, literals, { blocks = false, own = false } = {}) {
+      // (design/survivor-clock-meets.md) a survivor's start (own): its own run once, its meets kept (the clock's among
+      // them); a draw's meets alone hold no clock meet. LEAN_BREAK=survivor-clock-meets: the draw's, as before
+      if (own && !recipe.changes.length && !broken('survivor-clock-meets')) { const ok = JSON.stringify(recipeText(recipe)); if (!(meets.ownRan ??= new Set()).has(ok)) { meets.ownRan.add(ok); try { await this.run(recipe); } catch { /* the start's run: its moves stay the draw's */ } } }
       if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) { meets.blockOnly = true; try { await this.run(recipe); } finally { meets.blockOnly = false; } } // (lane hs-writer-reach) a start's own run: what it consumed of the world and whether it threw (its unblock moves), no meets
       const env = Environment.writer(seed, recipe.from); env.shapes = spec;
       const { inputs } = inputsOf(recipe.from, env);
@@ -2533,7 +2536,10 @@ function memberSearch({ candidate, spec, decl, declared, reading, project, optio
     },
     further: (recipe) => meets.further(recipe),
     newRead: (recipe) => meets.newRead(recipe), // (design/new-unit-read-steps.md)
-    async changes(recipe, literals, { blocks = false } = {}) {
+    async changes(recipe, literals, { blocks = false, own = false } = {}) {
+      // (design/survivor-clock-meets.md) a survivor's start (own): its own run once, its meets kept (the clock's among
+      // them); a draw's meets alone hold no clock meet. LEAN_BREAK=survivor-clock-meets: the draw's, as before
+      if (own && !recipe.changes.length && !broken('survivor-clock-meets')) { const ok = JSON.stringify(recipeText(recipe)); if (!(meets.ownRan ??= new Set()).has(ok)) { meets.ownRan.add(ok); try { await this.run(recipe); } catch { /* the start's run: its moves stay the draw's */ } } }
       if (blocks && !recipe.changes.length && !meets.known(recipe) && !broken('hs-writer-reach')) { meets.blockOnly = true; try { await this.run(recipe); } finally { meets.blockOnly = false; } } // (lane hs-writer-reach) a start's own run (its unblock moves), no meets
       const i = drawOf(recipe.from), env = Environment.writer(seed, i); env.shapes = spec;
       const drawn = inputsFor(spec, seed, i, env), inputs = freshInput(i < edges ? edgeInput(drawn, plan[i]) : drawn);
@@ -2565,7 +2571,7 @@ function memberSearch({ candidate, spec, decl, declared, reading, project, optio
       c.receiver = r.receiver; c.left = r.left; c.changed = r.changed; if (r.standIn || loose) c.standIn = true;
       if (r.methods.length) c.methods = r.methods;
       if (r.standIn) Object.defineProperty(c, 'builtOnStandIn', { value: true });
-      Object.defineProperty(c, 'replay', { value: (file) => memberCall({ ...argsOf(recipe), file }), enumerable: false }); // the mutant loop's run: the same draw, the same changes, no meets kept
+      Object.defineProperty(c, 'replay', { value: (file) => memberCall({ ...argsOf(recipe), file, armed: true }), enumerable: false }); // the mutant loop's run: the same draw, the same changes, no meets kept
       return { case: heldOn(c, recipe), hits: new Set(r.env.siteState.hits ?? []) };
     },
   };
@@ -2919,7 +2925,7 @@ async function recordedMemberCall({ file, spec, rc, q, seed, options, ms, source
 // one draw of a member on a receiver of the kind: the module loaded in a fresh environment seeded as the draw, the
 // receiver built, the arguments drawn and the call observed; `skip` when the draw is no call (a constructor's arguments
 // its types do not admit, a constructor that threw: the draw has no receiver)
-async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, sources, nullable, exactOptional, recipe = null, meets = null, keepAs = recipe }) { // (lane hs-member-search) recipe: a search's changes on the arguments and the world's answers; meets: a meet keeper (searchMeets) armed for the call, its record kept under keepAs
+async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, sources, nullable, exactOptional, recipe = null, meets = null, keepAs = recipe, armed = false }) { // armed (design/replay-armed.md): a replay of a run that was armed // (lane hs-member-search) recipe: a search's changes on the arguments and the world's answers; meets: a meet keeper (searchMeets) armed for the call, its record kept under keepAs
   const env = Environment.writer(seed, i); env.shapes = spec;
   // the constructor's arguments are drawn, and judged by its declared types, before the module is loaded: a draw its
   // types do not admit costs no load. (lane w3e) An argument of a type the program cannot resolve admits lean's handle as
@@ -2990,6 +2996,10 @@ async function memberCall({ file, kind, spec, ctor, seed, i, step, options, ms, 
   const inputs = recipe ? freshInput(step ? edgeInput(drawn, step) : drawn) : step ? edgeInput(drawn, step) : drawn;
   if (recipe && !applyRecipe(inputs, memberRecipeOf(recipe))) { env.answers = null; return { skip: 'changeNotApplied', loaded }; } // (lane hs-member-search) a search's change that does not apply: no call
   if (meets) meets.arm(env); // the call's meet pairs, not the load's or the construction's
+  // (design/replay-armed.md) a replay draws as its case's run drew: that run was armed (writerTruth: the writer's draw rules,
+  // drive-draws-answered and bound-receivers, act there), so the replay is too, its meets kept nowhere.
+  // LEAN_BREAK=replay-armed: the replay unarmed, as before
+  else if (armed && !broken('replay-armed')) env.siteState.writerTruth = true;
   env.argPool = [...(env.argPool ?? []), ...inputs.filter((x) => x && (typeof x === 'object' || typeof x === 'function') && x.__isFake)];
   const shown = inputs.map((x) => render(x));
   const ownRendered = new Map(); // (lane m-tail-proof, design/value-kind-form.md) the last reading's rendered fields, which keep the kind of value they stood for (fake.mjs renderedAs)
@@ -3202,7 +3212,7 @@ async function memberCases({ candidate, member, spec, decl, declared, reading, p
       if (own) Object.defineProperty(c, 'meets', { value: own.of({ from, changes: [] }), enumerable: false }); // (lane hs-member-search) the start's first changes
       if (r.standIn) Object.defineProperty(c, 'builtOnStandIn', { value: true }); // (lane w9ed) the receiver's constructor took a stand-in
       if (r.worldMade) Object.defineProperty(c, 'builtOnWorld', { value: true }); // (lane m-world-restate) the receiver is the world's made instance
-      Object.defineProperty(c, 'replay', { value: (file) => memberCall({ ...args, file }), enumerable: false });
+      Object.defineProperty(c, 'replay', { value: (file) => memberCall({ ...args, file, armed: !!own }), enumerable: false }); // (design/replay-armed.md) the draw's run was armed when it kept its meets
       cases.push(c);
     }
   }
