@@ -49,9 +49,12 @@ default-library typed array constructors the region names, booleans, and atoms. 
 take apart; its class (one of those constructors, or another value, truthy or falsy) is chosen once, and every choice is
 explored (at most 200000 runs, else refused). Modelled: `!`, `&&`, `||`, `?:`, `===`, `!==` (two values the model cannot
 tell apart branch both ways, since NaN is not equal to itself), identifiers, `B.m` reads, `true`/`false`. A const, or a
-binding written nowhere in the file, is one atom per run. Anything else is an atom; when it holds a call, construction,
+let written nowhere in the file, is one atom per run (never a var: undefined until its declaration runs; never a
+parameter: a mapped arguments object writes it with no reference). Anything else is an atom; when it holds a call, construction,
 write, delete, await or yield it starts a new epoch, and when it names a fresh X otherwise than reading a member, X has
-escaped. `X = new T(...)` makes X fresh when T is one of the constructors; any other assignment makes X another value.
+escaped. `X = new T(...)` makes X fresh when T is one of the constructors; any other assignment makes X another value. A fresh
+X may be read only as `X.length`, as the operand of `!`, `===` or `!==`; any other read (an alias `const y = X`, `c ? X
+: d`, a member other than length) is an escape.
 An if off the path decides by its test (both arms when open); return, throw, break and continue leave the region. An
 if on the path must take the arm that holds the loop, else the run is dropped. A closure of the unit that names X
 refuses. Proved when every run that reaches the loop has X fresh, and at least one run reaches it.
@@ -62,6 +65,20 @@ built unconditionally is proved with no input assumption, and the guarded copy i
 
 What is not lifted: lane A's translation and local-equal (they run after the rung); a loop on X reached through a loop,
 a try or a switch; X handed to anything; a typed array taken by its declared type (a subclass may define `length`).
+
+## The lead's review of c3a947d583 (six claims, each tried with a stand-in of the lane's own text and a plain node
+driver that runs both sides; handoff section "Review")
+
+1. Every walk of the lane reads a reference by the binding it names (`refOf`, through `referencedSymbol`): a shorthand
+   property and an export specifier no longer hide a reference. lookupMap refuses an exported map; a constructor const
+   that is exported is not inert. Fixtures shorthand_sink, shorthand_key, shorthand_ctor, exported_map.
+2. A bare read of a fresh X as a value escapes. Fixture alias_sink.
+3. One value per run for a let or a const only. Fixture var_pick.
+4. `arguments` and a direct `eval` in a script: not red, `common` already refuses both names (source reflection or
+   dynamic environment). No change.
+5. A fresh X: its length is the only member read. Fixture proto_length.
+6. (before the lane) classEscape lets the class binding be a member base only for a member outside CTOR_REFLECT
+   (toString, valueOf, call, apply, bind, ...). Switch `class-reflect`; fixture class_text.
 
 ## Pairs and tests
 
