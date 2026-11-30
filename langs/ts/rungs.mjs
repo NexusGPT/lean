@@ -543,7 +543,10 @@ const numberByConstruction = (S, e, seen = new Set()) => {
     if (ts.isBinaryExpression(p) && p.left === x) {
       const op = p.operatorToken.kind;
       if ((op === K.PlusEqualsToken || op === K.MinusEqualsToken) && ts.isNumericLiteral(unparenOnly(p.right))) return;
-      if (op === K.EqualsToken && numberByConstruction(S, p.right, seen)) return;
+      // (the lead's review, 30 Nov) a `j = v` inside an object or array literal may be a default of a destructuring
+      // pattern (`[j = 2] = xs`): the value assigned is then the pattern's, not v
+      const inLiteral = ts.isArrayLiteralExpression(p.parent) || ts.isPropertyAssignment(p.parent) || ts.isShorthandPropertyAssignment(p.parent) || ts.isSpreadElement(p.parent) || ts.isSpreadAssignment(p.parent);
+      if (op === K.EqualsToken && !inLiteral && numberByConstruction(S, p.right, seen)) return;
     }
     ok = false;
   });

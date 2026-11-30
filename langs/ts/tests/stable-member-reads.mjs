@@ -112,7 +112,7 @@ for (const [name, unit, what] of REVIEW) { const r = run(fixture(name), unit); o
     const r = at(stmt);
     ok(r.status === 'decided-equal', `a counter as a value in a literal is read: ${stmt.trim()} (${why(r)})`);
   }
-  for (const stmt of ['  ({ j } = o);', '  [j] = xs;', '  ({ a: j } = o);', '  for (j of xs) keep(j);', '  ({ a: [j] } = o);', '  ({ j = 1 } = o);', '  ({ a: [j] = [] } = o);']) {
+  for (const stmt of ['  ({ j } = o);', '  [j] = xs;', '  ({ a: j } = o);', '  for (j of xs) keep(j);', '  ({ a: [j] } = o);', '  ({ j = 1 } = o);', '  [j = 2] = xs;', '  ({ a: [j] = [] } = o);', '  ({ a: j = 2 } = o);']) {
     const r = at(stmt);
     ok(r.status === 'undecided', `a counter in an assignment pattern is written: ${stmt.trim()} (${why(r)})`);
   }
