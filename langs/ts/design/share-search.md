@@ -26,6 +26,11 @@ tries; CPU budget 120 s; LEAN_UNIT_TRACE ms)
   spent), search 4714 down to 2654 ms; mutants planted 24, 24, 24, 24, 23, 21; statements 54 over the six (9 of 9 in
   every unit, the same per unit as before where a unit was reached).
 
+## A pull request with few units
+shareBound takes `Math.min(unitSecondsValue(opts.unitSeconds), Number(opts.shareSeconds))`: a unit whose share is larger
+than its seconds keeps its seconds, so its searches keep their bound as before. tests/share-search.mjs pins it: one unit
+under a 1000 s budget reads a search bound of 30000 ms (SEARCH_SHARE of the 120 s default).
+
 ## What a unit can lose
 A search cut from its bound of the default seconds to a quarter of the share: a statement only a long climb reaches
 stays unreached. On the stand-in no unit lost a statement; on a real pull request it is measured only by a whole run.

@@ -2,7 +2,8 @@
 // (design/share-search.md) a pull request of six new units under a CPU budget (tests/fixtures/share-search/work.js): each
 // unit's reach search runs to its own bound on costly tries, whatever the unit's share of the budget, so the first units
 // spend the budget and the last are never reached (the run's stop: time-budget). With the rule, a unit's searches take
-// their bound of the unit's share of the budget, and every unit is reached inside the budget.
+// their bound of the unit's share of the budget, and every unit is reached inside the budget. A pull request of one unit
+// (tests/fixtures/share-search/one.js) under a large budget keeps the bound of the unit's seconds (its share is larger).
 // `node tests/share-search.mjs` passes; `--break` (LEAN_BREAK=share-search: the searches take their bound of the unit's
 // seconds, as before) must fail.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
@@ -39,6 +40,24 @@ for (const l of String(p.stderr ?? '').split('\n').filter((x) => x.startsWith('l
 const read = 'ABCDEF'.split('').filter((u) => seen(rows.find((x) => x.unit === `tally${u}`))).length;
 ok(read === 6, `every unit of the pull request has its verdict (${read} of 6)`);
 ok(!!stop && !/^time-budget/.test(String(stop.reason ?? '')), `the run does not stop at its budget (${JSON.stringify(stop?.reason ?? null)})`);
+// the few-units case: one unit under a budget whose share is larger than the unit's seconds keeps its searches' bound of
+// the unit's seconds (shareBound takes the smaller of the two)
+{
+  const dir1 = path.join(tmp, 'repo1'); fs.mkdirSync(dir1);
+  const g1 = (args) => { const r = spawnSync('git', ['-C', dir1, ...args], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${args[0]}: ${r.stderr}`); return r.stdout.trim(); };
+  g1(['init', '-q']); g1(['config', 'user.email', 'share-search@lean']); g1(['config', 'user.name', 'share-search']);
+  fs.writeFileSync(path.join(dir1, 'package.json'), JSON.stringify({ name: 'share-search-one', private: true, type: 'module', devDependencies: { vitest: '^2.0.0' } }));
+  fs.writeFileSync(path.join(dir1, 'base.js'), 'export const VERSION = 1;\n'); g1(['add', '.']); g1(['commit', '-q', '-m', 'base']);
+  const b1 = g1(['rev-parse', 'HEAD']);
+  fs.copyFileSync(path.join(here, 'fixtures', 'share-search', 'one.js'), path.join(dir1, 'work.js')); g1(['add', '.']); g1(['commit', '-q', '-m', 'head']);
+  const h1 = g1(['rev-parse', 'HEAD']), out1 = path.join(tmp, 'run1'); fs.mkdirSync(out1);
+  spawnSync(process.execPath, [path.join(lean, 'pr.mjs'), '--repo', dir1, '--base', b1, '--head', h1, '--n', '30', '--dafny-seconds', '5', '--no-project', '--fresh', '--time-budget', '1000', '--unit-jobs', '1',
+    '--runs-dir', path.join(out1, 'runs'), '--cache-dir', path.join(out1, 'cache'), '--json', path.join(out1, 'report.json')], { env, encoding: 'utf8', timeout: 900000, maxBuffer: 1 << 28 });
+  let r1 = null; try { r1 = JSON.parse(fs.readFileSync(path.join(out1, 'report.json'), 'utf8')); } catch { r1 = null; }
+  const t1 = ((r1?.rows ?? []).find((x) => x.unit === 'tallyA')?.records ?? []).find((x) => x.kind === 'new:proposed-test');
+  console.log(`one unit, budget 1000 s: stop ${JSON.stringify(r1?.stop?.reason ?? null)}; search bound ms ${t1?.search?.bound?.ms ?? null}`);
+  ok(t1?.search?.bound?.ms === 30000, `a unit whose share is larger than its seconds keeps its search bound of its seconds (ms ${t1?.search?.bound?.ms ?? null})`);
+}
 fs.rmSync(tmp, { recursive: true, force: true });
 if (failed) { console.log(`share-search: ${failed} of ${checks} check(s) failed`); process.exit(1); }
 console.log(`share-search: ${checks} checks pass`);
