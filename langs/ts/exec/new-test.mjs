@@ -2912,7 +2912,7 @@ async function replayCase(virtual, c, { spec, seed, ms, load, handedParams = nul
   if (c.stubRuns) { const v = stubRunView({ world: { trace: requestsOf(o), answers: env.answers ?? [], pending: [], driveSpans: (o.drives ?? []).map((d) => ({ fn: d.$fn, n: requestsOf({ drives: [d] }).length })) }, drives: o.drives, outcome: o.outcome }); if (v) o = { ...o, trace: v.world.trace.slice(0, v.world.trace.length - requestsOf({ drives: v.drives }).length), drives: v.drives }; } // (lane hs-newcode-callbacks) as the case was judged
   const requests = requestsOf(o), asked = JSON.stringify(pastRunner(requests.map(({ op, path: p, args }) => ({ op, path: p, args })), c.runner)), was2 = JSON.stringify(pastRunner(c.world?.trace ?? [], c.runner)); // (lane w9cs3) past the runner's surface, on both sides
   if (c.runner) o = { ...o, drives: runnerDrives(o.drives, { trace: requests, answers: env.answers ?? [], outcome: o.outcome }, c.runner) };
-  if (asked !== was2) return { how: c.world ? 'other requests of the world' : 'asked the world', ...(MEASURE_SEARCH ? { differs: (() => { const a = JSON.parse(asked), b = JSON.parse(was2); let i = 0; while (i < a.length && i < b.length && JSON.stringify(a[i]) === JSON.stringify(b[i])) i++; return { i, n: [a.length, b.length], now: JSON.stringify(a[i] ?? null).slice(0, 240), was: JSON.stringify(b[i] ?? null).slice(0, 240) }; })() } : {}) }; // TEMP aid h33 differs
+  if (asked !== was2) return { how: c.world ? 'other requests of the world' : 'asked the world' };
   if (c.callbacks && JSON.stringify(callbackCalls(withDriveFns([...c.args, ...(c.receiver?.args ?? [])], drawnDrives), requests, env, { others: true })) !== JSON.stringify(c.callbacks)) return { how: 'different calls of a callback' };
   if (left && c.left && JSON.stringify(leftShown({ left, receiver: c.receiver }, c)) !== JSON.stringify(leftShown(c))) return { how: 'the receiver left otherwise' }; // (lane w9bj) its fields, as the test asserts them
   if (JSON.stringify(driveView(o.drives)) !== JSON.stringify(driveView(c.drives))) return { how: 'a handed-out function did otherwise' };
@@ -3253,7 +3253,7 @@ async function killsOf({ candidate, unit, spec, cases, seed, ms, load, project, 
     for (const c of cases) {
       const r = c.literal && literal ? await literal(virtual, c) : await replayCase(virtual, c, { spec, seed, ms, load: timedLoad, handedParams, scripted });
       if (r?.load) { entry.load = r.load; break; }
-      if (r) { entry.killer = c.i; entry.how = r.how; if (r.differs) entry.differs = r.differs; break; } // TEMP aid h33 differs
+      if (r) { entry.killer = c.i; entry.how = r.how; break; }
     }
     Object.defineProperty(entry, 'span', {value:[m.site.start, m.site.end]});
     if (m.site.callbackBody) Object.defineProperty(entry, 'callbackBody', { value: m.site.callbackBody });
@@ -3323,7 +3323,7 @@ function mutantsOf(kills, searched = null) {
   const killedN = kills.planted.filter((m) => m.killer !== null).length;
   // (design/written-kills.md) why nothing was killed: no site, the budget, or every planted change survived. LEAN_BREAK=written-none
   const none = broken('written-none') ? null : !kills.planted.length ? (kills.budget ? 'budget' : 'no site') : killedN === 0 ? 'survived' : null;
-  return { planted: kills.planted.length, killed: killedN, ...(none ? { none } : {}), kinds, typechecked: false, ...(kills.budget ? { budget: kills.budget } : {}), ...(searched ? { searched } : {}), sites: kills.planted.map((m) => ({ kind: m.kind, lines: m.lines, was: m.was, ...(m.killer !== null ? { killer: m.killer, how: m.how } : {}), ...(m.differs ? { differs: m.differs } : {}), ...(m.load ? { load: m.load } : {}) })) }; // TEMP aid h33 differs
+  return { planted: kills.planted.length, killed: killedN, ...(none ? { none } : {}), kinds, typechecked: false, ...(kills.budget ? { budget: kills.budget } : {}), ...(searched ? { searched } : {}), sites: kills.planted.map((m) => ({ kind: m.kind, lines: m.lines, was: m.was, ...(m.killer !== null ? { killer: m.killer, how: m.how } : {}), ...(m.load ? { load: m.load } : {}) })) };
 }
 
 // (lane w9al) the specifiers the candidate's file imports, each with the names it imports from it (a package mock holds them all)
