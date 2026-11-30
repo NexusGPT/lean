@@ -657,11 +657,12 @@ function explorePaths(S, X, loop, stable) {
     };
     const opaque = (n) => {
       if (BARRIER(n)) epoch++;
-      walk(n, (y) => { if (ts.isIdentifier(y) && refOf(S, y) === X) { const p = y.parent; if (!(ts.isPropertyAccessExpression(p) && p.expression === y && !(ts.isBinaryExpression(p.parent) && p.parent.left === p && ASSIGN(p.parent.operatorToken.kind)) && !STEP(p.parent) && !ts.isDeleteExpression(p.parent) && !(ts.isCallExpression(p.parent) && p.parent.expression === p))) xs = { k: 'unknown' }; } });
+      walk(n, (y) => { if (ts.isIdentifier(y) && refOf(S, y) === X) { const p = y.parent; if (!(ts.isPropertyAccessExpression(p) && p.expression === y && !(ts.isBinaryExpression(p.parent) && p.parent.left === p && ASSIGN(p.parent.operatorToken.kind)) && !STEP(p.parent) && !ts.isDeleteExpression(p.parent) && !(ts.isCallExpression(p.parent) && p.parent.expression === p)) || (xs && xs.k === 'fresh' && p.name.text !== 'length')) xs = { k: 'unknown' }; } }); // (review of c3a947d583) a fresh X: its length only
       return atom();
     };
     const read = (base, m) => {
       const s = symOf(S, base);
+      if (s === X && xs && xs.k === 'fresh' && m !== 'length') xs = { k: 'unknown' }; // (review of c3a947d583) a fresh X: its length only
       if (s === X) return xs && xs.k === 'input' && stable ? keyed(`x${xs.v}.${m}@${epoch}`) : atom();
       return stable && stableBinding(s) ? keyed(`b${sid(s)}.${m}@${epoch}`) : atom();
     };
