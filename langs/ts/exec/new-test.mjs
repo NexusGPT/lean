@@ -1249,7 +1249,7 @@ export function worldOf(c, { specifiers = [], dialect = 'vitest', handles = [], 
   for (const t of w.trace) if (!['get', 'call', 'new', 'fault', ...(timed ? ['fire'] : [])].includes(t.op) && !literalAnswers(t, handles) && !(runs && stubCaught(t, w.answers))) { if (t.op === 'set' && !broken('hs-http-server')) { sets.push(t); continue; } if (t.op === 'keys' && !broken('hs-load-closers-2-keys')) { lists.push(t); continue; } return { refused: `${t.op} ${t.path}: a request no stub answers by itself`, entry: t }; } // (lane w9eq) `entry`: the request refused, which methodStubs places
   for (const t of w.trace) if (t.op === 'fault' && ofRunner(t.path, c.runner)) return { refused: `fault ${t.path}: lean's world faulted a call of the runner's own surface, which the runner never does`, entry: t }; // (lane w9cs3)
   if (w.pending?.length && !timed) return { refused: `the call armed ${w.pending[0]}, which a stub does not fire` };
-  const answers = pageWrites ?? [], made = [...driveArgHandles(c.drives), ...heldValuesAsked(c, w)]; // (design/held-values.md) the value a receiver's collection was given by a holds change, restated as the literal of its reads // (lane hs-drive-args) a drive's own arguments, restated as the reads made of them
+  const answers = pageWrites ?? [], made = [...driveArgHandles(c.drives), ...heldValuesAsked(c, w), ...spiedAnswers(c, spied)]; // (design/held-values.md) the value a receiver's collection was given by a holds change, restated as the literal of its reads // (lane hs-drive-args) a drive's own arguments, restated as the reads made of them
   // (lane hs-load-closers-2, design/hs-load-closers-2-load-made.md) a handle the load made (a module binding holding what a
   // package member's call or construction answered at load: `const store = new Store()`), the package stubbed at load and
   // the load asking nothing of the handle itself: a request of the case below it is that handle's, restated as the literal
@@ -2730,7 +2730,7 @@ export function handedBody(c, { binding, dialect, isAsync, handedParams = null, 
   // a value of the world, as before
   const restated = broken('hs-writer-stops-callback-args') ? [] : [...new Set([...(c.handles ?? inputHandles([...c.args, ...(c.receiver?.args ?? [])], new Set(callbacks.map((x) => x.path))) ?? []), ...(c.made ?? [])])];
   for (const cb of callbacks) {
-    const name = shared.spies.get(cb.path), threw = (x) => Object.hasOwn(x, 'threw'), answers = cb.calls.map((x) => (threw(x) ? null : src(x.returned))), argsOf = (x) => { const shown = restated.length ? inputArgs(x.args, restated) : x.args; if (JSON.stringify(shown) !== JSON.stringify(x.args)) Object.defineProperty(c, 'callbackArgsRestated', { value: true, configurable: true, writable: true }); return shown.map((a) => (!broken('handed-instances') && JSON.stringify(a ?? null).includes('"$fn"') ? (expectStyle ? 'expect.anything()' : null) : src(a))); }; // null (the recorder dialects): no literal, asserted part by part below // (the lead, design/handed-instances.md) an argument that holds a function (an object the unit built) has no literal: any value, in the expect dialects
+    const name = shared.spies.get(cb.path), threw = (x) => Object.hasOwn(x, 'threw'), answers = cb.calls.map((x) => (threw(x) ? null : src(restated.length && !broken('spied-answers') ? inputArgs(x.returned, restated) : x.returned))), argsOf = (x) => { const shown = restated.length ? inputArgs(x.args, restated) : x.args; if (JSON.stringify(shown) !== JSON.stringify(x.args)) Object.defineProperty(c, 'callbackArgsRestated', { value: true, configurable: true, writable: true }); return shown.map((a) => (!broken('handed-instances') && JSON.stringify(a ?? null).includes('"$fn"') ? (expectStyle ? 'expect.anything()' : null) : src(a))); }; // null (the recorder dialects): no literal, asserted part by part below // (the lead, design/handed-instances.md) an argument that holds a function (an object the unit built) has no literal: any value, in the expect dialects
     const thrown = cb.calls.some(threw), thunks = () => cb.calls.map((x, j) => (threw(x) ? `() => { throw ${answerSource(x.threw)}; }` : `() => ${answers[j]}`)); // (lane hs-drive-args) a call lean's fake faulted throws in the spy
     if (expectStyle) {
       if (c.heldSpies?.has(cb.path) && !broken('held-spies')) { const chain = cb.calls.map((x, j) => (threw(x) ? `.mockImplementationOnce(() => { throw ${answerSource(x.threw)}; })` : `.mockReturnValueOnce(${answers[j]})`)).join(''); if (chain) pre.push(`${name}${chain};`); } else // (design/held-spies.md) declared already: its answers here
@@ -3020,6 +3020,20 @@ function admitsLiteral(spec, shape, defs, d = 0) {
 // handle by its literal's name, a plain object declared once and handed to the drive by that name. Before, every request
 // below the value was one no stub answers, and a drive's case never stated the holding at all.
 // LEAN_BREAK=held-values: none of it, as before
+// (design/spied-answers.md) a callback the test spies on (a function the unit's handed-out function was driven with)
+// answered, in lean's run, with a handle of lean's world: the spy returns the literal of the reads the case made of that
+// handle, as a handle any world call answered is restated (worldOf `made`, inputsOf). Before, a read below it was a
+// request no stub answers, and the spy's answer printed a value of the world. LEAN_BREAK=spied-answers: as before
+function spiedAnswers(c, spied) {
+  if (broken('spied-answers') || !spied?.size) return [];
+  const out = [];
+  for (const a of c.world?.answers ?? []) {
+    if (a.op !== 'call' || !spied.has(a.path)) continue;
+    const v = a.shown?.returns; const h = v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.$fake === 'string' ? v.$fake : null;
+    if (h && h.startsWith(`${a.path}(`) && !out.includes(h)) out.push(h);
+  }
+  return out;
+}
 const HELD_DRIVE_REF = /^drive(#\d+)(?:\.call(\d+))?\.arg(\d+)$/;
 function heldChangesOf(c) {
   if (broken('held-values')) return [];
