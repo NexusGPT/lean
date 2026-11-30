@@ -1,0 +1,15 @@
+// an earlier test replaces the console's error method with its own spy, then the unit writes; the later test fails
+import { describe, it, expect, vi } from 'vitest';
+import { step } from './step';
+
+describe('step', () => {
+  it('step(-1) is zero and writes one error line', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(step(-1)).toBe(0);
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+  it('step(1) is three (wrong on purpose)', () => {
+    expect(step(1)).toBe(3);
+  });
+});

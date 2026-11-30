@@ -1,0 +1,12 @@
+// an earlier test makes the unit write its error line; the later test passes
+import { describe, it, expect } from 'vitest';
+import { step } from './step';
+
+describe('step', () => {
+  it('step(-1) is zero', () => {
+    expect(step(-1)).toBe(0);
+  });
+  it('step(1) is two', () => {
+    expect(step(1)).toBe(2);
+  });
+});

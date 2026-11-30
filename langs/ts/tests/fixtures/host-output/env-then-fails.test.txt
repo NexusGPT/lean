@@ -1,0 +1,12 @@
+// an earlier test makes the unit read an environment variable no hook sets; the later test fails
+import { describe, it, expect } from 'vitest';
+import { step } from './step';
+
+describe('step', () => {
+  it('step(1, true) is a number', () => {
+    expect(typeof step(1, true)).toBe('number');
+  });
+  it('step(1) is three (wrong on purpose)', () => {
+    expect(step(1)).toBe(3);
+  });
+});

@@ -38,6 +38,7 @@
   "runtime/script-runtime-global": 2,
   "runtime/unread-install": 2,
   "runtime/skip-steps": 2,
+  "runtime/host-output": 2,
   "runtime/own-acts": 2,
   "runtime/ctor-moves": 2,
   "runtime/omitted-defaults": 2,
