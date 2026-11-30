@@ -22,6 +22,9 @@ acts. They are left out of `asked`. A failing test whose only entries are such a
 applies. A request the code makes of a value no hook sets stays 'world', and so does a hook's write that is never put
 back. No name is read: the evidence is the hook writing the same place twice.
 
+Limit: a hook that restores in ANOTHER hook (a define in `beforeAll`, the restore in `afterAll`) is not seen as
+restoring; its entries stay the world's.
+
 ## Measured (tests/own-acts.mjs, the runner model as the writer's self-check runs it: mocks on, no static world)
 
 - fdb2de1b87: `restored-fails` (the hook sets an environment variable, imports, restores; the assertion fails) reads
