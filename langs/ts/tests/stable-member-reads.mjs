@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const MINE = ['stable-member-reads', 'number-key', 'constructor-inert', 'fresh-typed-end'];
+const MINE = ['stable-member-reads', 'number-key', 'constructor-inert', 'fresh-typed-end', 'class-reflect'];
 const BREAK = process.argv.includes('--break');
 const base = String(process.env.LEAN_BREAK ?? '');
 const setBreak = (xs) => { process.env.LEAN_BREAK = [base, ...(BREAK ? MINE : []), ...xs].filter(Boolean).join(','); };
@@ -99,6 +99,7 @@ const REVIEW = [
   ['alias_sink', 'widenMarks', 'a fresh array aliased by a const and the alias handed out'],
   ['var_pick', 'widenMarks', 'a var read before its declaration runs'],
   ['proto_length', 'widenMarks', 'a member of a fresh array other than its length read'],
+  ['class_text', 'Packer.pack', 'module code that reads the class text'],
 ];
 for (const [name, unit, what] of REVIEW) { const r = run(fixture(name), unit); ok(r.status === 'undecided', `${name}: ${what} is not decided (${why(r)})`); }
 
@@ -109,6 +110,7 @@ ok(pair('checked_kind', ['number-key']).status === 'undecided', 'break number-ke
 ok(pair('checked_kind', ['constructor-inert']).status === 'undecided', 'break constructor-inert: the compared `.constructor` reads refuse checked_kind');
 ok(pair('form_kind', ['constructor-inert']).status === 'decided-equal', 'break constructor-inert: form_kind, which reads no `.constructor`, stays decided');
 ok(pair('fresh_typed', ['fresh-typed-end']).status === 'undecided', 'break fresh-typed-end: fresh_typed is not decided');
+ok(run(fixture('class_text'), 'Packer.pack', ['class-reflect']).status === 'decided-equal', 'break class-reflect: the class text read by module code is (falsely) decided');
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`stable-member-reads: ${checks} checks, 0 failed`);

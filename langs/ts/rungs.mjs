@@ -147,7 +147,9 @@ function classEscape(S, cls) {
     if (why) return;
     if (ts.isIdentifier(n) && n !== cls.name && referencedSymbol(S, n) === symbol) {
       const p = n.parent;
-      const ok = isTypePosition(n) || ts.isNewExpression(p) && p.expression === n || ts.isPropertyAccessExpression(p) && p.expression === n ||
+      // (review of c3a947d583) a member read of the class, never one that prints its source (`toString`) or hands the
+      // function back; LEAN_BREAK=class-reflect: any member read, as before
+      const ok = isTypePosition(n) || ts.isNewExpression(p) && p.expression === n || ts.isPropertyAccessExpression(p) && p.expression === n && (broken('class-reflect') || !CTOR_REFLECT.has(p.name.text)) ||
         ts.isBinaryExpression(p) && p.right === n && p.operatorToken.kind === K.InstanceOfKeyword ||
         ts.isExpressionWithTypeArguments(p) && ts.isHeritageClause(p.parent) || ts.isExportSpecifier(p) || ts.isExportAssignment(p) && p.expression === n ||
         ts.isBinaryExpression(p) && p.right === n && p.operatorToken.kind === K.EqualsToken && cjsWriteHead(p.left.expression ?? p.left) ||
