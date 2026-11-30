@@ -1566,12 +1566,19 @@ function realHeldRecord() {
   const all = [...realHeldSeen].map(([module, kind]) => ({ module, kind, reason: linkedKept.get(module) ?? realHeldWhy.get(module) ?? 'the loader did not ask the install for it' })).sort((x, y) => x.module.localeCompare(y.module));
   return { kind: 'new:real-held', modules: all.slice(0, REAL_HELD_MAX), ...(all.length > REAL_HELD_MAX ? { more: all.length - REAL_HELD_MAX } : {}), claim: 'the packages this second attempt with the real graph still answered with lean\'s handle, each with why; no claim about the unit' };
 }
+// (design/share-search.md) a new unit's seconds, under a pull request's CPU budget, are at most its share of the budget
+// (pr.mjs shareSeconds, what is left over the units not begun): every bound taken of the unit's seconds (the writer's
+// searches, SEARCH_SHARE of them; the child's own seconds) is then taken of the share, so a unit's first turn fits its
+// share and every unit of the pull request is reached. Before, only the mutant loop read the share (verdict-first) and
+// the searches ran to their bound of the run's default seconds. No share (a unit run alone): as before.
+// LEAN_BREAK=share-search: the unit's seconds, as before
+const shareBound = (opts) => (opts.shareSeconds == null || broken('share-search') ? opts : { ...opts, unitSeconds: Math.max(1, Math.min(unitSecondsValue(opts.unitSeconds), Number(opts.shareSeconds) || 1)) });
 export async function runNew(opts) {
   lastEnvironment = null; resetNoted(); realHeldSeen.clear(); runFreeHeld.clear();
   oldSide = oldSideOf(opts.oldTree); bothSeen.clear(); // (lane m-hard-survivors-both-unresolved)
   setUnitShare(opts.shareSeconds ?? null); walkStoreDir = walkStoreOn() && typeof opts.walkStore === 'string' ? opts.walkStore : null; walkRegistry.length = 0; walkStats = { taken: 0, kept: 0 }; // (lane m-speed, design/verdict-first.md) the unit's CPU share, its mutants bounded by what is left of it
   if (stageClock.on) { stageClock.take(); stageClock.enter('start'); }
-  const r = await runNewInner(opts);
+  const r = await runNewInner(shareBound(opts));
   if (walkStoreDir && process.permission && vm.SourceTextModule && r && typeof r === 'object') r.reachWalks = walksToKeep(); // (walk-store) the child's finished walks, to its parent
   if (stageClock.on && vm.SourceTextModule && process.permission) console.error(`lean new-unit-trace ${JSON.stringify({ unit: opts.unit, verdict: r?.verdict ?? null, phases: stageClock.take(), ...(graphStore ? { graph: { ...graphStats } } : {}), ...(walkStoreDir ? { walks: { ...walkStats, kept: walkRegistry.length } } : {}) })}`); // (lane m-speed) the measuring aid (new-test.mjs stageClock): the child's stages
   // (lane w9cy) the row names the environment the unit ran under (exec/environment.mjs environmentRow): the runner, its
