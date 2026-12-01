@@ -1,0 +1,11 @@
+{
+ "about": "Code places and file names that match tests/corpus-names.json and are no knowledge of a project: each with one line of reason (tests/corpus-names.mjs).",
+ "code": [
+  {
+   "path": "census-env.mjs",
+   "text": "NodeJS",
+   "reason": "the runtime's own type namespace (@types/node declares `namespace NodeJS`), a global the census groups as the runtime's, not the repository of that name"
+  }
+ ],
+ "files": []
+}

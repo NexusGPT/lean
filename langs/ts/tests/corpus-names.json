@@ -1,0 +1,67 @@
+{
+ "about": "The names of the projects of the corpus lean is measured on, as data: no code or comment of lean's own may name one (tests/corpus-names.mjs). Patterns are JavaScript regular expressions, matched case-insensitively. design/h45-corpus-names.md.",
+ "repositories": [
+  {
+   "name": "bluewave-labs/Checkmate",
+   "pattern": "checkmate|bluewave"
+  },
+  {
+   "name": "cline/cline",
+   "pattern": "\\bcline\\b"
+  },
+  {
+   "name": "facebook/react (by its owner; the framework's own name is a tool, counted by toolcount.mjs)",
+   "pattern": "facebook"
+  },
+  {
+   "name": "google-gemini/gemini-cli",
+   "pattern": "gemini"
+  },
+  {
+   "name": "immich-app/immich",
+   "pattern": "immich"
+  },
+  {
+   "name": "microsoft/typescript-go",
+   "pattern": "typescript[-_]go|\\btsgo\\b"
+  },
+  {
+   "name": "mrdoob/three.js",
+   "pattern": "mrdoob|three\\.js|threejs"
+  },
+  {
+   "name": "n8n-io/n8n",
+   "pattern": "n8n"
+  },
+  {
+   "name": "nodejs/node (the repository; the runtime's own name is a tool)",
+   "pattern": "nodejs/node|nodejs__node|\\bnodejs\\b"
+  },
+  {
+   "name": "sveltejs/svelte (the repository; the framework's own name is a tool)",
+   "pattern": "sveltejs|svelte#"
+  }
+ ],
+ "ids": [
+  {
+   "name": "a pull request id of the corpus",
+   "pattern": "[A-Za-z0-9_.-]+#[0-9]{3,6}\\b"
+  },
+  {
+   "name": "a planted mutant id of the corpus",
+   "pattern": "~[hm][0-9]{1,2}\\b"
+  }
+ ],
+ "identifiers": [
+  {
+   "name": "an identifier of one corpus project's own code",
+   "pattern": "GPUBufferUsage|VXGI|WebGPUAttribute|internalBinding|hub-server"
+  }
+ ],
+ "fileNames": [
+  {
+   "name": "mrdoob/three.js by its short name, as a word of a file name",
+   "pattern": "(^|[/_.-])three([/_.-]|$)"
+  }
+ ]
+}
