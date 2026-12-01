@@ -1,0 +1,51 @@
+{
+ "about": "The findings per library member row in the census the rows were read from (moved out of library-rows.mjs by lane h45: the corpus is named in data, never in code). Read by no code.",
+ "census": "6661006",
+ "trees": "nexus tree, n8n tree",
+ "rows": {
+  "incomplete-type-member": {
+   "nexus": 138,
+   "n8n": 174
+  },
+  "push-apply-value": {
+   "nexus": 0,
+   "n8n": 234
+  },
+  "tostring-object": {
+   "nexus": 4,
+   "n8n": 55
+  },
+  "locale-in-callback": {
+   "nexus": 8,
+   "n8n": 29
+  },
+  "match-index": {
+   "nexus": 24,
+   "n8n": 4
+  },
+  "match-groups": {
+   "nexus": 3,
+   "n8n": 25
+  },
+  "method-on-union": {
+   "nexus": 0,
+   "n8n": 21
+  },
+  "matchall-named": {
+   "nexus": 15,
+   "n8n": 2
+  },
+  "sort-default-statement": {
+   "nexus": 3,
+   "n8n": 6
+  },
+  "optional-chain-mutator": {
+   "nexus": 4,
+   "n8n": 3
+  },
+  "world-field-mutator": {
+   "nexus": 5,
+   "n8n": 4
+  }
+ }
+}
