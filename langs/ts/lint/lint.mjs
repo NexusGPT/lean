@@ -320,7 +320,7 @@ for (const r of BOUNDARY_RULES) if (OPAQUE_ENVELOPE[r] !== 'boundary') throw new
 for (const [rule, c] of Object.entries(ASYNC_OPAQUE)) if (opaqueGrade(rule) !== c.form) throw new Error(`lint: opaque row ${rule}: ${opaqueGrade(rule)}, opaque-async.mjs says ${c.form}`); // one decision per rule
 
 // the lint's calls and the spans they read in this process (the suite's checks that pr.mjs lints only the units it keeps,
-// in one call: tests/w9f-n8n-gate.mjs)
+// in one call: tests/typed-reuse-gate.mjs)
 export const lintStats = { calls: 0, spans: 0 };
 export function lintFile(file, ranges = null, opts = {}) { lintStats.calls++; lintStats.spans += ranges ? ranges.length : 1; return lintFindings(file, ranges, opts); }
 export function admissionFindings(file, ranges = null, opts = {}) {

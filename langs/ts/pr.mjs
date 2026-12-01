@@ -424,12 +424,12 @@ function changedRanges(repo, base, head, rel, deleted) {
 }
 
 // `keep`: the unit names the caller keeps (the units the ledger routes to); a unit outside it is not linted, since each
-// unit's findings come from its own lint call. LEAN_BREAK=w9f-lint-routed lints every unit (tests/w9f-n8n-gate.mjs)
+// unit's findings come from its own lint call. LEAN_BREAK=w9f-lint-routed lints every unit (tests/typed-reuse-gate.mjs)
 // The units are linted in one call over all their spans (`once`), its findings handed to each unit by findingUnit as each
 // unit's own call hands them: the lint's whole-file preparation (the apply/call rewrite, every callback's environment,
 // the exception and generator readings) ran once per unit, 8.75 s each on a 58-unit test file of n8n#42117 (507 s). A
 // unit's lint call that throws is that unit's error alone, so a throw of the shared call falls back to one call per
-// unit. LEAN_BREAK=w9f-lint-once lints unit by unit (tests/w9f-n8n-gate.mjs)
+// unit. LEAN_BREAK=w9f-lint-once lints unit by unit (tests/typed-reuse-gate.mjs)
 // `listed` (the --units filter of this file, unit name -> boolean): a kept unit it leaves out is named with its lines and
 // never linted, since it gets no task and no row (selectUnits drops it); its name still tells the callers' step it changed.
 // Linting it was the whole budget of a run on one 51-line unit when the PR also changed a 1386-line test file (Checkmate#3797:

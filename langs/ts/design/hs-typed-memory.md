@@ -39,7 +39,7 @@ checker's re-check of what the next files read (the shared imports), once per re
 
 LEAN_BREAK=hs-typed-checker: one program per side for the whole group, the parent kept to the group's end, each unit's
 head emits again, as before. tests/hs-typed-memory.mjs: the reading byte-equal with the bound at 1 character (a fresh
-checker before every file) and under the break; renewals > 0 and 0; fewer emits. tests/w9f-n8n-gate.mjs `first`: a unit
+checker before every file) and under the break; renewals > 0 and 0; fewer emits. tests/typed-reuse-gate.mjs `first`: a unit
 whose change runs costs 1 emit now (its reverted head's own file), 2 under the break.
 
 A program keeps its host, and sideProgram's host read its old program: a renewed side kept every program before it,

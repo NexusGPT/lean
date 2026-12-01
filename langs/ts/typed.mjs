@@ -57,12 +57,12 @@ function declaresGlobals(sf) {
 // settings: TypeScript keeps a file of the old program, parsed and bound, only when the host hands back that same object,
 // and a fresh host parses every file anew (n8n's cli project: 4,835 files parsed and bound again for the parent side and
 // for each unit's reverted head, 14-25 s and 1.5 GB each). The text is compared, so a file reused is byte-equal to the
-// one a fresh host would read. LEAN_BREAK=w9f-typed-reuse reads every file anew (tests/w9f-n8n-gate.mjs).
+// one a fresh host would read. LEAN_BREAK=w9f-typed-reuse reads every file anew (tests/typed-reuse-gate.mjs).
 const sameParse = (sf, lang) => (typeof lang === 'object' && lang !== null
   ? sf.languageVersion === lang.languageVersion && sf.impliedNodeFormat === lang.impliedNodeFormat && (sf.jsDocParsingMode ?? ts.JSDocParsingMode.ParseAll) === (lang.jsDocParsingMode ?? ts.JSDocParsingMode.ParseAll)
   : sf.languageVersion === lang);
 // the files a program with an old program took from it, those it parsed anew, and the files emitted (the suite's check
-// of the reuse and of a unit's first difference, tests/w9f-n8n-gate.mjs)
+// of the reuse and of a unit's first difference, tests/typed-reuse-gate.mjs)
 export const typedReuse = { reused: 0, parsed: 0, emits: 0 };
 function sideProgram(options, roots, texts, oldProgram) {
   const host = ts.createCompilerHost(options, true);
@@ -369,7 +369,7 @@ export function typedReading({ root, changes, project = true, wanted = null, ove
             const reverted = sideReader(options, roots, unitTexts, sideProgram(options, roots, unitTexts, head.program));
             // one differing file answers the unit (its change is not erased): the unit's own file is read first, where a
             // change to what runs shows, and the reading stops there; an erased unit still reads every file of the reach.
-            // LEAN_BREAK=w9f-typed-first reads the whole reach of every unit (tests/w9f-n8n-gate.mjs)
+            // LEAN_BREAK=w9f-typed-first reads the whole reach of every unit (tests/typed-reuse-gate.mjs)
             const whole = broken('w9f-typed-first');
             const order = whole ? files : [c.abs, ...files.filter((f) => f !== c.abs)];
             const unitDiffers = [];
