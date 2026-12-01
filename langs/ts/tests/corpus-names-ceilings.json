@@ -21,10 +21,9 @@
  "exec/run.mjs": 40,
  "exec/search.mjs": 9,
  "exec/spec.mjs": 2,
- "lint/lint.mjs": 1,
  "local-equal.mjs": 2,
- "pr.mjs": 17,
+ "pr.mjs": 15,
  "reach.mjs": 1,
  "translate/translate.mjs": 4,
- "typed.mjs": 11
+ "typed.mjs": 8
 }
