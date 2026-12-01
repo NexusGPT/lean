@@ -137,6 +137,90 @@
    "tool": "node globals",
    "name": "exec/run.mjs cutStep size",
    "reason": "A module evaluation has no call arguments, so its active input has an empty size list."
+  },
+  {
+   "kind": "constants",
+   "tool": "axios",
+   "name": "conformance/fakes.mjs FAMILIES, exec/fakes/lib/index.mjs ROWS, exec/fakes/lib/protocol.mjs VECTOR_CLAUSES, library-units.mjs LIB, lint/lint.mjs EFFECT_MODULES",
+   "reason": "library knowledge lean fakes or models (a library row, a fake, a conformance family, a vector clause, an effect module or a render runtime), counted by lane h45 where it already was; no table moved"
+  },
+  {
+   "kind": "constants",
+   "tool": "dayjs/luxon/date-fns",
+   "name": "conformance/fakes.mjs FAMILIES, exec/fakes/lib/index.mjs ROWS, exec/fakes/lib/protocol.mjs VECTOR_CLAUSES, library-units.mjs LIB",
+   "reason": "library knowledge lean fakes or models (a library row, a fake, a conformance family, a vector clause, an effect module or a render runtime), counted by lane h45 where it already was; no table moved"
+  },
+  {
+   "kind": "constants",
+   "tool": "lodash",
+   "name": "conformance/fakes.mjs FAMILIES, exec/fakes/lib/index.mjs ROWS, exec/fakes/lib/protocol.mjs VECTOR_CLAUSES, library-units.mjs LIB",
+   "reason": "library knowledge lean fakes or models (a library row, a fake, a conformance family, a vector clause, an effect module or a render runtime), counted by lane h45 where it already was; no table moved"
+  },
+  {
+   "kind": "constants",
+   "tool": "preact",
+   "name": "exec/render-runtimes.mjs RENDER_RUNTIMES",
+   "reason": "library knowledge lean fakes or models (a library row, a fake, a conformance family, a vector clause, an effect module or a render runtime), counted by lane h45 where it already was; no table moved"
+  },
+  {
+   "kind": "constants",
+   "tool": "undici",
+   "name": "lint/lint.mjs EFFECT_MODULES",
+   "reason": "library knowledge lean fakes or models (a library row, a fake, a conformance family, a vector clause, an effect module or a render runtime), counted by lane h45 where it already was; no table moved"
+  },
+  {
+   "kind": "constants",
+   "tool": "uuid",
+   "name": "conformance/fakes.mjs FAMILIES, exec/fakes/lib/index.mjs ROWS, exec/fakes/lib/protocol.mjs VECTOR_CLAUSES, library-units.mjs LIB",
+   "reason": "library knowledge lean fakes or models (a library row, a fake, a conformance family, a vector clause, an effect module or a render runtime), counted by lane h45 where it already was; no table moved"
+  },
+  {
+   "kind": "constants",
+   "tool": "vscode",
+   "name": "conformance/fakes.mjs FAMILIES, library-units.mjs LIB",
+   "reason": "library knowledge lean fakes or models (a library row, a fake, a conformance family, a vector clause, an effect module or a render runtime), counted by lane h45 where it already was; no table moved"
+  },
+  {
+   "kind": "constants",
+   "tool": "zod",
+   "name": "conformance/fakes.mjs FAMILIES, exec/fakes/lib/index.mjs ROWS, exec/fakes/lib/protocol.mjs VECTOR_CLAUSES, library-units.mjs LIB",
+   "reason": "library knowledge lean fakes or models (a library row, a fake, a conformance family, a vector clause, an effect module or a render runtime), counted by lane h45 where it already was; no table moved"
+  },
+  {
+   "kind": "inline",
+   "tool": "axios",
+   "name": "exec/fakes/lib/index.mjs (the fake rows' specifier tests)",
+   "reason": "library knowledge lean fakes or models (an import specifier a fake answers, the runtime's own types origin), counted by lane h45 where it already was; no table moved"
+  },
+  {
+   "kind": "inline",
+   "tool": "dayjs/luxon/date-fns",
+   "name": "exec/fakes/lib/index.mjs (the fake rows' specifier tests), libraryFake",
+   "reason": "library knowledge lean fakes or models (an import specifier a fake answers, the runtime's own types origin), counted by lane h45 where it already was; no table moved"
+  },
+  {
+   "kind": "inline",
+   "tool": "lodash",
+   "name": "exec/fakes/lib/index.mjs (the fake rows' specifier tests)",
+   "reason": "library knowledge lean fakes or models (an import specifier a fake answers, the runtime's own types origin), counted by lane h45 where it already was; no table moved"
+  },
+  {
+   "kind": "inline",
+   "tool": "undici",
+   "name": "callees.mjs originOfFile",
+   "reason": "library knowledge lean fakes or models (an import specifier a fake answers, the runtime's own types origin), counted by lane h45 where it already was; no table moved"
+  },
+  {
+   "kind": "inline",
+   "tool": "uuid",
+   "name": "exec/fakes/lib/index.mjs (the fake rows' specifier tests)",
+   "reason": "library knowledge lean fakes or models (an import specifier a fake answers, the runtime's own types origin), counted by lane h45 where it already was; no table moved"
+  },
+  {
+   "kind": "inline",
+   "tool": "zod",
+   "name": "exec/fakes/lib/index.mjs (the fake rows' specifier tests)",
+   "reason": "library knowledge lean fakes or models (an import specifier a fake answers, the runtime's own types origin), counted by lane h45 where it already was; no table moved"
   }
  ]
 }
