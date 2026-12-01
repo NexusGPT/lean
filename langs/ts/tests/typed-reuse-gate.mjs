@@ -1,4 +1,4 @@
-// The typed reading's cost on a large project (lane w9f-n8n-gate): on n8n's cli project (4,835 files) the reading before
+// The typed reading's cost on a large project (lane typed-reuse-gate): on n8n's cli project (4,835 files) the reading before
 // the first unit took 465 s and 7.3 GB of a pull request's 557 s preamble, every program parsing the whole project anew
 // and every unit emitting its whole reach. Two mechanisms, each with its check on tests/fixtures/w9f-typed (a.ts
 // imported by eight files; unit f changes what runs, unit g only gains a return annotation):
@@ -13,8 +13,8 @@
 // Each leaves every decision as it was: f is not erased, g is, the file's emit differs, f1's findings are the same, in
 // every mode.
 //
-//   node tests/w9f-n8n-gate.mjs              the checks, then each break (each must turn its check red)
-//   node tests/w9f-n8n-gate.mjs --break <m>  one mechanism removed: its check is red, exit 1 (as it must be)
+//   node tests/typed-reuse-gate.mjs              the checks, then each break (each must turn its check red)
+//   node tests/typed-reuse-gate.mjs --break <m>  one mechanism removed: its check is red, exit 1 (as it must be)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -99,5 +99,5 @@ for (const [m, check] of Object.entries(BREAKS)) {
   lines.push(`--break ${m} ${red.join(',') || 'none'} red`);
 }
 delete process.env.LEAN_BREAK;
-console.log(`w9f-n8n-gate: ${lines.join('; ')}${failed ? ' — FAILED' : ''}`);
+console.log(`typed-reuse-gate: ${lines.join('; ')}${failed ? ' — FAILED' : ''}`);
 process.exit(failed ? 1 : 0);
