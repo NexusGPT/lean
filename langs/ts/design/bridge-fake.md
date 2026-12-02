@@ -1,7 +1,7 @@
 # The bridge fake: lean's fake for an unset global answers calls and calls back
 
-Owner's decision (2026-10-31, board row 664561c3), verbatim: "Yes I told you to allow it and I even told you to have
-an allow list and deny list in lean." The question was whether lean's fake for an unset global (a desktop app's
+Owner's decision (2026-10-31, board row 664561c3): yes, behind an allow list and a deny list kept in lean. The
+question was whether lean's fake for an unset global (a desktop app's
 bridge) may answer a call with a thenable that resolves to another fake, and call the callbacks handed to it, so apps
 like cherry-studio and waveterm mount, or stay inert (those apps unrendered, cause named).
 

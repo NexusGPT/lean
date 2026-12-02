@@ -1,7 +1,7 @@
 # A unit is observed in its repository's own runner (the lead, 2026-11-14)
 
-Designed and written by the lead alone. Owner: "generalise enough each fix into mechanisms that would work for EVERY
-situation"; "the approach on HOW you implement these mechanisms is REALLY important".
+Designed and written by the lead alone. The rule it follows: each fix is generalised into a mechanism that works in
+every situation, and how the mechanism is built matters as much as what it does.
 
 ## The cause, stated once
 

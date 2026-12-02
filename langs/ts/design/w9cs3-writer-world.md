@@ -1,8 +1,7 @@
 # w9cs3: the test writer under the repository's runner and the world model's answers (2026-11-05)
 
-Owner's rules, verbatim: "make sure you are not overfitting (NEVER) your solutions please. Find actual structural fixes
-every time, with no regression of course." "never do point fixes and always generalise the issues as much as possible
-so it can be extended to anything. The benchmarks are only a yard stick to know how far you are."
+Rules this work follows: no overfitting to a bug; structural fixes, with no regression; no point fix, each issue
+generalised as far as it goes; the benchmarks measure how far the work is.
 
 ## The recurrence
 

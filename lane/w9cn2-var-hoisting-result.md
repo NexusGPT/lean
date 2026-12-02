@@ -159,7 +159,7 @@ hoisting rewrite would change that text. `next` is now PASS-proved; it was PASS-
 block". It does not. Its only `var` is `for (var i = 0; i < xs.length; i += 2) acc = acc + xs[i]`: every read is
 inside the loop and no closure reads it. node gives the same result as `let` on [], [1], [1,2,3], [5,-1,7,2,9],
 [0.5,NaN,2], [-0,3] (`work/js/for_desugar.mjs`). lean already reads its hoisted form (`let i; for (i = 0; ...)`):
-lint "inside the subset", translate writes it. Refusing it is the owner's "False: the unit stays refused".
+lint "inside the subset", translate writes it. Refusing it is the recorded answer (false, the unit stays refused).
 
 So the fixture now holds a `var` lean does not read: the same counter named like a defaulted parameter whose default
 closure reads the parameter (node: `total([1,2,3], 10)` is 14; one binding would give 8). The old content is pair

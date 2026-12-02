@@ -2,7 +2,7 @@
 
 ## Why
 
-The owner, 1 Dec: "make sure that all we did on benchmark is general enough so that it is applicable in all projects".
+The benchmark work must hold in every project, not only in those of the benchmark (a rule of 1 Dec).
 A mechanism counts only when it is general: no repository or package named in code, in a code comment, or in a file
 name, and tool knowledge lives in one counted table. Audit h42 (/root/fast/h42-named-projects.md) found that no guard
 failed when lean's code named a project of the corpus or one of its ids.

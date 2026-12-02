@@ -1,7 +1,7 @@
 # w9ek: a request of the console at load is the platform's (2026-11-06)
 
-Owner's rules, verbatim: "make sure you are not overfitting (NEVER)… structural fixes every time, with no regression";
-"All of the landed in lean should have actual measured impact, without that I do not care about it".
+Rules this work follows: no overfitting to a bug; structural fixes, with no regression; a change lands only with a
+measured impact.
 
 ## The observation
 

@@ -6,10 +6,9 @@ pinned browser. It reports three layers per cell (pixels, layout boxes, the acce
 verdict. No model takes part in any verdict or number. Every parameter is read from one file, validated by
 `docs/architecture/pixel-diff-parameters.json`.
 
-The owner, 28 Oct: "I think lean shouldn't do a pixel diff. However, our bigger architecture (specified in the
-paper) should have proper parametrable pixel diff. It is like what we did with OCR. Some elements are in lean, some
-in our differential attestation architecture. However, lean row is a good addition and should definitely be provided
-per function to allow for these tests".
+The owner's ruling of 28 Oct: lean makes no pixel diff. The larger architecture (specified in the paper) holds a
+parametrable pixel diff, split as the code reader was: some elements in lean, some in differential attestation. lean
+gives a row per function, so that these tests can use it.
 
 ## Where each part lives
 

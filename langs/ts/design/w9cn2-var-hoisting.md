@@ -57,7 +57,7 @@ did not state.
 The old `fixtures/escapes/ts/for_desugar_var.ts` had a `for (var i = 0; ...)` counter read only inside the loop, with
 no closure. `let` reads it identically: node gives the same result on every input
 (`/root/da-bench/w9cn2/work/js/for_desugar.mjs`). Refusing it would refuse a unit whose reading lean states, which is
-the owner's "False: the unit stays refused". That unit is now the pair `var_hoisting`'s forCounter, admitted. The
+the recorded answer (false, the unit stays refused). That unit is now the pair `var_hoisting`'s forCounter, admitted. The
 escape fixture now holds a `var` lean does not read: a for-header counter named like a defaulted parameter, whose
 default closure reads the parameter (node: `total([1, 2, 3], 10)` is 14; one binding would give 8).
 

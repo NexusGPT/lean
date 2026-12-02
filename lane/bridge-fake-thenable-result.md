@@ -1,8 +1,8 @@
 # bridge-fake-thenable: result
 
 Lane of `plans/2026-10-30-next-read/PLAN.md`, base lean `lead-09032a59`, branch `lane/bridge-fake-thenable`.
-Owner's decision (2026-10-31, row 664561c3): "Yes I told you to allow it and I even told you to have an allow list and
-deny list in lean."
+Owner's decision (2026-10-31, row 664561c3): the thenable is allowed, behind an allow list and a deny list kept in
+lean.
 
 ## Commits
 

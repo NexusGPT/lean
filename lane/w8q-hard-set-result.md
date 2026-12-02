@@ -4,7 +4,7 @@ The question: a set of planted bugs a model reviewer misses and a differential c
 shapes real later fixes repair, never from what OCR misses. The answer, measured on 108 hard instances across 10
 repositories (dev): **the set is hard, but hard for DA far more than for OCR.** OCR (Haiku) catches 83 of 108
 (76.9 %, against 92.3 % on M's first kinds); lean on the mutated unit alone catches 31 of 108 (28.7 %); DA renders 2 of
-the 60 instances materialised so far (3.3 %). The owner's bar ("the reviewer like 50 % and we at like 80 %") is not met;
+the 60 instances materialised so far (3.3 %). The bar (the reviewer near 50 %, the checker near 80 %) is not met;
 the gap runs the other way. The table is the set's difficulty, per kind; no kind was removed or changed after the OCR
 run.
 

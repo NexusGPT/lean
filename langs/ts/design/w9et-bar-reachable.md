@@ -1,6 +1,6 @@
 # w9et: the statement bar is what lean reached
 
-Lane w9et. The owner's bar for a proposed test (2026-11-03, "Reach all, any kills"): the test executes every statement of
+Lane w9et. The bar for a proposed test (a decision of 2026-11-03: reach all, any kills): the test executes every statement of
 the function lean can reach; the kill count is reported, not required. The writer held a unit called directly to a
 stricter bar, every listed statement: a statement no input completed (a defensive branch, a condition no draw and no
 search input makes true, dead code) counted as missed, and the unit got no test. gemini-cli#28305~h1 (`formatToolLogChain`):

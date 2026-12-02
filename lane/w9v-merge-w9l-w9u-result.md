@@ -25,8 +25,8 @@ I checked that every identifier w9l's world search calls in run.mjs still exists
 ## Validators (on dfea3aa15a)
 
 Environment: `LC_ALL=en_US.UTF-8 LEAN_Z3=/opt/dafny/z3/bin/z3-4.12.1 LEAN_CONFORMANCE=full LEAN_WORKER_HEAP_MB=6144`,
-every run under `nice -n 15`. The suite ran at `JOBS=2`, not the brief's `--jobs 4`: the owner's rule is "every other run
-at `--jobs 2` or less under `nice 15`", and that rule binds. Free RAM was 66 GB available at the start. No bench run.
+every run under `nice -n 15`. The suite ran at `JOBS=2`, not the brief's `--jobs 4`: the standing rule is every other run
+at `--jobs 2` or less under `nice 15`, and that rule binds. Free RAM was 66 GB available at the start. No bench run.
 
 Pairs: `LEAN_PAIRS=opaque_dynamic-key,opaque_exception-return,opaque_optional-chain,opaque_unsupported-call,opaque_unsupported-syntax,type_assertions,w9q_regex_literal_brace,w9j_relative_unloadable,w9j_emit_intrinsics,w9j_free_global,w9j_free_global_call,world_masked,world_masked_infect,w9u_jsdoc_function_type JOBS=2 node tests/run.mjs` (exit 0):
 

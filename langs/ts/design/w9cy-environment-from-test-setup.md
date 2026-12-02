@@ -1,9 +1,8 @@
 # w9cy: lean's sandbox is built from the repository's own test setup, not from rules (2026-11-04)
 
-Owner's words, verbatim, that bind this lane: "structural fixes every time, with no regression"; "NEVER solve for
-overfitted point issues and only general problems without regression"; "never do point fixes and always generalise the
-issues as much as possible so it can be extended to anything"; and, of the queue of one-symptom rules this week (var,
-module map, platform globals, statement lines, cold load, early exit): "you're again overfitting the fixes".
+Rules this lane follows: structural fixes, with no regression; no solution for a single point issue, only for general
+problems; each issue generalised as far as it goes. The queue of one-symptom rules this week (var, module map, platform
+globals, statement lines, cold load, early exit) was judged overfitting.
 
 ## The recurrence
 

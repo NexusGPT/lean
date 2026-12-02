@@ -56,6 +56,6 @@ nothing moved: the quick set holds no unit these rules change.
 
 Rule 2 corrects a wrong proposed test: 1 on the hard set, plus the fixture. Rule 1 moves 6 units one gate further
 (react, 2 n8n hard, 3 n8n dev) and gains no proposed test; their next gates belong to other lanes (the stand-in's
-member reads, load-time decorator stubs, the class's dynamic import). By the owner's rule ("actual measured impact"),
+member reads, load-time decorator stubs, the class's dynamic import). By the owner's rule of measured impact,
 rule 1 alone has none on the end metric. The lead may take rule 2 only: drop `standInAdmits`, its two call sites and
 the pair's QuotaController.update and Notice.describe rows.

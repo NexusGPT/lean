@@ -1,9 +1,7 @@
 # w9dl: a run-as-main guard is false under the repository's test runner (2026-11-05)
 
-Owner's words, verbatim, that bind this lane: "make sure you are not overfitting (NEVER) your solutions please. Find
-actual structural fixes every time, with no regression of course."; "never do point fixes and always generalise the
-issues as much as possible so it can be extended to anything. The benchmarks are only a yard stick to know how far you
-are."; "All of the landed in lean should have actual measured impact, without that I do not care about it."
+Rules this lane follows: no overfitting to a bug; structural fixes, with no regression; no point fix, each issue
+generalised as far as it goes; the benchmarks measure how far the work is; a change lands only with a measured impact.
 
 ## The gap
 

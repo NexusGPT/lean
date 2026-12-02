@@ -1,7 +1,7 @@
 # w9ea: a file lean cannot load or parse stops the unit before any reading (2026-11-06)
 
-Owner's rules, verbatim: "make sure you are not overfitting (NEVER)… structural fixes every time, with no regression";
-"never do point fixes and always generalise the issues as much as possible so it can be extended to anything".
+Rules this work follows: no overfitting to a bug; structural fixes, with no regression; no point fix, each issue
+generalised as far as it goes.
 
 ## The census (short)
 

@@ -1,4 +1,4 @@
-// The suite's one worker pool (the owner, 29 Oct: "We can have also more workers and parallelise section better"). Every
+// The suite's one worker pool (a rule of 29 Oct: more workers, the sections in parallel). Every
 // child process the suite starts takes its slots here, so the machine runs JOBS children at once whichever section they
 // belong to. A job is one item of work (a fixture, a case, a pair, a script); its children run one after another, each
 // taking a slot while it runs. A job that runs its own workers (a runner given --jobs) takes several slots at once.

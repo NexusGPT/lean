@@ -34,7 +34,7 @@ const lint = path.join(here, '../lint/lint.mjs');
 const translate = path.join(here, '../translate/translate.mjs');
 const theorems = JSON.parse(fs.readFileSync(path.join(here, 'theorems.json'), 'utf8'));
 // The run: every section at once on one pool of JOBS child processes (tests/pool.mjs; default: the CPU count minus one,
-// the owner, 29 Oct: "We can have also more workers and parallelise section better"); each pair in a child of this
+// a rule of 29 Oct: more workers, the sections in parallel); each pair in a child of this
 // script (`--pair <name>`) that writes its rows to `--result`; each section keeps its own rows and the table prints the
 // sections in their order, each in its own order, so the table is the same as a sequential run.
 // The pool admits a child while the weights of the children running stay at or under JOBS; a job's weight is the cores

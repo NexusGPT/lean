@@ -1,9 +1,8 @@
 # w9cs: one model of a value from the outside world (2026-11-04)
 
-Owner's instruction, verbatim: "make sure you never do point fixes and always generalise the issues as much as possible
-so it can be extended to anything. The benchmarks are only a yard stick to know how far you are. If you have issues on
-benchmark, that means there is generally a MUCH BROADER issue at play. For example, the new code with no test and value
-from outside world are things we already heard, which means they haven't been generalised enough."
+The rule this document follows: no point fix, each issue generalised as far as it goes. The benchmarks measure how far
+the work is, and an issue on a benchmark usually shows a broader one. Two classes met before came back, new code with no
+test and a value from the outside world: they had not been generalised enough.
 
 ## The recurrence
 
